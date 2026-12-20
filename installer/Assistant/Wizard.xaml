@@ -1,0 +1,48 @@
+<Window x:Class="Assistant.Wizard"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="SBE1V1K 免拆引导助手" Width="790" Height="730" MinWidth="640" MinHeight="560"
+ Background="#F3F6FA" Foreground="#17314B" FontFamily="Microsoft YaHei UI" FontSize="14"
+ WindowStartupLocation="CenterScreen" Closing="OnClosing">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Padding" Value="14,7"/><Setter Property="Margin" Value="0,4,8,4"/>
+  </Style>
+  <Style TargetType="TextBlock">
+   <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,4"/>
+  </Style>
+  <Style TargetType="TextBox">
+   <Setter Property="IsReadOnly" Value="True"/><Setter Property="Padding" Value="8,6"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Margin" Value="0,4,8,4"/>
+  </Style>
+ </Window.Resources>
+ <ScrollViewer VerticalScrollBarVisibility="Auto">
+  <StackPanel Margin="24,14,16,20">
+   <TextBlock FontSize="23" FontWeight="SemiBold">SBE1V1K　免拆引导与备份</TextBlock>
+   <TextBlock>仅临时引导并备份 boot0、boot1 和 p01–p26，不含原厂根文件系统和用户数据，不能完整回退。安装由你在浏览器中确认。</TextBlock>
+   <StackPanel x:Name="Setup">
+    <TextBlock FontWeight="Bold" Margin="0,14,0,4">1　选择专用有线网卡</TextBlock>
+    <TextBlock>电脑只接 LAN1，断开其他网络，禁用共享和网桥。自行记录原设置，手动设 172.16.252.252/16，不设网关。引导后会请求授权临时添加 192.168.255.2/24；也可提前手动添加。仅备份只需后者。</TextBlock>
+    <DockPanel>
+     <Button DockPanel.Dock="Right" Click="Refresh">刷新</Button>
+     <ComboBox x:Name="Adapters" DisplayMemberPath="Label" SelectionChanged="AdapterChanged" Margin="0,4,8,4" Padding="6"/>
+    </DockPanel>
+    <CheckBox x:Name="Confirmed" Margin="0,6" Foreground="#923908">我已确认是专用物理网卡直连 LAN1，无交换机、无其他设备，操作期间不换线。</CheckBox>
+    <TextBlock FontWeight="Bold" Margin="0,12,0,4">2　选择本地文件夹</TextBlock>
+    <TextBlock>联网时先下载并校验引导文件，或选择已有两个引导文件的目录。备份含设备私密数据，请选非同步的本地私有目录。</TextBlock>
+    <DockPanel><Button Click="Prepare">下载引导文件</Button><Button Width="116" Click="PickImages">引导目录</Button><TextBox x:Name="Inputs"/></DockPanel>
+    <DockPanel><Button Width="116" Click="PickBackup">备份目录</Button><TextBox x:Name="Output"/></DockPanel>
+   </StackPanel>
+   <TextBlock FontWeight="Bold" Margin="0,12,0,4">3　引导、核对备份，再手动安装</TextBlock>
+   <WrapPanel>
+    <Button x:Name="Start" Click="Run" Background="#0C5A80" Foreground="White">引导并备份</Button>
+    <Button x:Name="Resume" Click="Run">仅备份（已在恢复页）</Button>
+    <Button x:Name="Open" Click="OpenPage" IsEnabled="False">打开恢复页</Button>
+    <Button x:Name="Stop" Click="Finish" IsEnabled="False">停止并还原</Button>
+   </WrapPanel>
+   <TextBox x:Name="LogBox" Height="155" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"
+    VerticalContentAlignment="Top" Background="#132A40" Foreground="#EEFBFF"/>
+   <TextBlock Foreground="#923908">不更改防火墙。若被拦截，仅在隔离网卡上允许本程序 UDP 67、69。结束时只移除程序添加的临时地址，手动设置请自行还原。写入期间请勿退出或断电。</TextBlock>
+  </StackPanel>
+ </ScrollViewer>
+</Window>

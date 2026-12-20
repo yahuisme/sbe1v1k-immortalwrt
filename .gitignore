@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+[Bb]in/
+[Oo]bj/
+.vs/
+/out/
+*.bin
+*.img
+*.itb
+*.tar
+*.zip
+[Bb]ackups/
+SBE1V1K-Critical-*/
+*.partial

@@ -1,0 +1,164 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Assistant;
+
+internal static class Recovery
+{
+    public const string Home = "http://192.168.255.1/";
+
+    public static bool IsPage(string html) =>
+        html.Contains("U-Boot", StringComparison.OrdinalIgnoreCase) &&
+        html.Contains("SBE1V1K_REPARTITION", StringComparison.Ordinal) &&
+        html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
+
+    public static void CheckProfile(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var data = doc.RootElement;
+        if (data.GetProperty("layout").GetString() != "mainline" ||
+            data.GetProperty("kernel_pad").GetInt64() != (7L << 20) ||
+            data.GetProperty("rootarg").GetString() != "/dev/mmcblk0p27" ||
+            data.GetProperty("uboot_part").GetString() != "0#rsvd_2" ||
+            data.GetProperty("firmware_locked").GetInt32() != 0)
+            throw new InvalidDataException("不是受支持的 Mainline 恢复环境，停止安装。");
+    }
+
+    static HttpClient Client(Link link) => new(new SocketsHttpHandler
+    {
+        UseProxy = false, AllowAutoRedirect = false, UseCookies = false,
+        ConnectTimeout = TimeSpan.FromSeconds(4),
+        ConnectCallback = async (_, token) =>
+        {
+            link.Check(Link.Web);
+            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                socket.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)31, IPAddress.HostToNetworkOrder(link.Index));
+                socket.Bind(new IPEndPoint(Link.Web, 0));
+                await socket.ConnectAsync(new IPEndPoint(IPAddress.Parse("192.168.255.1"), 80), token);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch { socket.Dispose(); throw; }
+        }
+    }) { BaseAddress = new Uri(Home), Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 1024 * 1024 };
+
+    static async Task<string> Read(HttpClient client, string path, CancellationToken token)
+    {
+        using var response = await client.GetAsync(path, token);
+        if (response.StatusCode != HttpStatusCode.OK) throw new InvalidDataException($"{path} HTTP {(int)response.StatusCode}");
+        return await response.Content.ReadAsStringAsync(token);
+    }
+
+    static async Task WaitPage(HttpClient client, CancellationToken token)
+    {
+        using var probe = CancellationTokenSource.CreateLinkedTokenSource(token);
+        probe.CancelAfter(TimeSpan.FromMinutes(2));
+        while (true)
+        {
+            try
+            {
+                string html = await Read(client, "/", probe.Token);
+                if (!IsPage(html)) throw new InvalidDataException("未识别到 YYH U-Boot 恢复页，已停止。");
+                return;
+            }
+            catch (HttpRequestException) { }
+            catch (OperationCanceledException) when (!probe.IsCancellationRequested) { }
+            await Task.Delay(1500, probe.Token);
+        }
+    }
+
+    public static async Task Save(Link link, string folder, Action<string> log, CancellationToken token)
+    {
+        log("正在识别 " + Home);
+        using var client = Client(link);
+        await WaitPage(client, token);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        lifetime.CancelAfter(TimeSpan.FromMinutes(15));
+        string saved = await SaveCritical(client, folder, log, lifetime.Token);
+        log("关键分区备份已保存：" + saved);
+    }
+
+    internal static async Task<string> SaveCritical(HttpClient client, string folder, Action<string> log, CancellationToken token)
+    {
+        string about = await Read(client, "/about", token);
+        CheckProfile(about);
+        string json = await Read(client, "/partitions", token);
+        var layout = Layout.Parse(json);
+        var drive = new DriveInfo(folder);
+        long required = layout.TotalBytes + (64L << 20);
+        if (drive.DriveType != DriveType.Fixed || drive.AvailableFreeSpace < required)
+            throw new IOException($"请在本地固定磁盘预留至少 {Math.Ceiling(required / 1048576d)} MiB。");
+
+        string final = Path.Combine(folder, $"SBE1V1K-Critical-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
+        string temp = Directory.CreateDirectory(final + ".partial").FullName;
+        var sums = new List<(string FileName, string Digest)>();
+        log($"备份 {layout.Images.Count} 个关键分区（{layout.TotalBytes / 1048576d:0.##} MiB）。未完成目录：{temp}");
+        foreach (var (name, text) in new[] { ("about.json", about), ("partitions.json", json) })
+        {
+            byte[] data = Encoding.UTF8.GetBytes(text);
+            string path = Path.Combine(temp, name);
+            await File.WriteAllBytesAsync(path, data, token);
+            sums.Add((name, Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant()));
+        }
+
+        // YYH serves a single backup stream at a time. Close it before the next GET.
+        int index = 0;
+        foreach (var item in layout.Images)
+        {
+            token.ThrowIfCancellationRequested();
+            log($"[{++index}/{layout.Images.Count}] {item.FileName}");
+            token.ThrowIfCancellationRequested();
+            using var file = new FileStream(Path.Combine(temp, item.FileName), FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 131072, true);
+            string digest = await Download(client, file, item, token);
+            file.Flush(flushToDisk: true);
+            sums.Add((item.FileName, digest));
+        }
+
+        log("正在回读全部关键分区和清单，核对 SHA-256…");
+        foreach (var (name, expected) in sums)
+        {
+            using var input = File.OpenRead(Path.Combine(temp, name));
+            string actual = Convert.ToHexString(await SHA256.HashDataAsync(input, token)).ToLowerInvariant();
+            if (actual != expected) throw new InvalidDataException("落盘前后摘要不一致：" + name);
+        }
+        await File.WriteAllLinesAsync(Path.Combine(temp, "SHA256SUMS"),
+            sums.Select(row => $"{row.Digest}  {row.FileName}"), token);
+        token.ThrowIfCancellationRequested();
+        Directory.Move(temp, final);
+        return final;
+    }
+
+    static async Task<string> Download(HttpClient client, Stream file, BackupImage item, CancellationToken token)
+    {
+        using var response = await client.GetAsync(item.Route, HttpCompletionOption.ResponseHeadersRead, token);
+        var headers = response.Content.Headers;
+        if (response.StatusCode != HttpStatusCode.OK || headers.ContentEncoding.Count != 0 ||
+            headers.ContentType?.MediaType != "application/octet-stream" || headers.ContentLength != item.Size ||
+            headers.ContentDisposition?.FileName?.Trim('"') != "sbe1v1k-" + item.FileName)
+            throw new InvalidDataException($"{item.FileName} 响应状态、格式、名称或长度异常。");
+        using var stream = await response.Content.ReadAsStreamAsync(token);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[131072];
+        long received = 0;
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+        while (true)
+        {
+            idle.CancelAfter(TimeSpan.FromSeconds(45));
+            int n = await stream.ReadAsync(buffer.AsMemory(), idle.Token);
+            if (n == 0) break;
+            received += n;
+            if (received > item.Size) throw new InvalidDataException("下载超过分区清单上限。");
+            hash.AppendData(buffer, 0, n);
+            await file.WriteAsync(buffer.AsMemory(0, n), token);
+        }
+        if (received != item.Size) throw new InvalidDataException("备份下载不完整：" + item.FileName);
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+    }
+}

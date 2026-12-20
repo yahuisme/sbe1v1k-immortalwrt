@@ -1,0 +1,13 @@
+{
+  "system": "immortalwrt",
+  "device": "SBE1V1K",
+  "target": "qualcommbe/ipq95xx",
+  "images": [
+    "immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin"
+  ],
+  "cache_prefix": {
+    "tc": "tc-v3-immortalwrt-",
+    "cc": "cc-v3-immortalwrt.",
+    "dl": "dl-v3-immortalwrt."
+  }
+}

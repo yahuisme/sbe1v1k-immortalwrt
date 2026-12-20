@@ -1,0 +1,152 @@
+using System.Security.Cryptography;
+using System.Net;
+using System.Text;
+using Assistant;
+
+int count = 0;
+void Check(bool ok, string name)
+{
+    if (!ok) throw new Exception(name);
+    Console.WriteLine($"{++count}: {name}");
+}
+void Reject(Action work, string name)
+{
+    try { work(); }
+    catch (InvalidDataException) { Check(true, name); return; }
+    throw new Exception($"accepted: {name}");
+}
+
+Reject(() => Images.Verify(Images.First, [1, 2]), "wrong image digest");
+byte[] packet = new byte[240];
+packet[0] = packet[1] = 1;
+packet[2] = 6;
+packet[7] = 45;
+packet[28] = 2;
+packet[33] = 5;
+new byte[] { 99, 130, 83, 99 }.CopyTo(packet, 236);
+byte[] discover = [..packet, 53, 1, 1, 255];
+byte[] request = [..packet, 53, 1, 3, 50, 4, 172, 16, 252, 10, 54, 4, 172, 16, 252, 252, 255];
+var lease = new Dhcp();
+Check(lease.Reply(request) == null && !lease.Ready, "no unsolicited lease");
+Check(lease.Reply(discover[..^1]) == null, "truncated option");
+var offer = lease.Reply(discover)!;
+Check(offer[0] == 2 && offer[7] == 45 && offer[242] == 2 && !lease.Ready &&
+    offer.AsSpan(16, 4).SequenceEqual(Link.Peer.GetAddressBytes()) &&
+    offer.AsSpan().IndexOf("\u002b\u0005askey"u8) > 0 &&
+    offer.AsSpan().IndexOf("B\u000e172.16.252.252"u8) > 0, "offer: xid, yiaddr, options 43 and 66");
+var alien = request.ToArray();
+alien[33]++;
+Check(lease.Reply(alien) == null, "different client");
+request[^2]--;
+Check(lease.Reply(request) == null, "foreign DHCP server");
+request[^2]++;
+Check(lease.Reply(request)![242] == 5 && lease.Ready, "ack");
+byte[] Rrq(string path) => Encoding.ASCII.GetBytes($"\0\u0001{path}\0octet\0blksize\01468\0");
+Check(Tftp.ReadRequest(Rrq(Images.First)) == Images.First &&
+      Tftp.ReadRequest(Rrq(Images.Second)) == Images.Second, "RRQ octet with options");
+Check(Tftp.ReadRequest(Rrq("../" + Images.Second)) == null &&
+      Tftp.ReadRequest(Rrq(Images.Second)[..^1]) == null &&
+      Tftp.ReadRequest("\0\u0002initramfs.itb\0octet\0"u8) == null, "paths, truncated RRQ, WRQ refused");
+Check(Tftp.Data(new byte[512], 1).Length == 516 &&
+    Tftp.Data(new byte[512], 2).AsSpan().SequenceEqual(new byte[] { 0, 3, 0, 2 }), "final empty DATA");
+Check(Tftp.Ack(new byte[] { 0, 4, 1, 0 }, 256) && !Tftp.Ack(new byte[] { 0, 4, 1, 0 }, 255), "exact ACK");
+// Synthetic fixtures; no adapter, socket, HTTP server or real device needed.
+var rows = new List<object>();
+for (int i = 0; i < 2; i++)
+    rows.Add(new { id = $"boot{i}", kind = "hardware", path = $"/backup/boot{i}.bin", name = $"eMMC boot{i}", start = 0, blocks = 8192, block_size = 512, size = 4194304 });
+long sector = 34;
+foreach (var (name, length) in Layout.Mainline)
+{
+    int number = rows.Count - 1;
+    long blocks = length == 0 ? 4096 : length;
+    rows.Add(new { id = $"partition-{number}", kind = "gpt", path = $"/backup/partition-{number}.bin", number, name, start = sector, blocks, block_size = 512, size = blocks * 512 });
+    sector += blocks;
+}
+string Table(IEnumerable<object> entries) => System.Text.Json.JsonSerializer.Serialize(new { partitions = entries });
+string json = Table(rows);
+var live = Layout.Parse(json);
+Check(rows.Count == 45 && live.Images.Count == 28 && live.TotalBytes == 62L * 1048576,
+    "validate all 45 entries but select only the two 4 MiB test boots and 54 MiB GPT prefix");
+Reject(() => Layout.Parse(Table(rows.SkipLast(1))), "missing p43");
+Reject(() => Layout.Parse(json.Replace("rsvd_2", "other")), "wrong unselected p40");
+Reject(() => Layout.Parse(json.Replace("/backup/partition-2.bin", "/backup/partition-1.bin")), "wrong partition URL");
+Reject(() => Layout.Parse(json.Replace("/backup/boot0.bin", "/reboot")), "wrong boot URL");
+Reject(() => Layout.Parse(Table(rows.Skip(1))), "missing boot0");
+Reject(() => Layout.Parse(Table(rows.Take(28))), "p26 is not the final partition");
+Reject(() => Layout.Parse(json.Replace("0:HLOS_1", "kernel")), "wrong label");
+Reject(() => Layout.Parse(json.Replace("\"start\":110626,", "\"start\":110627,")), "wrong offset");
+Reject(() => Layout.Parse(json.Replace("\"number\":26,", "\"number\":25,")), "duplicate partition");
+Reject(() => Layout.Parse(json.Replace("\"block_size\":512", "\"block_size\":4096")), "wrong block size");
+Reject(() => Layout.Parse(json.Replace("\"size\":4194304", "\"size\":0")), "wrong boot size");
+const string about = """{"layout":"mainline","kernel_pad":7340032,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
+Recovery.CheckProfile(about);
+Reject(() => Recovery.CheckProfile(about.Replace("mainline", "large")), "wrong profile");
+Reject(() => Recovery.CheckProfile(about.Replace("locked\":0", "locked\":1")), "locked profile");
+Check(Recovery.IsPage("<html>U-Boot SBE1V1K_REPARTITION /partitions /about</html>") &&
+    !Recovery.IsPage("<html>U-Boot</html>"), "recovery page markers");
+string[] routes = ["/about", "/partitions", "/backup/boot0.bin", "/backup/boot1.bin",
+    .. Enumerable.Range(1, 26).Select(i => $"/backup/partition-{i}.bin")];
+string[] names = ["emmc-boot0.img", "emmc-boot1.img",
+    .. Layout.Mainline.Take(26).Select((p, i) => $"p{i+1:00}-{p.Name.Replace(':', '_')}.img")];
+Check(live.Images.Select(p => p.FileName).SequenceEqual(names), "canonical image names");
+var sandbox = Directory.CreateTempSubdirectory();
+try
+{
+    foreach (string fault in new[] { "status", "filename", "encoding", "length", "short", "cancel", "" })
+    {
+        string folder = sandbox.CreateSubdirectory(fault == "" ? "success" : fault).FullName;
+        var device = new FakeDevice(about, json, routes, names, fault);
+        using var client = new HttpClient(device) { BaseAddress = new Uri(Recovery.Home) };
+        using var stop = new CancellationTokenSource();
+        try
+        {
+            string saved = await Recovery.SaveCritical(client, folder, _ =>
+            {
+                if (fault == "cancel" && device.Calls >= 3) stop.Cancel();
+            }, stop.Token);
+            Check(fault == "" && device.Calls == routes.Length && !saved.EndsWith(".partial"), "only expected GETs and atomic publish");
+            var sums = File.ReadAllLines(Path.Combine(saved, "SHA256SUMS"));
+            Check(sums.Length == 30 && Directory.GetFiles(saved, "*.img").Length == 28, "28 images plus two inventories");
+            foreach (var file in names.Append("about.json").Append("partitions.json"))
+            {
+                using var input = File.OpenRead(Path.Combine(saved, file));
+                string digest = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
+                if (!sums.Contains($"{digest}  {file}")) throw new Exception("bad saved checksum: " + file);
+            }
+            Check(true, "recomputed all saved hashes");
+        }
+        catch (InvalidDataException) when (fault != "" && fault != "cancel") { }
+        catch (OperationCanceledException) when (fault == "cancel" && stop.IsCancellationRequested) { }
+        if (fault != "")
+            Check(device.Calls == 3 && Directory.GetDirectories(folder).Single().EndsWith(".partial"),
+                "failed backup not published: " + fault);
+    }
+}
+finally { sandbox.Delete(true); }
+Console.WriteLine($"{count} offline checks passed");
+
+sealed class FakeDevice(string about, string json, string[] routes, string[] names, string fault) : HttpMessageHandler
+{
+    public int Calls { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        int n = Calls++;
+        if (request.Method != HttpMethod.Get || n >= routes.Length ||
+            request.RequestUri?.AbsoluteUri != "http://192.168.255.1" + routes[n])
+            throw new Exception("Unexpected recovery operation");
+        if (n < 2) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent(n == 0 ? about : json) });
+        int bytes = n < 4 ? 4194304 : checked((int)Layout.Mainline[n - 4].Blocks * 512);
+        byte[] body = new byte[fault == "short" ? bytes - 1 : bytes];
+        body[0] = (byte)n;
+        var content = new ByteArrayContent(body);
+        content.Headers.ContentLength = fault == "length" ? bytes + 1 : bytes;
+        content.Headers.ContentType = new("application/octet-stream");
+        string name = fault == "filename" ? names[1] : names[n - 2];
+        content.Headers.ContentDisposition = new("attachment") { FileName = $"\"sbe1v1k-{name}\"" };
+        if (fault == "encoding") content.Headers.ContentEncoding.Add("gzip");
+        return Task.FromResult(new HttpResponseMessage(fault == "status" ? HttpStatusCode.Conflict : HttpStatusCode.OK)
+            { Content = content });
+    }
+}

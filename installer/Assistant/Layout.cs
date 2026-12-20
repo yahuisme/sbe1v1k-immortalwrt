@@ -1,0 +1,75 @@
+using System.IO;
+using System.Text.Json;
+
+namespace Assistant;
+
+internal sealed record BackupImage(string Route, string FileName, long Size);
+
+internal sealed class Layout
+{
+    // YYH2913/http-uboot sbe1v1k_261116, net/lwip/httpd_recovery.c.
+    // Contiguous 512-byte sectors starting at LBA 34; p43 varies with the eMMC.
+    internal static readonly (string Name, long Blocks)[] Mainline = [
+        ("0:SBL1",2048), ("0:SBL1_1",2048), ("0:BOOTCONFIG",1024), ("0:BOOTCONFIG1",1024),
+        ("0:QSEE",6144), ("0:QSEE_1",6144), ("0:DEVCFG",1024), ("0:DEVCFG_1",1024),
+        ("0:APDP",1024), ("0:APDP_1",1024), ("0:TME",1024), ("0:TME_1",1024),
+        ("0:RPM",1024), ("0:RPM_1",1024), ("0:CDT",1024), ("0:CDT_1",1024),
+        ("0:APPSBLENV",512), ("0:APPSBL",4096), ("0:APPSBL_1",4096), ("0:ART",2048),
+        ("0:ETHPHYFW",1024), ("0:LICENSE",512), ("0:WIFIFW",20480), ("0:WIFIFW_1",20480),
+        ("0:HLOS",14336), ("0:HLOS_1",14336), ("rootfs",249856), ("rootfs_1",249856),
+        ("rootfs_data",1048576), ("rootfs_data_1",1048576), ("econfig",16384), ("edata",32768),
+        ("log",262144), ("persist",32768), ("usr_app",2097152), ("tls",8192),
+        ("backup_tls",8192), ("bypass_cert",4096), ("rsvd_1",32768), ("rsvd_2",65536),
+        ("rsvd_3",131072), ("user_data",9850846), ("ASKEYMFC",0)
+    ];
+
+    public IReadOnlyList<BackupImage> Images { get; }
+    public long TotalBytes => Images.Sum(item => item.Size);
+
+    private Layout(List<BackupImage> images) => Images = images.AsReadOnly();
+    static InvalidDataException Bad(string what) => new("备份核对失败：" + what);
+
+    public static Layout Parse(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var rows = doc.RootElement.GetProperty("partitions");
+        if (rows.GetArrayLength() != Mainline.Length + 2) throw Bad("不是受支持的完整 Mainline 分区表");
+        var files = new List<BackupImage>();
+        long next = 34;
+        for (int i = 0; i < rows.GetArrayLength(); i++)
+        {
+            var row = rows[i];
+            if (row.EnumerateObject().Select(p => p.Name).Distinct().Count() != row.EnumerateObject().Count())
+                throw Bad("分区字段重复");
+            long blocks = row.GetProperty("blocks").GetInt64();
+            long size = row.GetProperty("size").GetInt64();
+            long start = row.GetProperty("start").GetInt64();
+            if (row.GetProperty("block_size").GetInt64() != 512 || blocks is <= 0 or >= 16777216 || size != blocks * 512)
+                throw Bad("分区字节数错误");
+            string? kind = row.GetProperty("kind").GetString();
+            string? id = row.GetProperty("id").GetString();
+            string? name = row.GetProperty("name").GetString();
+            // Never use a device-provided URL or filename as a download target.
+            string route = i < 2 ? $"/backup/boot{i}.bin" : $"/backup/partition-{i - 1}.bin";
+            if (row.GetProperty("path").GetString() != route) throw Bad("分区下载地址不符");
+            if (i < 2)
+            {
+                if (kind != "hardware" || id != $"boot{i}" || name != $"eMMC boot{i}" || start != 0 ||
+                    size > 64L * 1024 * 1024 || (i == 1 && size != files[0].Size))
+                    throw Bad("硬件启动区不匹配");
+                files.Add(new(route, $"emmc-boot{i}.img", size));
+                continue;
+            }
+            int number = i - 1;
+            var expected = Mainline[i - 2];
+            if (kind != "gpt" || id != $"partition-{number}" || row.GetProperty("number").GetInt32() != number ||
+                name != expected.Name || start != next || (expected.Blocks != 0 && expected.Blocks != blocks))
+                throw Bad($"p{number:00} 与 Mainline 不符，停止安装");
+            // Check the entire GPT, but back up only YYH's mandatory prefix.
+            if (number <= 26)
+                files.Add(new(route, $"p{number:00}-{expected.Name.Replace(':', '_')}.img", size));
+            next += blocks;
+        }
+        return new Layout(files);
+    }
+}
