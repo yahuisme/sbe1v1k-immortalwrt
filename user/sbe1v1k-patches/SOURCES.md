@@ -1,9 +1,10 @@
-# SBE1V1K 驱动补丁
+# SBE1V1K 固件补丁
 
 基于 ImmortalWrt `master`，由 [drivers.py](../../scripts/drivers.py) 在 `defconfig` 前安装，随固件编译。保留各补丁署名，不改原厂校准数据或分区。
 
 | 编号 | 用途 | 来源 |
 | --- | --- | --- |
+| UCI 100 | 暂存写入不完整时报错，提交失败时保留原配置，供首启脚本重试 | [W1700K](https://github.com/yahuisme/w1700k-immortalwrt/blob/46979144fffa0dd421cc8334cc2f44dc4950a9cf/user/w1700k-patches/tree/package/system/uci/patches/100-check-commit-writes.patch) |
 | 950 | 按每颗芯片的有效 QMI PHY 数量限制 WMI 端点 | [Crescentm 952](https://github.com/Crescentm/sbe1v1k-firmware/blob/5d4a27b61b420969f2379a1e2ec3792fcb7875a0/patches/mac80211/952-wifi-ath12k-limit-WMI-endpoints-to-QMI-PHY-count.patch) |
 | 951 | 注册无线硬件前初始化统计，避免并发查询时重复初始化 | [OpenWrt PR 27348](https://github.com/openwrt/openwrt/pull/27348) |
 | 952 | 离线或漫游时按终端清队列，跳过已移除的链路 | [OpenWrt PR 27346](https://github.com/openwrt/openwrt/pull/27346) |

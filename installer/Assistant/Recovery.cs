@@ -80,6 +80,7 @@ internal static class Recovery
         log("正在识别 " + Home);
         using var client = Client(link);
         await WaitPage(client, token);
+        log("已识别中文恢复页，请松开 Reset。");
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(TimeSpan.FromMinutes(15));
         string saved = await SaveCritical(client, folder, log, lifetime.Token);

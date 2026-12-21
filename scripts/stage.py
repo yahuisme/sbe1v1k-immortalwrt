@@ -35,19 +35,21 @@ def stage(inputs, output, image_sha, zip_sha, boot_sha):
                     or (entry.external_attr >> 16) & 0o170000 == 0o120000):
                 raise ValueError('Unexpected assistant member')
             seen.add(name.casefold())
-            if name in boot_bundle.FILES:
-                with z.open(entry) as stream:
-                    hashes[name] = boot_bundle.digest(stream)
-            elif (p.parts[0].casefold() in ('boot', 'licenses')
-                  or p.suffix.lower() in ('.img', '.itb', '.tar', '.bin', '.gz')):
+            if name not in boot_bundle.FILES and (p.parts[0].casefold() in ('boot', 'licenses')
+                    or p.suffix.lower() in ('.img', '.itb', '.tar', '.bin', '.gz')):
                 raise ValueError('Unexpected assistant member')
+            # Reading to EOF also checks the CRC. Don't inflate the boot bundle twice.
+            with z.open(entry) as stream:
+                if name in boot_bundle.FILES:
+                    hashes[name] = boot_bundle.digest(stream)
+                else:
+                    while stream.read(1024 * 1024):
+                        pass
         if boot_bundle.seal(hashes) != boot_sha:
             raise ValueError('Invalid boot bundle')
         for member in ('install.md', 'SBE1V1K.exe', 'SBE1V1K.dll', 'coreclr.dll', 'PresentationFramework.dll'):
             if z.getinfo(member).file_size <= 0:
                 raise ValueError('Empty assistant member: ' + member)
-        if z.testzip() is not None:
-            raise ValueError('Corrupt assistant ZIP')
     output.mkdir()
     for path in (image, archive):
         shutil.copyfile(path, output / path.name)

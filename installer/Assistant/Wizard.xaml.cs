@@ -89,7 +89,7 @@ public partial class Wizard : Window
                     done = hold;
                     Open.IsEnabled = true;
                     Stop.Content = "完成";
-                    Log("已核对 28 个关键分区的长度和 SHA-256。请保存副本，再打开恢复页手动安装。操作结束前保持向导开启。");
+                    Log("已核对 28 个关键分区的长度和 SHA-256。请保存副本，再打开恢复页手动安装。原厂首装先迁移，再刷固件，中间不要重启。操作结束前保持向导开启。");
                 });
                 await hold.Task.WaitAsync(token);
             }, token);

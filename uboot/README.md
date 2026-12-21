@@ -12,4 +12,6 @@
 sudo apt-get install build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross bison flex bc swig libssl-dev libgnutls28-dev libncurses-dev python3-dev python3-setuptools python3-pyelftools python3-pycryptodome device-tree-compiler u-boot-tools uuid-dev patch curl
 ```
 
+二阶段 `process_button_cmds()` 在 `bootdelay_process()` 前检查 Reset，按下时执行 `http_recovery`。未按下时默认尝试从 eMMC 启动，不能假定必然失败并回到恢复页。不要把启动倒计时当作按键窗口。
+
 验证时区分 DHCP 租约、首个文件请求、两份文件传输完成和进入网页；任何一项均不等于已经持久安装。

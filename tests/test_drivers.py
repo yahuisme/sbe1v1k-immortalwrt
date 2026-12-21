@@ -7,6 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ROOT / 'user/sbe1v1k-patches'
+UCI = Path('package/system/uci')
 MAC = Path('package/kernel/mac80211')
 WIFI = MAC / 'patches/ath12k'
 ETH = Path('target/linux/qualcommbe/patches-6.18')
@@ -14,7 +15,8 @@ ETH = Path('target/linux/qualcommbe/patches-6.18')
 
 class Drivers(unittest.TestCase):
     def test_payload(self):
-        self.assertEqual(len(list(PAYLOAD.rglob('*.patch'))), 8)
+        from scripts.drivers import PAYLOAD as expected
+        self.assertEqual({p.relative_to(PAYLOAD).as_posix() for p in PAYLOAD.rglob('*.patch')}, set(expected))
         patches = sorted((PAYLOAD / 'ath12k').glob('*.patch'))
         self.assertEqual(len(patches), 5)
         for p, token in zip(patches, ['htc->wmi_ep_count = min_t', 'ath12k_fw_stats_init(ar);',
@@ -38,7 +40,7 @@ class Drivers(unittest.TestCase):
         from scripts.drivers import install
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            for path in [MAC, ETH, Path('target/linux/generic'), Path('target/linux/qualcommbe/dts')]:
+            for path in [UCI, MAC, ETH, Path('target/linux/generic'), Path('target/linux/qualcommbe/dts')]:
                 shutil.copytree(Path(os.environ['SBE_SOURCE']) / path, tree / path)
             k = tree / ETH
             d = tree / WIFI
@@ -64,10 +66,25 @@ class Drivers(unittest.TestCase):
                 install(tree, PAYLOAD)
             self.assertFalse(list(d.glob('95*.patch')))
             board.write_bytes(original)
+            recipe = tree / UCI / 'Makefile'
+            original = recipe.read_bytes()
+            recipe.write_bytes(original + b'\n')
+            with self.assertRaisesRegex(ValueError, 'UCI'):
+                install(tree, PAYLOAD)
+            self.assertFalse((k / second.name).exists())
+            recipe.write_bytes(original)
+            series = tree / UCI / 'patches/series'
+            series.parent.mkdir()
+            series.touch()
+            with self.assertRaisesRegex(ValueError, 'UCI'):
+                install(tree, PAYLOAD)
+            self.assertEqual(list(series.parent.iterdir()), [series])
+            series.unlink()
+            series.parent.rmdir()
             install(tree, PAYLOAD)
             install(tree, PAYLOAD)
             self.assertEqual(conflict.stat().st_mtime_ns, before)
-            for group, target in [('ath12k', d), ('qualcommbe', k)]:
+            for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent)]:
                 for p in (PAYLOAD / group).glob('*.patch'):
                     self.assertEqual(p.read_bytes(), (target / p.name).read_bytes())
             (d / next((PAYLOAD / 'ath12k').iterdir()).name).unlink()

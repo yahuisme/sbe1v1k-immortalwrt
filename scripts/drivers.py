@@ -5,6 +5,7 @@ import sys
 
 
 # Lock reviewed source inputs, not the rolling ImmortalWrt commit.
+UCI_RECIPE = '1d28d69f59566ca521bf7ab5f23c5ab6ec8b338172452a4b403bbff186dfd960'
 MAC_RECIPE = '125f197c5ca1341dac240824c073a40e8e68ce1fe0e23b930f5fd7cec7003c01'
 MAC_CHAIN = 'c7d5911d64994f87b6cb2e4aa7f18ca791a1edf29a98de99d835fecfe936c0b2'
 EDMA_CHAIN = 'acb8d72784e8a55ffcf8cbdb4db8d27fdf3d68ff35025f25ec2c7ce98b7d2055'
@@ -15,6 +16,8 @@ FAN_INPUTS = {
 }
 FAN_PATCH = 'qualcommbe/0900-hwmon-pwm-fan-sbe1v1k-cooling-profile.patch'
 PAYLOAD = {
+    'uci/100-check-commit-writes.patch':
+        'cc0c2b3ca140726c565a4cad83e447940e52d8a083efe7303ea2a90dc6ce77de',
     'ath12k/950-sbe1v1k-wmi-phy-count.patch':
         '2efb6a12e46838c410a2dd2f1f4a5b86e1d947181b41f9ff8bc5406ec210c13b',
     'ath12k/951-sbe1v1k-early-fw-stats.patch':
@@ -42,7 +45,11 @@ def install(root, source):
     makefile = recipe / 'Makefile'
     wireless = recipe / 'patches/ath12k'
     target = root / 'target/linux/qualcommbe/patches-6.18'
-    paths = {'ath12k': wireless, 'qualcommbe': target}
+    uci = root / 'package/system/uci'
+    if (sha256((uci / 'Makefile').read_bytes()).hexdigest() != UCI_RECIPE
+            or any('uci/' + p.name not in PAYLOAD for p in (uci / 'patches').glob('*'))):
+        raise ValueError('Review UCI recipe and write error handling')
+    paths = {'ath12k': wireless, 'qualcommbe': target, 'uci': uci / 'patches'}
     pending = []
     for relative, expected in PAYLOAD.items():
         patch = source / relative
@@ -102,6 +109,7 @@ def install(root, source):
     if chain(entries) != FAN_CHAIN:
         raise ValueError('Review native PWM, thermal and board predecessors')
 
+    paths['uci'].mkdir(exist_ok=True)
     for path, data in pending:
         with path.open('xb') as out:
             out.write(data)

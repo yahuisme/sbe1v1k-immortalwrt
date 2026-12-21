@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 import yaml
 from scripts import boot_bundle
@@ -86,7 +86,7 @@ class PublishTests(unittest.TestCase):
             self.assertIn(['#define', 'RECOVERY_' + key, f'"{value}"'], [line.split() for line in additions])
 
     def test_staging(self):
-        payload = {name: name.encode() for name in boot_bundle.FILES}
+        payload = {name: b'payload:' + name.encode() for name in boot_bundle.FILES}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             image = root / 'firmware' / IMAGE
@@ -136,6 +136,14 @@ class PublishTests(unittest.TestCase):
             def reject(bundle, reason):
                 package(bundle)
                 with self.assertRaisesRegex(ValueError, reason):
+                    stage(root, root / 'bad', digest(image), digest(archive), binding)
+                self.assertFalse((root / 'bad').exists())
+
+            # A correct outer hash does not excuse a broken member CRC.
+            for sample in (b'fixture', payload['licenses/index.html']):
+                package(payload)
+                archive.write_bytes(archive.read_bytes().replace(sample, b'!' * len(sample), 1))
+                with self.assertRaisesRegex(BadZipFile, 'CRC'):
                     stage(root, root / 'bad', digest(image), digest(archive), binding)
                 self.assertFalse((root / 'bad').exists())
 

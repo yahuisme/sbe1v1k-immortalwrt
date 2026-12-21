@@ -1,6 +1,6 @@
 # SBE1V1K ImmortalWrt
 
-适用于 Spectrum SBE1V1K / Askey RTQ7300T，基于 [ImmortalWrt 官方 master](https://github.com/immortalwrt/immortalwrt/tree/master)，仅支持标准 Mainline 分区布局。
+适用于 Spectrum / Askey SBE1V1K，基于 [ImmortalWrt 官方 master](https://github.com/immortalwrt/immortalwrt/tree/master)，仅支持标准 Mainline 分区布局。
 
 ## 固件下载
 

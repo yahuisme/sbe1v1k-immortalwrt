@@ -41,7 +41,21 @@ function entry(name, data, type = '0') {
   h.write(h.reduce((a, b) => a + b).toString(8).padStart(6, '0') + '\0', 148);
   return [h, data, Buffer.alloc((512 - data.length % 512) % 512)];
 }
-function image(control = board + pin, root = 'hsqs', kernel = Buffer.from('d00dfeed', 'hex')) {
+// Synthetic headers only; not a complete FIT or filesystem.
+function fit(size = 40) {
+  const h = Buffer.alloc(40);
+  h.writeUInt32BE(0xd00dfeed);
+  h.writeUInt32BE(size, 4);
+  return h;
+}
+function squashfs(used = 96, version = 4) {
+  const h = Buffer.alloc(96);
+  h.write('hsqs');
+  h.writeUInt16LE(version, 28);
+  h.writeBigUInt64LE(BigInt(used), 40);
+  return h;
+}
+function image(control = board + pin, root = squashfs(), kernel = fit()) {
   return new Blob([...entry('', '', '5'), ...entry('CONTROL', control), ...entry('kernel', kernel),
     ...entry('root', root), Buffer.alloc(1024), 'fwtool trailer']);
 }
@@ -104,11 +118,32 @@ async function main() {
   p.get('upload-button').emit('click');
   const query = '?format=tar&profile=mainline&board=askey_sbe1v1k&pin=mainline';
   assert.equal(p.posts[0].url, '/action/prepare/firmware' + query);
-  p.status.prepared = true;
+  p.status.prepared = 1;
   p.posts[0].emit('load');
   await flush();
   assert.equal(p.posts[1].url, '/upload/firmware' + query);
   assert.equal(p.posts.length, 2);
+  // /status can finish before the upload XHR delivers its last events.
+  Object.assign(p.status, {prepared: 0, ok: 1, reboot: 1});
+  const before = p.reads.length;
+  p.timers[500](); p.timers[500]();
+  assert.equal(p.reads.length, before + 1, 'do not overlap pending status reads');
+  await flush();
+  const result = p.get('status-message').textContent;
+  assert.match(result, /写入完成/);
+  p.posts[1].emit('load');
+  assert.equal(p.get('status-message').textContent, result);
+
+  const lost = await page();
+  await lost.select(image());
+  const submit = lost.get('upload-button');
+  submit.emit('click');
+  lost.posts[0].emit('error');
+  await lost.timers[1000]();
+  assert.match(lost.get('status-message').textContent, /中断/);
+  assert.equal(submit.disabled, true, 'ambiguous erase must not re-enable writes');
+  submit.emit('click');
+  assert.equal(lost.posts.length, 1);
 
   const q = await page();
   for (const value of ['large', 'qwrt', 'other', '', 'Mainline', 'mainline ', 'mainline\n' + pin]) {
@@ -118,11 +153,19 @@ async function main() {
     q.get('upload-button').emit('click');
   }
   for (const bad of [image(pin), image('BOARD=askey,sbe1v1k\n' + pin), image(board + board),
-    image('BOARD=spectrum_sbe1v1k\n'), image(board, 'junk'), image(board, 'hsqs', 'junk'),
+    image('BOARD=spectrum_sbe1v1k\n'), image(board, 'junk'), image(board, undefined, 'junk'),
     image().slice(0, 2048), new Blob([Buffer.from('d00dfeed', 'hex')]), new Blob([])]) {
     await q.select(bad);
     assert.equal(q.get('upload-button').disabled, true);
     assert.equal(q.get('image-layout-choice').hidden, true);
+    q.get('upload-button').emit('click');
+  }
+  for (const bad of [image(board + pin, 'hsqs'), image(board + pin, squashfs(0)),
+    image(board + pin, squashfs(97)), image(board + pin, squashfs(96, 3)),
+    image(board + pin, undefined, fit(0)), image(board + pin, undefined, fit(41))]) {
+    await q.select(bad);
+    assert.equal(q.get('upload-button').disabled, true, 'invalid FIT/SquashFS header before erase');
+    assert.match(q.get('file-help').textContent, /内核|根文件系统/);
     q.get('upload-button').emit('click');
   }
   await q.select(image(board));
@@ -137,6 +180,12 @@ async function main() {
   choice.value = 'mainline'; choice.emit('change');
   q.get('upload-button').emit('click');
   assert.equal(q.posts[0].url, '/action/prepare/firmware' + query.split('&pin')[0]);
+  q.status.error = 1;
+  q.posts[0].emit('load');
+  await flush();
+  assert.match(q.get('status-message').textContent, /失败/);
+  q.get('upload-button').emit('click');
+  assert.equal(q.posts.length, 1, 'do not repeat a failed operation');
 
   for (const change of [{layout: 'large'}, {layout: 'qwrt', qwrt_unlocked: 1}, {layout: 'factory'},
     {layout: 'unknown'}, {firmware_locked: 1}, {firmware_locked: undefined}, {kernel_pad: 32 * MiB},
@@ -171,6 +220,14 @@ async function main() {
   m.status.ok = true;
   m.posts[0].emit('load');
   await flush();
+  await m.timers[1000]();
+  assert.match(m.get('status-message').textContent, /迁移完成.*不要重启/);
+  m.info.firmware_locked = 1;
+  const reads = m.reads.length;
+  await Promise.all([m.timers[1000](), m.timers[1000]()]);
+  assert.equal(m.reads.length, reads + 1, 'do not supersede slow device reads');
+  assert.match(m.get('status-message').textContent, /核实.*不要重启/);
+  m.info.firmware_locked = 0;
   await m.timers[1000]();
   assert.match(m.get('status-message').textContent, /迁移完成.*不要重启/);
   assert.equal(input.value, '');
