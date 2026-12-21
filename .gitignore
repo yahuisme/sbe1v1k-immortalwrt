@@ -12,3 +12,5 @@ __pycache__/
 [Bb]ackups/
 SBE1V1K-Critical-*/
 *.partial
+/installer/Assistant/BootPins.g.cs
+/bundle/

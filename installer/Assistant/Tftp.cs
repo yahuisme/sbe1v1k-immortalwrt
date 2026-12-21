@@ -76,7 +76,7 @@ internal static class Tftp
             if (!rx.PacketInformation.Address.Equals(IPAddress.Broadcast) && !rx.PacketInformation.Address.Equals(Link.Boot)) continue;
             var reply = lease.Reply(buffer.AsSpan(0, rx.ReceivedBytes));
             if (reply == null) continue;
-            await link.WaitReady(Link.Boot, token);
+            await link.WaitReady(token);
             await dhcp.SendToAsync(reply.AsMemory(), SocketFlags.None, new IPEndPoint(IPAddress.Broadcast, 68), token);
             log(lease.Ready ? "已确认临时租约 " + Link.Peer : "已向直连设备提供地址");
         }
@@ -85,10 +85,12 @@ internal static class Tftp
         {
             var rx = await tftp.ReceiveMessageFromAsync(buffer.AsMemory(), SocketFlags.None, any, token);
             var client = (IPEndPoint)rx.RemoteEndPoint;
-            if (rx.PacketInformation.Interface != link.Index || !client.Address.Equals(Link.Peer) || client.Port == 0) continue;
+            if (rx.PacketInformation.Interface != link.Index || !rx.PacketInformation.Address.Equals(Link.Boot) ||
+                !client.Address.Equals(Link.Peer) || client.Port == 0) continue;
             string? file = ReadRequest(buffer.AsSpan(0, rx.ReceivedBytes));
             if (file == null || (!sentFirst && file != Images.First)) continue;
-            link.Check(Link.Boot);
+            link.Check();
+            if (!sentFirst) log($"收到原厂引导请求：{client.Address} → {Link.Boot}，{file}");
             log("正在发送 " + file);
             await Transfer(link, client, file == Images.First ? first : second, token);
             log(file + " 已收到末块确认");

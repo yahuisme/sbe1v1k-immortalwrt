@@ -20,7 +20,9 @@ Reject(() => Images.Verify(Images.First, [1, 2]), "wrong image digest");
 if (args.Length == 1)
 {
     var images = Images.Load(args[0]);
-    Check(images.First.Length == 859 && images.Second.Length == 804036, "offline boot bundle");
+    Check(images.First.Length == BootPins.FirstSize && images.Second.Length == BootPins.SecondSize, "offline boot bundle");
+    images.Second[^1] ^= 1;
+    Reject(() => Images.Verify(Images.Second, images.Second), "modified offline chainloader");
 }
 byte[] packet = new byte[240];
 packet[0] = packet[1] = 1;
@@ -30,22 +32,26 @@ packet[28] = 2;
 packet[33] = 5;
 new byte[] { 99, 130, 83, 99 }.CopyTo(packet, 236);
 byte[] discover = [..packet, 53, 1, 1, 255];
-byte[] request = [..packet, 53, 1, 3, 50, 4, 172, 16, 252, 10, 54, 4, 172, 16, 252, 252, 255];
+byte[] request = [..packet, 53, 1, 3, 50, 4, 192, 168, 255, 10, 54, 4, 192, 168, 255, 2, 255];
 var lease = new Dhcp();
 Check(lease.Reply(request) == null && !lease.Ready, "no unsolicited lease");
 Check(lease.Reply(discover[..^1]) == null, "truncated option");
 var offer = lease.Reply(discover)!;
 Check(offer[0] == 2 && offer[7] == 45 && offer[242] == 2 && !lease.Ready &&
-    offer.AsSpan(16, 4).SequenceEqual(Link.Peer.GetAddressBytes()) &&
+    offer.AsSpan(16, 8).SequenceEqual(new byte[] { 192, 168, 255, 10, 192, 168, 255, 2 }) &&
+    offer.AsSpan(243, 12).SequenceEqual(new byte[] { 54, 4, 192, 168, 255, 2, 1, 4, 255, 255, 255, 0 }) &&
+    offer.AsSpan(108).StartsWith("rtq7300t_boot_auto_upgrade_fw.img\0"u8) &&
     offer.AsSpan().IndexOf("\u002b\u0005askey"u8) > 0 &&
-    offer.AsSpan().IndexOf("B\u000e172.16.252.252"u8) > 0, "offer: xid, yiaddr, options 43 and 66");
+    offer.AsSpan().IndexOf("B\u000d192.168.255.2"u8) > 0, "offer: xid, yiaddr, options 43 and 66");
 var alien = request.ToArray();
 alien[33]++;
 Check(lease.Reply(alien) == null, "different client");
 request[^2]--;
 Check(lease.Reply(request) == null, "foreign DHCP server");
 request[^2]++;
-Check(lease.Reply(request)![242] == 5 && lease.Ready, "ack");
+var ack = lease.Reply(request)!;
+offer[242] = 5;
+Check(ack.AsSpan().SequenceEqual(offer) && lease.Ready, "ack matches offered network");
 byte[] Rrq(string path) => Encoding.ASCII.GetBytes($"\0\u0001{path}\0octet\0blksize\01468\0");
 Check(Tftp.ReadRequest(Rrq(Images.First)) == Images.First &&
       Tftp.ReadRequest(Rrq(Images.Second)) == Images.Second, "RRQ octet with options");
@@ -87,7 +93,7 @@ const string about = """{"layout":"mainline","kernel_pad":7340032,"firmware_lock
 Recovery.CheckProfile(about);
 Reject(() => Recovery.CheckProfile(about.Replace("mainline", "large")), "wrong profile");
 Reject(() => Recovery.CheckProfile(about.Replace("locked\":0", "locked\":1")), "locked profile");
-Check(Recovery.IsPage("<html>U-Boot SBE1V1K_REPARTITION /partitions /about</html>") &&
+Check(Recovery.IsPage("<html>SBE1V1K 恢复中心 U-Boot SBE1V1K_REPARTITION /partitions /about</html>") &&
     !Recovery.IsPage("<html>U-Boot</html>"), "recovery page markers");
 string[] routes = ["/about", "/partitions", "/backup/boot0.bin", "/backup/boot1.bin",
     .. Enumerable.Range(1, 26).Select(i => $"/backup/partition-{i}.bin")];

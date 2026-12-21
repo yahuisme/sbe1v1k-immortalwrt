@@ -74,37 +74,35 @@ public partial class Wizard : Window
                 {
                     var (first, second) = Images.Load(AppContext.BaseDirectory);
                     Log("两个引导文件 SHA-256 均匹配。正在检查网卡…");
-                    link.Inspect(Link.Boot, true);
+                    link.Check(allowDown: true);
                     await Tftp.BootAsync(link, first, second, Log, token);
                     Log("已停止 DHCP / TFTP。等待 LAN1 恢复链路…");
-                    await link.WaitReady(Link.Boot, token);
+                    await link.WaitReady(token);
                 }
-                await link.WithWebAsync(resume, async () =>
+                link.Check();
+                await Recovery.Save(link, target, Log, token);
+                token.ThrowIfCancellationRequested();
+                var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Dispatcher.Invoke(() =>
                 {
-                    await Recovery.Save(link, target, Log, token);
-                    token.ThrowIfCancellationRequested();
-                    var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    Dispatcher.Invoke(() =>
-                    {
-                        current = link;
-                        done = hold;
-                        Open.IsEnabled = true;
-                        Stop.Content = "完成并还原";
-                        Log("已核对 28 个关键分区的长度和 SHA-256。请保存副本，再打开恢复页手动安装。操作结束前保持向导开启。");
-                    });
-                    await hold.Task.WaitAsync(token);
-                }, Log, token);
+                    current = link;
+                    done = hold;
+                    Open.IsEnabled = true;
+                    Stop.Content = "完成";
+                    Log("已核对 28 个关键分区的长度和 SHA-256。请保存副本，再打开恢复页手动安装。操作结束前保持向导开启。");
+                });
+                await hold.Task.WaitAsync(token);
             }, token);
         }
         catch (OperationCanceledException) { Log(cts.IsCancellationRequested ? "已停止。" : "操作超时。请检查链路、入站规则与设备状态。"); }
-        catch (Exception ex) { Log("未完成：" + ex.Message + " 若已进入恢复环境，手动设 192.168.255.2/24 后可仅备份。"); }
+        catch (Exception ex) { Log("未完成：" + ex.Message); }
         finally
         {
             active = null;
             current = null;
             done = null;
             Open.IsEnabled = Stop.IsEnabled = false;
-            Stop.Content = "停止并还原";
+            Stop.Content = "停止";
             Setup.IsEnabled = Start.IsEnabled = Resume.IsEnabled = true;
             Confirmed.IsChecked = false;
             if (closeAfterStop) Close();
@@ -116,7 +114,7 @@ public partial class Wizard : Window
         if (current == null || done == null || done.Task.IsCompleted) return;
         try
         {
-            current.Check(Link.Web);
+            current.Check();
             Process.Start(new ProcessStartInfo(Recovery.Home) { UseShellExecute = true });
         }
         catch (Exception ex) { Log(ex.Message); }
@@ -124,7 +122,7 @@ public partial class Wizard : Window
 
     bool RequestStop()
     {
-        if (done != null && MessageBox.Show(this, "请确认网页未在安装或写入。现在结束并清理向导添加的临时地址吗？", "结束向导",
+        if (done != null && MessageBox.Show(this, "请确认网页未在安装或写入。现在结束向导吗？", "结束向导",
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
         Stop.IsEnabled = Open.IsEnabled = false;
         if (done != null) done.TrySetResult(true);

@@ -10,9 +10,11 @@ namespace Assistant;
 
 internal static class Recovery
 {
-    public const string Home = "http://192.168.255.1/";
+    const string Address = "192.168.255.1";
+    public const string Home = "http://" + Address + "/";
 
     public static bool IsPage(string html) =>
+        html.Contains("SBE1V1K 恢复中心", StringComparison.Ordinal) &&
         html.Contains("U-Boot", StringComparison.OrdinalIgnoreCase) &&
         html.Contains("SBE1V1K_REPARTITION", StringComparison.Ordinal) &&
         html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
@@ -35,13 +37,13 @@ internal static class Recovery
         ConnectTimeout = TimeSpan.FromSeconds(4),
         ConnectCallback = async (_, token) =>
         {
-            link.Check(Link.Web);
+            link.Check();
             var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             try
             {
                 socket.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)31, IPAddress.HostToNetworkOrder(link.Index));
-                socket.Bind(new IPEndPoint(Link.Web, 0));
-                await socket.ConnectAsync(new IPEndPoint(IPAddress.Parse("192.168.255.1"), 80), token);
+                socket.Bind(new IPEndPoint(Link.Boot, 0));
+                await socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(Address), 80), token);
                 return new NetworkStream(socket, ownsSocket: true);
             }
             catch { socket.Dispose(); throw; }
@@ -64,7 +66,7 @@ internal static class Recovery
             try
             {
                 string html = await Read(client, "/", probe.Token);
-                if (!IsPage(html)) throw new InvalidDataException("未识别到 YYH U-Boot 恢复页，已停止。");
+                if (!IsPage(html)) throw new InvalidDataException("未识别到 SBE1V1K 中文恢复页，已停止。");
                 return;
             }
             catch (HttpRequestException) { }

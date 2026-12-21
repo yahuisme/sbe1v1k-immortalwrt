@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 from zipfile import ZipFile
 
 import yaml
@@ -16,8 +15,17 @@ class PublishTests(unittest.TestCase):
     def test_workflow(self):
         spec = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())
         jobs = spec['jobs']
-        self.assertEqual(set(jobs), {'firmware', 'installer', 'release'})
-        self.assertEqual(set(jobs['release']['needs']), {'firmware', 'installer'})
+        self.assertEqual(set(jobs), {'firmware', 'uboot', 'installer', 'release'})
+        self.assertEqual(set(jobs['release']['needs']), {'firmware', 'uboot', 'installer'})
+        self.assertEqual(set(jobs['installer']['needs']), {'firmware', 'uboot'})
+        for name in ('installer', 'release'):
+            self.assertIn("needs.uboot.result == 'success'", jobs[name]['if'])
+            self.assertIn("needs.firmware.outputs.validated == 'success'", jobs[name]['if'])
+            self.assertIn('!cancelled()', jobs[name]['if'])
+        self.assertIn('bash uboot/build.sh', str(jobs['uboot']['steps']))
+        install, = (line for step in jobs['uboot']['steps'] for line in step.get('run', '').splitlines()
+                    if line.startswith('sudo apt-get install '))
+        self.assertIn('libc6-dev-arm64-cross', install.split())
         upload, = (s for s in jobs['firmware']['steps'] if s.get('id') == 'artifact')
         self.assertEqual(upload.get('if'), "${{ !cancelled() && steps.formal.outcome == 'success' }}")
         self.assertEqual(jobs['firmware']['outputs']['artifact'],
@@ -25,7 +33,8 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(jobs['firmware']['outputs']['validated'], '${{ steps.formal.outcome }}')
         self.assertEqual(jobs['release']['if'].strip(),
                          "${{ !cancelled() && github.ref == 'refs/heads/main' && "
-                         "needs.installer.result == 'success' && needs.firmware.outputs.validated == 'success' && "
+                         "needs.uboot.result == 'success' && needs.installer.result == 'success' && "
+                         "needs.firmware.outputs.validated == 'success' && "
                          "needs.firmware.outputs.artifact != '' && needs.installer.outputs.artifact != '' }}")
         self.assertFalse(spec['concurrency']['cancel-in-progress'])
         for name in ('firmware', 'installer'):
@@ -42,18 +51,31 @@ class PublishTests(unittest.TestCase):
         images = (assistant / 'Images.cs').read_text()
         for file in (boot_bundle.FIRST, boot_bundle.SECOND):
             self.assertIn(file, images)
-            self.assertIn(boot_bundle.FILES['boot/' + file][2], images)
+        for key in ('FirstSha', 'SecondSha', 'FirstSize', 'SecondSize'):
+            self.assertIn('BootPins.' + key, images)
+        link = (assistant / 'Link.cs').read_text()
+        self.assertIn('192.168.255.2', link)
+        self.assertIn('192.168.255.10', link)
+        self.assertIn('PrefixLength != 24', link)
+        self.assertNotRegex(link, 'HoldAlias|AddIPAddress|runas|WithWebAsync')
+        self.assertIn('192.168.255.1', (assistant / 'Recovery.cs').read_text())
+        self.assertIn('1, 4, 255, 255, 255, 0,', (assistant / 'Dhcp.cs').read_text())
+        self.assertEqual(Path('uboot/boot.cmd').read_text().splitlines(), [
+            'setenv serverip 192.168.255.2', 'tftpboot 0x80000000 initramfs.itb && bootm 0x80000000'])
         spec = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())
         runs = [step.get('run', '') for step in spec['jobs']['installer']['steps']]
-        prepare = runs.index('python scripts/boot_bundle.py output')
+        prepare = runs.index('python scripts/boot_bundle.py prepare')
+        self.assertIn('dotnet publish', runs[prepare + 1])
+        self.assertTrue(any('node tests/recovery.test.js' in v for v in runs))
+        self.assertIn('python3 /cache-scripts/pin_layout.py', str(spec['jobs']['firmware']['steps']))
+        prepare += 1
         self.assertIn('dotnet run --project installer/SelfTest', runs[prepare + 1])
         self.assertIn('$env:GITHUB_WORKSPACE/output', runs[prepare + 1])
         self.assertIn('CreateFromDirectory', runs[prepare + 2])
 
     def test_staging(self):
         payload = {name: name.encode() for name in boot_bundle.FILES}
-        pins = {name: ('fixture', len(data), hashlib.sha256(data).hexdigest()) for name, data in payload.items()}
-        with tempfile.TemporaryDirectory() as tmp, patch.object(boot_bundle, 'FILES', pins):
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             image = root / 'firmware' / IMAGE
             archive = root / 'installer' / ASSISTANT
@@ -71,12 +93,26 @@ class PublishTests(unittest.TestCase):
             def digest(path):
                 return hashlib.sha256(path.read_bytes()).hexdigest()
 
-            package(payload)
             output = root / 'output'
+            bundle = root / 'bundle'
+            for name, data in payload.items():
+                (bundle / name).parent.mkdir(exist_ok=True, parents=True)
+                (bundle / name).write_bytes(data)
+            binding = boot_bundle.binding(bundle)
+            pins = root / 'BootPins.g.cs'
+            with self.assertRaisesRegex(ValueError, 'Invalid boot'):
+                boot_bundle.prepare(bundle, root / 'output', pins, '0' * 64)
+            self.assertFalse(pins.exists())
+            boot_bundle.prepare(bundle, root / 'prepared', pins, binding)
+            for name in (boot_bundle.FIRST, boot_bundle.SECOND):
+                self.assertIn(digest(bundle / 'boot' / name), pins.read_text())
+            package(payload)
+            with self.assertRaisesRegex(ValueError, 'Invalid boot'):
+                stage(root, output, digest(image), digest(archive), '0' * 64)
             for a, b in [('1'*64, digest(archive)), (digest(image), '1'*64)]:
                 with self.assertRaises(ValueError):
-                    stage(root, output, a, b)
-            stage(root, output, digest(image), digest(archive))
+                    stage(root, output, a, b, binding)
+            stage(root, output, digest(image), digest(archive), binding)
             proof = output / 'accepted-images.json'
             self.assertEqual({p.name for p in verify(output, proof, digest(proof))}, set(ASSETS))
             self.assertEqual(len(json.loads(proof.read_text())['images']), 3)
@@ -88,7 +124,7 @@ class PublishTests(unittest.TestCase):
             def reject(bundle, reason):
                 package(bundle)
                 with self.assertRaisesRegex(ValueError, reason):
-                    stage(root, root / 'bad', digest(image), digest(archive))
+                    stage(root, root / 'bad', digest(image), digest(archive), binding)
                 self.assertFalse((root / 'bad').exists())
 
             reject({}, 'Missing boot')

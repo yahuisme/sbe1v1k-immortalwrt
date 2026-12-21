@@ -14,7 +14,7 @@ else:
     from verify_staged import ASSISTANT, IMAGE, collect
 
 
-def stage(inputs, output, image_sha, zip_sha):
+def stage(inputs, output, image_sha, zip_sha, boot_sha):
     image = inputs / 'firmware' / IMAGE
     archive = inputs / 'installer' / ASSISTANT
     for path, expected in ((image, image_sha), (archive, zip_sha)):
@@ -25,6 +25,7 @@ def stage(inputs, output, image_sha, zip_sha):
                 raise ValueError('Native output changed: ' + path.name)
     with ZipFile(archive) as z:
         seen = set()
+        hashes = {}
         for entry in z.infolist():
             name = entry.filename
             p = PurePosixPath(name)
@@ -36,12 +37,12 @@ def stage(inputs, output, image_sha, zip_sha):
             seen.add(name.casefold())
             if name in boot_bundle.FILES:
                 with z.open(entry) as stream:
-                    boot_bundle.check(name, entry.file_size, stream)
+                    hashes[name] = boot_bundle.digest(stream)
             elif (p.parts[0].casefold() in ('boot', 'licenses')
                   or p.suffix.lower() in ('.img', '.itb', '.tar', '.bin', '.gz')):
                 raise ValueError('Unexpected assistant member')
-        if not boot_bundle.FILES.keys() <= set(z.namelist()):
-            raise ValueError('Missing boot bundle member')
+        if boot_bundle.seal(hashes) != boot_sha:
+            raise ValueError('Invalid boot bundle')
         for member in ('install.md', 'SBE1V1K.exe', 'SBE1V1K.dll', 'coreclr.dll', 'PresentationFramework.dll'):
             if z.getinfo(member).file_size <= 0:
                 raise ValueError('Empty assistant member: ' + member)
@@ -60,4 +61,4 @@ def stage(inputs, output, image_sha, zip_sha):
 
 
 if __name__ == '__main__':
-    stage(Path('inputs'), Path('firmware'), os.environ['IMAGE_SHA'], os.environ['ZIP_SHA'])
+    stage(Path('inputs'), Path('firmware'), os.environ['IMAGE_SHA'], os.environ['ZIP_SHA'], os.environ['BOOT_SHA'])

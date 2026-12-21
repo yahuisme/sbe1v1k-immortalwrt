@@ -13,10 +13,8 @@ internal static class Images
     {
         string expected = name switch
         {
-            // hhaa12321/SBE1V1K-OpenWrt-Flash-Guide 7563171dfa72aa139944b875805859467862d21c tftp-root
-            First => "498bc402dc720bd7cd93ffc400fbbd308d64785e950a8a5bc54ae72896a09bba",
-            // YYH2913/http-uboot sbe1v1k_261116, sbe1v1k-chainloader.itb
-            Second => "52bc76d14fd2e24d1b22565cec950309785cd4d8049e9e23292b007649480d0a",
+            First => BootPins.FirstSha,
+            Second => BootPins.SecondSha,
             _ => throw new InvalidDataException("未知文件")
         };
         if (!SHA256.HashData(data).AsSpan().SequenceEqual(Convert.FromHexString(expected)))
@@ -37,6 +35,6 @@ internal static class Images
             Verify(request, data);
             return data;
         }
-        return (Read(First, First, 859), Read(Original, Second, 804036));
+        return (Read(First, First, BootPins.FirstSize), Read(Original, Second, BootPins.SecondSize));
     }
 }

@@ -40,8 +40,10 @@ def inspect_archive(stream, dest=None):
             raise ValueError('Incomplete sysupgrade')
         sizes = files['kernel'].size, files['root'].size
         check_sizes(*sizes)
-        if tar.extractfile(files['CONTROL']).read(256) != f'BOARD={PROFILE}\n'.encode():
-            raise ValueError('Wrong CONTROL board')
+        expected = f'BOARD={PROFILE}\nSBE1V1K_LAYOUT=mainline\n'.encode()
+        if (list(files) != ['CONTROL', 'kernel', 'root'] or
+                tar.extractfile(files['CONTROL']).read(256) != expected):
+            raise ValueError('Wrong CONTROL board, layout or member order')
         for part, magic in [('kernel', b'\xd0\x0d\xfe\xed'), ('root', b'hsqs')]:
             with tar.extractfile(files[part]) as src:
                 if src.read(4) != magic:

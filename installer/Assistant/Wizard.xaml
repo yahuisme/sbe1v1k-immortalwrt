@@ -22,7 +22,7 @@
    <TextBlock>仅临时引导并备份 boot0、boot1 和 p01–p26，不含原厂根文件系统和用户数据，不能完整回退。安装由你在浏览器中确认。</TextBlock>
    <StackPanel x:Name="Setup">
     <TextBlock FontWeight="Bold" Margin="0,14,0,4">1　选择专用有线网卡</TextBlock>
-    <TextBlock>电脑只接 LAN1，断开其他网络，禁用共享和网桥。自行记录原设置，手动设 172.16.252.252/16，不设网关。引导后会请求授权临时添加 192.168.255.2/24；也可提前手动添加。仅备份只需后者。</TextBlock>
+    <TextBlock>电脑只接 LAN1，断开其他网络，禁用共享和网桥。自行记录原设置，手动设 192.168.255.2/24，不设网关。引导和恢复全程使用该地址，不用切换。</TextBlock>
     <DockPanel>
      <Button DockPanel.Dock="Right" Click="Refresh">刷新</Button>
      <ComboBox x:Name="Adapters" DisplayMemberPath="Label" SelectionChanged="AdapterChanged" Margin="0,4,8,4" Padding="6"/>
@@ -37,11 +37,11 @@
     <Button x:Name="Start" Click="Run" Background="#0C5A80" Foreground="White">引导并备份</Button>
     <Button x:Name="Resume" Click="Run">仅备份（已在恢复页）</Button>
     <Button x:Name="Open" Click="OpenPage" IsEnabled="False">打开恢复页</Button>
-    <Button x:Name="Stop" Click="Finish" IsEnabled="False">停止并还原</Button>
+    <Button x:Name="Stop" Click="Finish" IsEnabled="False">停止</Button>
    </WrapPanel>
    <TextBox x:Name="LogBox" Height="155" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"
     VerticalContentAlignment="Top" Background="#132A40" Foreground="#EEFBFF"/>
-   <TextBlock Foreground="#923908">不更改防火墙。若被拦截，仅在隔离网卡上允许本程序 UDP 67、69。结束时只移除程序添加的临时地址，手动设置请自行还原。写入期间请勿退出或断电。</TextBlock>
+   <TextBlock Foreground="#923908">不更改防火墙。若被拦截，仅在隔离网卡上允许本程序 UDP 67、69。刷完请自行还原网卡设置。写入期间请勿退出或断电。</TextBlock>
   </StackPanel>
  </ScrollViewer>
 </Window>
