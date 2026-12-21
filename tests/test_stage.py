@@ -90,7 +90,12 @@ class PublishTests(unittest.TestCase):
         runs = [step.get('run', '') for step in spec['jobs']['installer']['steps']]
         prepare = runs.index('python scripts/boot_bundle.py prepare')
         self.assertIn('dotnet publish', runs[prepare + 1])
-        self.assertIn('--check-bundle', runs[prepare + 3])
+        package = runs[prepare + 3]
+        exe = 'SBE1V1K 刷机助手.exe'
+        self.assertIn(f"-NewName '{exe}' -PassThru", package)
+        self.assertIn("Start-Process -FilePath $exe.FullName -ArgumentList '--check-bundle'", package)
+        for doc in ('README.md', 'docs/install.md'):
+            self.assertIn(f'`{exe}`', Path(doc).read_text())
         self.assertIn('python3 /cache-scripts/pin_layout.py', str(spec['jobs']['firmware']['steps']))
         prepare += 1
         self.assertIn('dotnet run --project installer/SelfTest', runs[prepare + 1])
@@ -227,7 +232,7 @@ class PublishTests(unittest.TestCase):
 
             def package(bundle):
                 with ZipFile(archive, 'w') as z:
-                    for name in ('install.md', 'SBE1V1K.exe'):
+                    for name in ('install.md', 'SBE1V1K 刷机助手.exe'):
                         z.writestr(name, b'fixture')
                     for name, data in bundle.items():
                         z.writestr(name, data)
@@ -283,7 +288,8 @@ class PublishTests(unittest.TestCase):
                 with self.subTest(name=name):
                     reject({k: v for k, v in payload.items() if k != name}, 'Missing boot')
                     reject({**payload, name: b'x' * len(data)}, 'Invalid boot')
-            for extra in ('coreclr.dll', 'zh-Hans/test.dll', 'createdump.exe', 'boot.img', 'boot/initramfs.itb', 'backup.bin', 'boot/../x',
+            for extra in ('SBE1V1K.exe', 'coreclr.dll', 'zh-Hans/test.dll', 'createdump.exe',
+                          'boot.img', 'boot/initramfs.itb', 'backup.bin', 'boot/../x',
                           'boot/' + boot_bundle.FIRST.upper(), 'licenses/extra', 'boot//x'):
                 with self.subTest(extra=extra):
                     reject({**payload, extra: b'forbidden'}, 'Unexpected assistant member')

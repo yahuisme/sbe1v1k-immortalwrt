@@ -11,7 +11,7 @@
 | 文件 | 用途 |
 | --- | --- |
 | `*-squashfs-sysupgrade.bin` | 系统固件，三种方式通用，无需解压 |
-| `SBE1V1K-Assistant-win-x64.zip` | Windows x64 离线刷机助手，完整解压后运行 `SBE1V1K.exe` |
+| `SBE1V1K-Assistant-win-x64.zip` | Windows x64 离线刷机助手，完整解压后运行 `SBE1V1K 刷机助手.exe` |
 | `SHA256SUMS` | 固件和助手的 SHA-256 校验值 |
 
 ## 特性

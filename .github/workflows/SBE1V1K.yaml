@@ -400,7 +400,8 @@ jobs:
         run: |
           $items = (Get-ChildItem output -Force).Name
           if (Compare-Object @('boot','licenses','SBE1V1K.exe') $items) { throw 'Unexpected publish layout' }
-          $check = Start-Process -FilePath (Resolve-Path output/SBE1V1K.exe).Path -ArgumentList '--check-bundle' -Wait -PassThru
+          $exe = Rename-Item -LiteralPath 'output/SBE1V1K.exe' -NewName 'SBE1V1K 刷机助手.exe' -PassThru
+          $check = Start-Process -FilePath $exe.FullName -ArgumentList '--check-bundle' -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "Assistant check failed: $($check.ExitCode)" }
           Copy-Item docs/install.md output/
           $zip = 'SBE1V1K-Assistant-win-x64.zip'
