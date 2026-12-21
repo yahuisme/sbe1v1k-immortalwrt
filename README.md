@@ -21,4 +21,4 @@
 
 每日构建，也可在 [Actions](https://github.com/yahuisme/sbe1v1k-immortalwrt/actions/workflows/SBE1V1K.yaml) 手动触发。仅保留最新一版正式 Release；新版本通过校验后再清理旧版。构建记录在 Actions 保留 30 天。
 
-固件使用 `*-askey_sbe1v1k-squashfs-sysupgrade.bin`，不要解压。首次安装时另解压 `SBE1V1K-Assistant-win-x64.zip`，运行 `SBE1V1K.exe`。助手可联网下载引导文件或离线选择，不包含第三方引导文件或系统固件。需手动设置直连网卡的初始 IPv4，写入由用户在恢复网页确认。
+固件使用 `*-askey_sbe1v1k-squashfs-sysupgrade.bin`，不要解压。首次安装时另解压 `SBE1V1K-Assistant-win-x64.zip`，运行 `SBE1V1K.exe`。助手自带两份引导文件和教程，自动校验，无需联网或选择引导目录。系统固件单独下载。需手动设置直连网卡的初始 IPv4，写入由用户在恢复网页确认。

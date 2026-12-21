@@ -17,7 +17,7 @@ public partial class Wizard : Window
     {
         InitializeComponent();
         Refresh(this, new RoutedEventArgs());
-        Log("联网时先下载引导文件，已有文件可直接选择引导目录。待提示服务就绪后，再按教程启动设备。");
+        Log("引导文件随助手提供，无需联网。请先备好同版固件，等提示服务就绪后再按教程启动设备。");
     }
 
     void Log(string text) => Dispatcher.Invoke(() =>
@@ -49,48 +49,6 @@ public partial class Wizard : Window
         Log("请选择本地固定磁盘上的文件夹。");
         return previous;
     }
-    async void Prepare(object sender, RoutedEventArgs e)
-    {
-        if (active != null) return;
-        string parent = Choose("");
-        if (parent.Length == 0) return;
-        using var cts = active = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        Setup.IsEnabled = Start.IsEnabled = Resume.IsEnabled = false;
-        Inputs.Text = "";
-        Stop.Content = "取消下载";
-        Stop.IsEnabled = true;
-        try
-        {
-            Log("从 GitHub 获取固定版本的两份引导文件…");
-            Inputs.Text = await Images.PrepareAsync(parent, cts.Token);
-            Log("引导文件已校验。请断开其他网络、配置专用网卡后再引导。");
-        }
-        catch (OperationCanceledException) { Log("下载已取消或超时。"); }
-        catch (Exception ex) { Log("下载失败，可按教程手动准备：" + ex.Message); }
-        finally
-        {
-            active = null;
-            Confirmed.IsChecked = false;
-            Stop.IsEnabled = false;
-            Stop.Content = "停止并还原";
-            Setup.IsEnabled = Start.IsEnabled = Resume.IsEnabled = true;
-            if (closeAfterStop) Close();
-        }
-    }
-    void PickImages(object sender, RoutedEventArgs e)
-    {
-        string folder = Choose(Inputs.Text);
-        Inputs.Text = "";
-        if (folder.Length == 0) return;
-        try
-        {
-            Images.Load(folder, Images.First);
-            Images.Load(folder, Images.Second);
-            Inputs.Text = folder;
-            Log("已核对两个引导文件的 SHA-256。请断开其他网络后再引导，发送前会重新核对。");
-        }
-        catch (Exception ex) { Log("引导文件未就绪：" + ex.Message); }
-    }
     void PickBackup(object sender, RoutedEventArgs e) => Output.Text = Choose(Output.Text);
 
     async void Run(object sender, RoutedEventArgs e)
@@ -98,12 +56,12 @@ public partial class Wizard : Window
         bool resume = sender == Resume;
         if (active != null) return;
         if (Adapters.SelectedItem is not Link link || Confirmed.IsChecked != true ||
-            Output.Text.Length == 0 || (!resume && Inputs.Text.Length == 0))
+            Output.Text.Length == 0)
         {
-            Log("请先选择网卡、确认隔离并选择所需目录。");
+            Log("请先选择网卡、确认隔离并选择备份目录。");
             return;
         }
-        string source = Inputs.Text, target = Output.Text;
+        string target = Output.Text;
         using var cts = active = new CancellationTokenSource();
         var token = cts.Token;
         Setup.IsEnabled = Start.IsEnabled = Resume.IsEnabled = false;
@@ -114,8 +72,7 @@ public partial class Wizard : Window
             {
                 if (!resume)
                 {
-                    var first = Images.Load(source, Images.First);
-                    var second = Images.Load(source, Images.Second);
+                    var (first, second) = Images.Load(AppContext.BaseDirectory);
                     Log("两个引导文件 SHA-256 均匹配。正在检查网卡…");
                     link.Inspect(Link.Boot, true);
                     await Tftp.BootAsync(link, first, second, Log, token);

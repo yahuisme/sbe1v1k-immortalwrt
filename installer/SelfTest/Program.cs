@@ -17,6 +17,11 @@ void Reject(Action work, string name)
 }
 
 Reject(() => Images.Verify(Images.First, [1, 2]), "wrong image digest");
+if (args.Length == 1)
+{
+    var images = Images.Load(args[0]);
+    Check(images.First.Length == 859 && images.Second.Length == 804036, "offline boot bundle");
+}
 byte[] packet = new byte[240];
 packet[0] = packet[1] = 1;
 packet[2] = 6;

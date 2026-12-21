@@ -28,12 +28,11 @@
      <ComboBox x:Name="Adapters" DisplayMemberPath="Label" SelectionChanged="AdapterChanged" Margin="0,4,8,4" Padding="6"/>
     </DockPanel>
     <CheckBox x:Name="Confirmed" Margin="0,6" Foreground="#923908">我已确认是专用物理网卡直连 LAN1，无交换机、无其他设备，操作期间不换线。</CheckBox>
-    <TextBlock FontWeight="Bold" Margin="0,12,0,4">2　选择本地文件夹</TextBlock>
-    <TextBlock>联网时先下载并校验引导文件，或选择已有两个引导文件的目录。备份含设备私密数据，请选非同步的本地私有目录。</TextBlock>
-    <DockPanel><Button Click="Prepare">下载引导文件</Button><Button Width="116" Click="PickImages">引导目录</Button><TextBox x:Name="Inputs"/></DockPanel>
+    <TextBlock FontWeight="Bold" Margin="0,12,0,4">2　选择备份目录</TextBlock>
+    <TextBlock>备份含设备私密数据，请选非同步的本地私有目录，预留 256 MiB。</TextBlock>
     <DockPanel><Button Width="116" Click="PickBackup">备份目录</Button><TextBox x:Name="Output"/></DockPanel>
    </StackPanel>
-   <TextBlock FontWeight="Bold" Margin="0,12,0,4">3　引导、核对备份，再手动安装</TextBlock>
+   <TextBlock FontWeight="Bold" Margin="0,12,0,4">3　引导并备份</TextBlock>
    <WrapPanel>
     <Button x:Name="Start" Click="Run" Background="#0C5A80" Foreground="White">引导并备份</Button>
     <Button x:Name="Resume" Click="Run">仅备份（已在恢复页）</Button>

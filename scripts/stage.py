@@ -7,8 +7,10 @@ import shutil
 from zipfile import ZipFile
 
 if __package__:
+    from . import boot_bundle
     from .verify_staged import ASSISTANT, IMAGE, collect
 else:
+    import boot_bundle
     from verify_staged import ASSISTANT, IMAGE, collect
 
 
@@ -27,9 +29,19 @@ def stage(inputs, output, image_sha, zip_sha):
             name = entry.filename
             p = PurePosixPath(name)
             if (name.casefold() in seen or p.is_absolute() or '..' in p.parts or ':' in name or '\\' in name
-                    or p.suffix.lower() in ('.img', '.itb', '.tar', '.bin')):
+                    or name != p.as_posix() or entry.orig_filename != name
+                    or any(part.endswith((' ', '.')) for part in p.parts)
+                    or (entry.external_attr >> 16) & 0o170000 == 0o120000):
                 raise ValueError('Unexpected assistant member')
             seen.add(name.casefold())
+            if name in boot_bundle.FILES:
+                with z.open(entry) as stream:
+                    boot_bundle.check(name, entry.file_size, stream)
+            elif (p.parts[0].casefold() in ('boot', 'licenses')
+                  or p.suffix.lower() in ('.img', '.itb', '.tar', '.bin', '.gz')):
+                raise ValueError('Unexpected assistant member')
+        if not boot_bundle.FILES.keys() <= set(z.namelist()):
+            raise ValueError('Missing boot bundle member')
         for member in ('install.md', 'SBE1V1K.exe', 'SBE1V1K.dll', 'coreclr.dll', 'PresentationFramework.dll'):
             if z.getinfo(member).file_size <= 0:
                 raise ValueError('Empty assistant member: ' + member)
