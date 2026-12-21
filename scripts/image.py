@@ -1,5 +1,6 @@
 """Gate the actual sysupgrade, not just its filename or build directory."""
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,6 +12,29 @@ TARGET = 'qualcommbe/ipq95xx'
 PROFILE = 'askey_sbe1v1k'
 BOARD = 'askey,sbe1v1k'
 PREFIX = f'sysupgrade-{PROFILE}'
+APPS = ('sbe1v1k-fancontrol', 'wifi7', 'homeproxy', 'ttyd', 'wol')
+REQUIRED = {pkg for app in APPS for pkg in (f'luci-app-{app}', f'luci-i18n-{app}-zh-cn')} | {
+    'luci-base', 'luci-i18n-base-zh-cn', 'kmod-hwmon-pwmfan', 'kmod-ath12k',
+    'ipq-wifi-askey_sbe1v1k', 'kmod-qcom-ppe', 'hostapd-utils', 'ttyd', 'etherwake',
+    'sing-box-tiny', 'ip-full', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun', 'curl',
+}
+
+
+def check_config(text):
+    values = {}
+    for line in text.splitlines():
+        m = re.fullmatch(r'(?:# )?CONFIG_PACKAGE_([^ =]+)(?:=(.*)| is not set)', line)
+        if m:
+            values.setdefault(m[1], []).append(m[2] or 'n')
+    invalid = sorted(name for name in REQUIRED if values.get(name) != ['y'])
+    if invalid or values.get('sing-box', ['n']) != ['n']:
+        raise ValueError(f'Invalid built-in selection: {invalid}, full sing-box: {values.get("sing-box")}')
+
+
+def check_packages(installed):
+    missing = REQUIRED - installed.keys()
+    if missing or 'sing-box' in installed:
+        raise ValueError(f'Missing packages: {missing}, full sing-box: {"sing-box" in installed}')
 
 
 def check_sizes(kernel, root):
@@ -82,10 +106,7 @@ def collect(output):
         subprocess.run(['unsquashfs', '-no-progress', '-d', root, work / 'root'], check=True)
         source = Path('.external-packages/provenance.json')
         installed = external_packages.verify_root(root, source)
-        required = {'luci-base', 'luci-i18n-base-zh-cn', 'kmod-hwmon-pwmfan', 'kmod-ath12k',
-                    'ipq-wifi-askey_sbe1v1k', 'kmod-qcom-ppe'}
-        if not required <= installed.keys():
-            raise ValueError(f'Missing packages: {required - installed.keys()}')
+        check_packages(installed)
         for script in ('99-sbe1v1k-defaults', '99-sbe1v1k-aurora'):
             rel = Path('etc/uci-defaults') / script
             if (root / rel).read_bytes() != (Path('/bld/user/default/files') / rel).read_bytes():
@@ -99,4 +120,7 @@ def collect(output):
 
 
 if __name__ == '__main__':
-    collect(Path(sys.argv[1]))
+    if sys.argv[1:] == ['--check-config']:
+        check_config(Path('.config').read_text())
+    else:
+        collect(Path(sys.argv[1]))

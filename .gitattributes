@@ -1,0 +1,2 @@
+# Unified diff context includes a literal leading space.
+user/sbe1v1k-patches/*/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

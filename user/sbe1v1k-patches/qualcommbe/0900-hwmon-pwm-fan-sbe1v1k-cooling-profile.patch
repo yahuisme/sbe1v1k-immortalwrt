@@ -1,0 +1,257 @@
+From: yahuisme <40222380+yahuisme@users.noreply.github.com>
+Subject: hwmon: pwm-fan: add SBE1V1K cooling profiles
+
+Keep thermal demand separate from the output. Auto follows the native
+table. Quiet softens only the second step; boost and full impose lower
+bounds. Serialize changes with the PWM mutex.
+Expose the board-specific platform attribute only after cooling device
+registration, and prevent direct hwmon writes on this device.
+
+--- a/drivers/hwmon/pwm-fan.c
++++ b/drivers/hwmon/pwm-fan.c
+@@ -13,6 +13,7 @@
+ #include <linux/mod_devicetable.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/property.h>
+ #include <linux/pwm.h>
+@@ -58,6 +59,12 @@
+ 	unsigned int pwm_fan_max_state;
+ 	unsigned int *pwm_fan_cooling_levels;
+ 	struct thermal_cooling_device *cdev;
++
++	/* SBE1V1K only: pwm_fan_state remains the thermal demand. */
++	bool sbe1v1k;
++	unsigned int profile;
++	bool suspended;
++	bool apply_failed;
+ 
+ 	struct hwmon_chip_info info;
+ 	struct hwmon_channel_info fan_channel;
+@@ -251,6 +258,73 @@
+ 	return ret;
+ }
+ 
++/* Called with ctx->lock held. Do not commit a new profile on failure. */
++static int pwm_fan_apply_profile(struct pwm_fan_ctx *ctx, unsigned int profile)
++{
++	unsigned int state = ctx->pwm_fan_state;
++	unsigned int pwm;
++	int ret;
++
++	/* 0: auto, 1: quiet, 2: boost, 3: full. Keep both hot steps. */
++	if (profile == 1 && state == 1)
++		pwm = 54;
++	else {
++		if (profile >= 2)
++			state = max(state, profile);
++		pwm = ctx->pwm_fan_cooling_levels[state];
++	}
++
++	if (!ctx->apply_failed && ctx->enabled && pwm == ctx->pwm_value)
++		return 0;
++
++	ret = __set_pwm(ctx, pwm);
++	ctx->apply_failed = !!ret;
++	return ret;
++}
++
++static ssize_t cooling_profile_show(struct device *dev,
++				  struct device_attribute *attr, char *buf)
++{
++	struct pwm_fan_ctx *ctx = dev_get_drvdata(dev);
++
++	guard(mutex)(&ctx->lock);
++	return sysfs_emit(buf, "%u\n", ctx->profile);
++}
++
++static ssize_t cooling_profile_store(struct device *dev,
++				   struct device_attribute *attr,
++				   const char *buf, size_t count)
++{
++	struct pwm_fan_ctx *ctx = dev_get_drvdata(dev);
++	unsigned int profile;
++	int ret;
++
++	ret = kstrtouint(buf, 10, &profile);
++	if (ret)
++		return ret;
++	if (profile > 3)
++		return -EINVAL;
++
++	guard(mutex)(&ctx->lock);
++	if (ctx->suspended)
++		return -EBUSY;
++
++	ret = pwm_fan_apply_profile(ctx, profile);
++	if (ret)
++		return ret;
++	ctx->profile = profile;
++	return count;
++}
++static DEVICE_ATTR_RW(cooling_profile);
++
++static struct attribute *pwm_fan_profile_attrs[] = {
++	&dev_attr_cooling_profile.attr,
++	NULL,
++};
++static const struct attribute_group pwm_fan_profile_group = {
++	.attrs = pwm_fan_profile_attrs,
++};
++
+ static void pwm_fan_update_state(struct pwm_fan_ctx *ctx, unsigned long pwm)
+ {
+ 	int i;
+@@ -315,6 +389,10 @@
+ 	struct pwm_fan_ctx *ctx = dev_get_drvdata(dev);
+ 	int ret;
+ 
++	/* Direct writes would desynchronise the thermal governor's target. */
++	if (ctx->sbe1v1k)
++		return -EOPNOTSUPP;
++
+ 	switch (attr) {
+ 	case hwmon_pwm_input:
+ 		if (val < 0 || val > MAX_PWM)
+@@ -347,6 +425,13 @@
+ 	case hwmon_pwm:
+ 		switch (attr) {
+ 		case hwmon_pwm_input:
++			if (ctx->sbe1v1k) {
++				guard(mutex)(&ctx->lock);
++				if (ctx->apply_failed || ctx->suspended)
++					return -EIO;
++				*val = ctx->pwm_value;
++				return 0;
++			}
+ 			*val = ctx->pwm_value;
+ 			return 0;
+ 		case hwmon_pwm_enable:
+@@ -369,7 +454,7 @@
+ {
+ 	switch (type) {
+ 	case hwmon_pwm:
+-		return 0644;
++		return ((const struct pwm_fan_ctx *)data)->sbe1v1k ? 0444 : 0644;
+ 
+ 	case hwmon_fan:
+ 		return 0444;
+@@ -407,7 +492,7 @@
+ 	if (!ctx)
+ 		return -EINVAL;
+ 
+-	*state = ctx->pwm_fan_state;
++	*state = READ_ONCE(ctx->pwm_fan_state);
+ 
+ 	return 0;
+ }
+@@ -420,6 +505,15 @@
+ 
+ 	if (!ctx || (state > ctx->pwm_fan_max_state))
+ 		return -EINVAL;
++
++	if (ctx->sbe1v1k) {
++		guard(mutex)(&ctx->lock);
++		/* The core may cache this target even after a failed write. */
++		WRITE_ONCE(ctx->pwm_fan_state, state);
++		if (ctx->suspended)
++			return 0;
++		return pwm_fan_apply_profile(ctx, ctx->profile);
++	}
+ 
+ 	if (state == ctx->pwm_fan_state)
+ 		return 0;
+@@ -484,6 +578,8 @@
+ {
+ 	struct pwm_fan_ctx *ctx = __ctx;
+ 
++	mutex_lock(&ctx->lock);
++	ctx->suspended = true;
+ 	if (ctx->pwm_shutdown) {
+ 		ctx->enable_mode = pwm_enable_reg_enable;
+ 		__set_pwm(ctx, ctx->pwm_shutdown);
+@@ -492,6 +588,7 @@
+ 		ctx->enable_mode = pwm_disable_reg_disable;
+ 		pwm_fan_power_off(ctx, true);
+ 	}
++	mutex_unlock(&ctx->lock);
+ }
+ 
+ static void pwm_fan_timer_cleanup(void *__ctx)
+@@ -561,6 +658,18 @@
+ 	ret = pwm_fan_get_cooling_data(dev, ctx);
+ 	if (ret)
+ 		return ret;
++
++	/* Only the stock root fan node and its exact four cooling levels. */
++	ctx->sbe1v1k = IS_ENABLED(CONFIG_THERMAL) &&
++		of_machine_is_compatible("askey,sbe1v1k") &&
++		dev->of_node && dev->of_node->parent &&
++		of_node_is_root(dev->of_node->parent) &&
++		of_node_name_eq(dev->of_node, "pwm-fan") &&
++		ctx->pwm_fan_max_state == 3 &&
++		ctx->pwm_fan_cooling_levels[0] == 36 &&
++		ctx->pwm_fan_cooling_levels[1] == 72 &&
++		ctx->pwm_fan_cooling_levels[2] == 128 &&
++		ctx->pwm_fan_cooling_levels[3] == 255;
+ 
+ 	/* use maximum cooling level if provided */
+ 	if (ctx->pwm_fan_cooling_levels)
+@@ -686,6 +795,7 @@
+ 	ctx->info.ops = &pwm_fan_hwmon_ops;
+ 	ctx->info.info = channels;
+ 
++	ctx->pwm_fan_state = ctx->pwm_fan_max_state;
+ 	hwmon = devm_hwmon_device_register_with_info(dev, "pwmfan",
+ 						     ctx, &ctx->info, NULL);
+ 	if (IS_ERR(hwmon)) {
+@@ -693,7 +803,6 @@
+ 		return PTR_ERR(hwmon);
+ 	}
+ 
+-	ctx->pwm_fan_state = ctx->pwm_fan_max_state;
+ 	if (IS_ENABLED(CONFIG_THERMAL)) {
+ 		cdev = devm_thermal_of_cooling_device_register(dev,
+ 			dev->of_node, "pwm-fan", ctx, &pwm_fan_cooling_ops);
+@@ -707,6 +816,10 @@
+ 		ctx->cdev = cdev;
+ 	}
+ 
++	/* Publish after cdev registration; devres removes it before cdev. */
++	if (ctx->sbe1v1k)
++		return devm_device_add_group(dev, &pwm_fan_profile_group);
++
+ 	return 0;
+ }
+ 
+@@ -722,12 +835,28 @@
+ {
+ 	struct pwm_fan_ctx *ctx = dev_get_drvdata(dev);
+ 
++	if (ctx->sbe1v1k) {
++		int ret;
++
++		guard(mutex)(&ctx->lock);
++		ret = pwm_fan_power_off(ctx, true);
++		ctx->suspended = !ret;
++		ctx->apply_failed = !!ret;
++		return ret;
++	}
++
+ 	return pwm_fan_power_off(ctx, true);
+ }
+ 
+ static int pwm_fan_resume(struct device *dev)
+ {
+ 	struct pwm_fan_ctx *ctx = dev_get_drvdata(dev);
++
++	if (ctx->sbe1v1k) {
++		guard(mutex)(&ctx->lock);
++		ctx->suspended = false;
++		return pwm_fan_apply_profile(ctx, ctx->profile);
++	}
+ 
+ 	return set_pwm(ctx, ctx->pwm_value);
+ }

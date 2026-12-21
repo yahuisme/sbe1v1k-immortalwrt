@@ -1,0 +1,105 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+PROFILE = ROOT / 'user/default'
+APPS = ('wifi7', 'sbe1v1k-fancontrol', 'homeproxy', 'ttyd', 'wol')
+RECIPES = ('luci-app-wifi7', 'luci-app-sbe1v1k-fancontrol', 'luci-app-homeproxy', 'sing-box-tiny')
+REQUIRED = {item for a in APPS for item in (f'luci-app-{a}', f'luci-i18n-{a}-zh-cn')} | {
+    'ttyd', 'etherwake', 'sing-box-tiny', 'ip-full', 'kmod-nft-tproxy', 'kmod-tun',
+    'kmod-inet-diag', 'hostapd-utils', 'curl', 'kmod-hwmon-pwmfan', 'kmod-ath12k',
+    'ipq-wifi-askey_sbe1v1k', 'kmod-qcom-ppe', 'luci-base', 'luci-i18n-base-zh-cn'}
+
+
+class Integration(unittest.TestCase):
+    def test_active_profile(self):
+        profile = (PROFILE / 'config.diff').read_text().splitlines()
+        for name in APPS:
+            for pkg in ('luci-app-' + name, 'luci-i18n-' + name + '-zh-cn'):
+                self.assertEqual(profile.count(f'CONFIG_PACKAGE_{pkg}=y'), 1, pkg)
+        self.assertIn('CONFIG_PACKAGE_sing-box=n', profile)
+        self.assertNotIn('airoha', '\n'.join(profile))
+        menu = json.loads((PROFILE / 'files/usr/share/luci/menu.d/luci-app-ttyd.json').read_text())
+        self.assertEqual(menu['admin/services/ttyd']['order'], 89)
+        self.assertEqual(menu['admin/services/ttyd/ttyd']['action']['path'], 'ttyd/term')
+        flow = (ROOT / '.github/workflows/SBE1V1K.yaml').read_text()
+        sequence = ['feeds install -a', '/cache-scripts/packages.sh', '/cache-scripts/drivers.py',
+                    'make defconfig', '/cache-scripts/image.py --check-config', 'make download']
+        positions = [flow.index(key) for key in sequence]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_config_and_image(self):
+        from scripts.image import check_config, check_packages
+        installed = dict.fromkeys(REQUIRED, '1.0-r1')
+        check_packages(installed)
+        config = {p: f'CONFIG_PACKAGE_{p}=y' for p in REQUIRED}
+        check_config('\n'.join(config.values()))
+        for pkg, line in config.items():
+            with self.subTest(pkg=pkg):
+                with self.assertRaises(ValueError):
+                    check_packages({k: v for k, v in installed.items() if k != pkg})
+                for bad in ['', line[:-1]+'m', line[:-1]+'n', line+'\n'+line,
+                            line + '\n# CONFIG_PACKAGE_' + pkg + ' is not set']:
+                    with self.assertRaises(ValueError):
+                        check_config('\n'.join((config | {pkg: bad}).values()))
+        with self.assertRaises(ValueError):
+            check_config('\n'.join(config.values()) + '\nCONFIG_PACKAGE_sing-box=y')
+        with self.assertRaises(ValueError):
+            check_packages(installed | {'sing-box': '1'})
+
+    def test_source_import(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            feed = root / 'feed'
+            official = root / 'package/feeds/official'
+            official.mkdir(parents=True)
+            for name in (*RECIPES, 'sing-box', 'ttyd'):
+                (official / name).symlink_to(root / 'original' / name)
+            for name in (*RECIPES, 'luci-app-airoha-npu'):
+                (feed / name).mkdir(parents=True)
+                (feed / name / 'Makefile').write_text('PKG_NAME:=' + name + '\n')
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
+                       GIT_ALLOW_PROTOCOL='file', GIT_CONFIG_COUNT='1',
+                       GIT_CONFIG_KEY_0='url.' + feed.as_uri() + '.insteadOf',
+                       GIT_CONFIG_VALUE_0='https://github.com/yahuisme/packages.git')
+
+            def git(*args):
+                return subprocess.check_output(['git', '-c', 'user.name=Test', '-c',
+                                                'user.email=test@example.invalid', *args],
+                                               cwd=feed, env=env, text=True).strip()
+
+            def install(ok):
+                run = subprocess.run(['bash', ROOT / 'scripts/packages.sh', root], env=env,
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode == 0, ok, run.stderr)
+                self.assertEqual(record.exists(), ok)
+
+            record = root / '.custom-revisions.tsv'
+            record.write_text('stale')
+            git('init', '-q', '-b', 'main')
+            git('add', '.')
+            git('commit', '-qm', 'fixture')
+            for _ in range(2):
+                stale = root / 'tmp/info/.packageinfo'
+                stale.parent.mkdir(parents=True, exist_ok=True)
+                stale.touch()
+                install(True)
+                self.assertFalse(stale.exists())
+                self.assertEqual(record.read_text().strip().split('\t')[-1], git('rev-parse', 'HEAD'))
+                self.assertEqual(list(official.iterdir()), [official / 'ttyd'])
+                self.assertEqual({p.name for p in (root / 'package').iterdir()}, {'feeds', *RECIPES})
+                for name in RECIPES:
+                    self.assertEqual((root / 'package' / name / 'Makefile').read_bytes(),
+                                     (feed / name / 'Makefile').read_bytes())
+            (feed / RECIPES[0] / 'Makefile').write_text('bad')
+            (feed / RECIPES[-1] / 'Makefile').unlink()
+            git('commit', '-qam', 'incomplete')
+            install(False)
+            self.assertNotEqual((root / 'package' / RECIPES[0] / 'Makefile').read_text(), 'bad')
+            shutil.rmtree(feed)
+            install(False)

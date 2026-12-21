@@ -19,11 +19,22 @@
 ## 特性
 
 - 中文 LuCI、Aurora 主题，主题和配置应用可通过作者的签名 APK 源更新
+- [无线与网口补丁](user/sbe1v1k-patches/SOURCES.md)：优化三频初始化、漫游、密钥更新、射频地址及以太网收发
 - 默认开启软件和硬件流量分载，实际效果取决于驱动和流量类型
 - 刷机助手内置引导文件，电脑直连 LAN1，引导和备份期间无需更改 IP
 - 中文 Web U-Boot 提供首装迁移、固件刷写和分区备份，写入前需手动确认
 
 助手仅备份 `boot0`、`boot1` 和 `p01`–`p26`，不能用这份备份完整恢复原厂系统。网页重刷会清空配置，日常升级建议使用 LuCI。
+
+## 预装应用
+
+| 应用 | 功能 |
+| --- | --- |
+| [风扇控制](https://github.com/yahuisme/packages/tree/main/luci-app-sbe1v1k-fancontrol) | 查看温度、PWM 和转速，系统自动／静音／增强／全速（保留高温保护） |
+| [WiFi 7](https://github.com/yahuisme/packages/tree/main/luci-app-wifi7) | 管理三频无线、MLO 与已连接客户端 |
+| [HomeProxy](https://github.com/yahuisme/packages/tree/main/luci-app-homeproxy) | 代理管理，内置 sing-box-tiny，需自行配置 |
+| 网页终端 | 在浏览器中登录终端 |
+| 网络唤醒 | 唤醒局域网设备 |
 
 ## 默认设置
 

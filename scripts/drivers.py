@@ -1,0 +1,114 @@
+"""Install SBE1V1K backports at their native buildroot layers before defconfig."""
+from hashlib import sha256
+from pathlib import Path
+import sys
+
+
+# Lock reviewed source inputs, not the rolling ImmortalWrt commit.
+MAC_RECIPE = '125f197c5ca1341dac240824c073a40e8e68ce1fe0e23b930f5fd7cec7003c01'
+MAC_CHAIN = 'c7d5911d64994f87b6cb2e4aa7f18ca791a1edf29a98de99d835fecfe936c0b2'
+EDMA_CHAIN = 'acb8d72784e8a55ffcf8cbdb4db8d27fdf3d68ff35025f25ec2c7ce98b7d2055'
+FAN_CHAIN = '97dedde59522484b4431160239b8d5b5d4da065c86f32e426eb2e8105234d7a3'
+FAN_INPUTS = {
+    'target/linux/generic/kernel-6.18': '716d761a1bdf691d27d0ec3c5f79015fd65a0961d806771c57bbea255a0ae99e',
+    'target/linux/qualcommbe/dts/ipq9570-sbe1v1k.dts': 'd99846618a392ae6c08f44ddde69a72294d75252515e5a3ebd33c7d485a573f2',
+}
+FAN_PATCH = 'qualcommbe/0900-hwmon-pwm-fan-sbe1v1k-cooling-profile.patch'
+PAYLOAD = {
+    'ath12k/950-sbe1v1k-wmi-phy-count.patch':
+        '2efb6a12e46838c410a2dd2f1f4a5b86e1d947181b41f9ff8bc5406ec210c13b',
+    'ath12k/951-sbe1v1k-early-fw-stats.patch':
+        'b1b89253fe3b8e57a62fcce538f0fcfc4fc4ef43a9e96bbb7249cfef4c893ac2',
+    'ath12k/952-sbe1v1k-flush-sta.patch':
+        'ee33ecc6dca5927bd7626447b2252b62ab0299de8c3918b14b86472a421241a8',
+    'ath12k/953-sbe1v1k-eapol-tx.patch':
+        '6ced07b514a5cdb16b8e748b7d90b2d2b1119c1121e07213f5582d105cdbe9ba',
+    'ath12k/954-sbe1v1k-radio-mac.patch':
+        '8e08c73055ca93609a438914743c0fa4c64132c575f190de1193e8964fb7977a',
+    'qualcommbe/0371-net-ethernet-qualcomm-ppe-fix-freed-skb-reuse-in-rx-reaping.patch':
+        '9e026ed40c3851b24fb2cf0f72941487fbdd961284478caeff5354a3f141b8ba',
+    'qualcommbe/0372-net-ethernet-qualcomm-edma-spread-Tx-completion-ring-interrupts-over-cores.patch':
+        '1279ecaf0fe4e5984ff93302479d2b156f55b6421ef2eb2e1e41174875a16092',
+    FAN_PATCH: '3637af7ed6050cb3cd5fd4731387e87eb19b7f05a58827b96b6a1ea77e6b3a76',
+}
+
+
+def chain(entries):
+    return sha256(''.join(f'{name}:{entries[name]}\n' for name in sorted(entries)).encode()).hexdigest()
+
+
+def install(root, source):
+    recipe = root / 'package/kernel/mac80211'
+    makefile = recipe / 'Makefile'
+    wireless = recipe / 'patches/ath12k'
+    target = root / 'target/linux/qualcommbe/patches-6.18'
+    paths = {'ath12k': wireless, 'qualcommbe': target}
+    pending = []
+    for relative, expected in PAYLOAD.items():
+        patch = source / relative
+        data = patch.read_bytes()
+        if sha256(data).hexdigest() != expected:
+            raise ValueError(f'Unexpected patch contents: {patch}')
+        dest = paths[patch.parent.name] / patch.name
+        if dest.is_symlink() or (dest.exists() and dest.read_bytes() != data):
+            raise ValueError(f'Conflicting upstream patch: {dest}')
+        if not dest.exists():
+            pending.append((dest, data))
+
+    fresh = any(p.parent == wireless for p, _ in pending)
+    text = makefile.read_bytes()
+    native = text if fresh else text.replace(b'PKG_RELEASE:=23\n', b'PKG_RELEASE:=22\n')
+    if sha256(native).hexdigest() != MAC_RECIPE or (not fresh and native == text):
+        raise ValueError('Review mac80211 recipe, backports version and local release')
+    entries = {}
+    for group in ('build', 'subsys', 'ath', 'ath5k', 'ath9k', 'ath10k', 'ath11k', 'ath12k'):
+        for path in (recipe / 'patches' / group).iterdir():
+            name = f'{group}/{path.name}'
+            if not fresh and name in PAYLOAD:
+                continue
+            entries[name] = sha256(path.read_bytes()).hexdigest()
+    if chain(entries) != MAC_CHAIN:
+        raise ValueError('Review native mac80211 predecessors and ath12k fixes')
+
+    # Keep the upstream names. A byte-identical 0371 or 0372 already in
+    # master is used in place, never applied a second time.
+    entries = {}
+    for path in target.iterdir():
+        if 'qualcommbe/' + path.name in PAYLOAD:
+            continue
+        if path.suffix != '.patch' or path.name.startswith(('0371-', '0372-')):
+            raise ValueError(f'Review kernel patch order: {path}')
+        data = path.read_bytes()
+        if b'/ppe/edma.c' in data or b'/ppe/edma_rx.c' in data:
+            entries[path.name] = sha256(data).hexdigest()
+    if chain(entries) != EDMA_CHAIN:
+        raise ValueError('Review native PPE/EDMA predecessors')
+
+    for name, expected in FAN_INPUTS.items():
+        if sha256((root / name).read_bytes()).hexdigest() != expected:
+            raise ValueError(f'Review native fan input: {name}')
+    entries = {}
+    tokens = (b'drivers/hwmon/pwm-fan.c', b'drivers/thermal/', b'ipq9574.dtsi',
+              b'ipq9570-sbe1v1k.dts', b'drivers/pwm/pwm-ipq.c', b'drivers/pwm/core.c')
+    generic = root / 'target/linux/generic'
+    for group in (generic / 'backport-6.18', generic / 'pending-6.18',
+                  generic / 'hack-6.18', target):
+        for path in group.glob('*.patch'):
+            if group == target and 'qualcommbe/' + path.name == FAN_PATCH:
+                continue
+            data = path.read_bytes()
+            if any(token in data for token in tokens):
+                entries[path.relative_to(root).as_posix()] = sha256(data).hexdigest()
+    if chain(entries) != FAN_CHAIN:
+        raise ValueError('Review native PWM, thermal and board predecessors')
+
+    for path, data in pending:
+        with path.open('xb') as out:
+            out.write(data)
+        print('Installed', path.name)
+    if fresh:
+        makefile.write_bytes(text.replace(b'PKG_RELEASE:=22\n', b'PKG_RELEASE:=23\n'))
+
+
+if __name__ == '__main__':
+    install(Path.cwd(), Path(sys.argv[1]))
