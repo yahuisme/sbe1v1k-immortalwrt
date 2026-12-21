@@ -27,7 +27,7 @@ jobs:
       validated: ${{ steps.formal.outcome }}
       artifact: ${{ steps.artifact.outcome == 'success' && steps.artifact.outputs.artifact-id || '' }}
       sha256: ${{ steps.formal.outputs.sha256 }}
-    name: ImmortalWrt build firmware
+    name: Firmware
     runs-on: ubuntu-24.04-arm
     env:
       GH_TOKEN: ${{ github.token }}
@@ -383,7 +383,7 @@ jobs:
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
-        name: build-record-${{ env.SYSTEM }}-${{ github.run_id }}-${{ github.run_attempt }}
+        name: build-record-${{ github.run_attempt }}
         path: |
           build-record/
           !build-record/*.bin
@@ -403,7 +403,7 @@ jobs:
         retention-days: 1
 
   uboot:
-    name: Build launcher and Web U-Boot
+    name: U-Boot
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
@@ -426,23 +426,24 @@ jobs:
         id: artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: boot-${{ github.run_attempt }}
+          name: uboot-${{ github.run_attempt }}
           path: bundle/
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
 
   installer:
-    needs: [firmware, uboot]
+    name: Assistant
+    needs: [uboot]
     if: >-
       ${{ !cancelled() && needs.uboot.result == 'success' && needs.uboot.outputs.artifact != '' &&
-      needs.uboot.outputs.binding != '' && needs.firmware.outputs.validated == 'success' &&
-      needs.firmware.outputs.artifact != '' }}
+      needs.uboot.outputs.binding != '' }}
     runs-on: windows-2025
     timeout-minutes: 15
     outputs:
       artifact: ${{ steps.artifact.outputs.artifact-id }}
       sha256: ${{ steps.package.outputs.sha256 }}
+      binding: ${{ needs.uboot.outputs.binding }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -463,13 +464,6 @@ jobs:
           path: bundle
           merge-multiple: true
           digest-mismatch: error
-      - name: Download firmware for recovery compatibility check
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          artifact-ids: ${{ needs.firmware.outputs.artifact }}
-          path: firmware
-          merge-multiple: true
-          digest-mismatch: error
       - name: Bind offline files to this build
         env:
           BOOT_SHA: ${{ needs.uboot.outputs.binding }}
@@ -482,21 +476,15 @@ jobs:
         id: package
         shell: pwsh
         run: |
-          foreach ($file in 'SBE1V1K.exe','SBE1V1K.dll','coreclr.dll','PresentationFramework.dll') {
-            if ((Get-Item "output/$file" -ErrorAction Stop).Length -le 0) { throw "Empty $file" }
-          }
+          $items = (Get-ChildItem output -Force).Name
+          if (Compare-Object @('boot','licenses','SBE1V1K.exe') $items) { throw 'Unexpected publish layout' }
+          $check = Start-Process -FilePath (Resolve-Path output/SBE1V1K.exe).Path -ArgumentList '--check-bundle' -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw "Assistant check failed: $($check.ExitCode)" }
           Copy-Item docs/install.md output/
           $zip = 'SBE1V1K-Assistant-win-x64.zip'
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path output).Path, (Join-Path $PWD $zip))
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "sha256=$hash" >> $env:GITHUB_OUTPUT
-      - name: Check the embedded recovery page against the actual sysupgrade
-        env:
-          IMAGE_SHA: ${{ needs.firmware.outputs.sha256 }}
-        run: |
-          $image = 'firmware/immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin'
-          if ((Get-FileHash $image -Algorithm SHA256 -ErrorAction Stop).Hash -ne $env:IMAGE_SHA) { throw 'Firmware changed' }
-          node tests/recovery.test.js output/licenses/index.html $image
       - name: Upload validated assistant
         id: artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -508,13 +496,12 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish ImmortalWrt and Windows assistant
+    name: Release
     runs-on: ubuntu-24.04
-    needs: [firmware, uboot, installer]
+    needs: [firmware, installer]
     # Cache maintenance can fail after validation. Require both verified uploads instead.
     if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
-      needs.uboot.result == 'success' && needs.installer.result == 'success' &&
+      ${{ !cancelled() && needs.installer.result == 'success' && needs.installer.outputs.binding != '' &&
       needs.firmware.outputs.validated == 'success' &&
       needs.firmware.outputs.artifact != '' && needs.installer.outputs.artifact != '' }}
     permissions:
@@ -526,6 +513,8 @@ jobs:
     steps:
     - name: Check out repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
     - name: Download firmware
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
       with:
@@ -545,9 +534,10 @@ jobs:
       env:
         IMAGE_SHA: ${{ needs.firmware.outputs.sha256 }}
         ZIP_SHA: ${{ needs.installer.outputs.sha256 }}
-        BOOT_SHA: ${{ needs.uboot.outputs.binding }}
+        BOOT_SHA: ${{ needs.installer.outputs.binding }}
       run: |
         python3 scripts/stage.py
+        node tests/recovery.test.js firmware/recovery.html firmware/immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin
         acceptance=$(sha256sum firmware/accepted-images.json)
         revision=$(jq -er '.version.revision | capture("^(?<revision>r[0-9]+)-[0-9a-f]+$").revision' inputs/firmware/metadata.json)
         timestamps=$(TZ=Asia/Hong_Kong date +'%y.%m.%d_%H.%M.%S|%Y-%m-%d %H:%M:%S %Z')
@@ -571,6 +561,10 @@ jobs:
       if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.stage.outcome == 'success' }}
       env:
         GH_TOKEN: ${{ github.token }}
+        # Only this main-only step may authenticate Git for tag cleanup.
+        GIT_CONFIG_COUNT: '1'
+        GIT_CONFIG_KEY_0: credential.https://github.com.helper
+        GIT_CONFIG_VALUE_0: '!gh auth git-credential'
       run: |
         # Read-only freshness gate; API errors/malformed replies fail closed.
         # Ref checks and Release writes are separate operations, not atomic.

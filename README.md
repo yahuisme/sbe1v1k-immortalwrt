@@ -11,7 +11,7 @@
 | 文件 | 用途 |
 | --- | --- |
 | `*-squashfs-sysupgrade.bin` | 首次安装、LuCI 升级和 Web U-Boot 恢复共用的系统固件，无需解压 |
-| `SBE1V1K-Assistant-win-x64.zip` | Windows x64 离线刷机助手，完整解压后运行 `SBE1V1K.exe` |
+| `SBE1V1K-Assistant-win-x64.zip` | SBE1V1K 刷机助手（Windows x64 离线版），完整解压后运行 `SBE1V1K.exe` |
 | `SHA256SUMS` | [校验固件和助手](docs/install.md#files) |
 
 **首次免拆安装和冷启动尚未完成实机验证。** 请使用提示电脑设为 `172.16.252.252/16` 的新版助手，旧版助手不兼容原厂 Reset 引导。

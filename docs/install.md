@@ -28,7 +28,7 @@ Get-ChildItem -File -Path *.bin, *.zip | Get-FileHash -Algorithm SHA256 | Format
 
 ### 1. 电脑直连 LAN1
 
-1. 在 Windows x64 上[下载并校验](#files)三个文件。完整解压 `SBE1V1K-Assistant-win-x64.zip`，保留 `boot` 目录。引导文件已内置，后续无需联网。关闭电脑自动休眠。
+1. 在 Windows x64 上[下载并校验](#files)三个文件。将 `SBE1V1K-Assistant-win-x64.zip` 完整解压到新文件夹，保留 `boot` 和 `licenses` 目录。SBE1V1K 刷机助手自带运行库和引导文件，无需另装 .NET 或联网。关闭电脑自动休眠。
 2. 路由器先断电，拔掉其他网线。用网线直连电脑和 **LAN1（2.5G）**，不接 WAN 或交换机。断开 Wi-Fi、VPN 和其他网卡，关闭共享、网桥和转发，保留防火墙。
 3. 按 `Win + R`，输入 `ncpa.cpl`。右键直连网卡 → 属性 → Internet 协议版本 4，记下原设置，再填写：
 

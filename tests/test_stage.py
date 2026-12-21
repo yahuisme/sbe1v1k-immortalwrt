@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
 import yaml
@@ -16,12 +17,16 @@ class PublishTests(unittest.TestCase):
         spec = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())
         jobs = spec['jobs']
         self.assertEqual(set(jobs), {'firmware', 'uboot', 'installer', 'release'})
-        self.assertEqual(set(jobs['release']['needs']), {'firmware', 'uboot', 'installer'})
-        self.assertEqual(set(jobs['installer']['needs']), {'firmware', 'uboot'})
-        for name in ('installer', 'release'):
-            self.assertIn("needs.uboot.result == 'success'", jobs[name]['if'])
-            self.assertIn("needs.firmware.outputs.validated == 'success'", jobs[name]['if'])
-            self.assertIn('!cancelled()', jobs[name]['if'])
+        self.assertEqual(set(jobs['release']['needs']), {'firmware', 'installer'})
+        self.assertEqual(jobs['installer']['needs'], ['uboot'])
+        self.assertNotIn('needs.firmware', str(jobs['installer']))
+        self.assertEqual([jobs[k]['name'] for k in ('firmware', 'uboot', 'installer', 'release')],
+                         ['Firmware', 'U-Boot', 'Assistant', 'Release'])
+        self.assertIn("needs.uboot.outputs.binding != ''", jobs['installer']['if'])
+        self.assertIn("needs.uboot.outputs.artifact != ''", jobs['installer']['if'])
+        self.assertIn("needs.uboot.result == 'success'", jobs['installer']['if'])
+        self.assertIn('!cancelled()', jobs['installer']['if'])
+        self.assertEqual(jobs['installer']['outputs']['binding'], '${{ needs.uboot.outputs.binding }}')
         self.assertIn('bash uboot/build.sh', str(jobs['uboot']['steps']))
         install, = (line for step in jobs['uboot']['steps'] for line in step.get('run', '').splitlines()
                     if line.startswith('sudo apt-get install '))
@@ -32,10 +37,18 @@ class PublishTests(unittest.TestCase):
                          "${{ steps.artifact.outcome == 'success' && steps.artifact.outputs.artifact-id || '' }}")
         self.assertEqual(jobs['firmware']['outputs']['validated'], '${{ steps.formal.outcome }}')
         self.assertEqual(jobs['release']['if'].strip(),
-                         "${{ !cancelled() && github.ref == 'refs/heads/main' && "
-                         "needs.uboot.result == 'success' && needs.installer.result == 'success' && "
+                         "${{ !cancelled() && "
+                         "needs.installer.result == 'success' && needs.installer.outputs.binding != '' && "
                          "needs.firmware.outputs.validated == 'success' && "
                          "needs.firmware.outputs.artifact != '' && needs.installer.outputs.artifact != '' }}")
+        steps = jobs['release']['steps']
+        self.assertEqual(steps[-1]['if'], "${{ !cancelled() && github.ref == 'refs/heads/main' && steps.stage.outcome == 'success' }}")
+        self.assertFalse(steps[0]['with']['persist-credentials'])
+        self.assertEqual(steps[-2]['env']['BOOT_SHA'], '${{ needs.installer.outputs.binding }}')
+        self.assertEqual(steps[-2]['id'], 'stage')
+        block = steps[-2]['run']
+        self.assertLess(block.index('python3 scripts/stage.py'), block.index('node tests/recovery.test.js'))
+        self.assertLess(block.index('node tests/recovery.test.js'), block.index('echo "acceptance='))
         self.assertFalse(spec['concurrency']['cancel-in-progress'])
         for name in ('firmware', 'installer'):
             self.assertEqual(jobs[name].get('permissions', spec['permissions'])['contents'], 'read')
@@ -66,12 +79,28 @@ class PublishTests(unittest.TestCase):
         runs = [step.get('run', '') for step in spec['jobs']['installer']['steps']]
         prepare = runs.index('python scripts/boot_bundle.py prepare')
         self.assertIn('dotnet publish', runs[prepare + 1])
-        self.assertTrue(any('node tests/recovery.test.js' in v for v in runs))
+        self.assertIn('--check-bundle', runs[prepare + 3])
         self.assertIn('python3 /cache-scripts/pin_layout.py', str(spec['jobs']['firmware']['steps']))
         prepare += 1
         self.assertIn('dotnet run --project installer/SelfTest', runs[prepare + 1])
         self.assertIn('$env:GITHUB_WORKSPACE/output', runs[prepare + 1])
         self.assertIn('CreateFromDirectory', runs[prepare + 2])
+
+    def test_single_file_wizard(self):
+        assistant = Path('installer/Assistant')
+        project = ET.parse(assistant / 'Assistant.csproj')
+        for prop in ('PublishSingleFile', 'IncludeNativeLibrariesForSelfExtract'):
+            self.assertEqual(project.findtext('PropertyGroup/' + prop), 'true')
+        self.assertNotEqual(project.findtext('PropertyGroup/PublishTrimmed'), 'true')
+        window = ET.parse(assistant / 'Wizard.xaml').getroot()
+        self.assertEqual(window.get('Title'), 'SBE1V1K 刷机助手')
+        names = {e.get('{http://schemas.microsoft.com/winfx/2006/xaml}Name'): e for e in window.iter()}
+        for name, handler in [('Start', 'Run'), ('Resume', 'Run'), ('Open', 'OpenPage'), ('Stop', 'Finish')]:
+            self.assertEqual(names[name].get('Click'), handler)
+        for name in ('Open', 'Stop'):
+            self.assertEqual(names[name].get('IsEnabled'), 'False')
+        self.assertEqual(names['Adapters'].get('SelectionChanged'), 'AdapterChanged')
+        self.assertEqual(window.get('Closing'), 'OnClosing')
 
     def test_stock_recovery_network(self):
         # Stock Reset checks the /16 lease and requests the first image at a fixed IP.
@@ -97,7 +126,7 @@ class PublishTests(unittest.TestCase):
 
             def package(bundle):
                 with ZipFile(archive, 'w') as z:
-                    for name in ('install.md', 'SBE1V1K.exe', 'SBE1V1K.dll', 'PresentationFramework.dll', 'coreclr.dll'):
+                    for name in ('install.md', 'SBE1V1K.exe'):
                         z.writestr(name, b'fixture')
                     for name, data in bundle.items():
                         z.writestr(name, data)
@@ -125,6 +154,7 @@ class PublishTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     stage(root, output, a, b, binding)
             stage(root, output, digest(image), digest(archive), binding)
+            self.assertEqual((output / 'recovery.html').read_bytes(), payload['licenses/index.html'])
             proof = output / 'accepted-images.json'
             self.assertEqual({p.name for p in verify(output, proof, digest(proof))}, set(ASSETS))
             self.assertEqual(len(json.loads(proof.read_text())['images']), 3)
@@ -152,7 +182,7 @@ class PublishTests(unittest.TestCase):
                 with self.subTest(name=name):
                     reject({k: v for k, v in payload.items() if k != name}, 'Missing boot')
                     reject({**payload, name: b'x' * len(data)}, 'Invalid boot')
-            for extra in ('boot.img', 'boot/initramfs.itb', 'backup.bin', 'boot/../x',
+            for extra in ('coreclr.dll', 'zh-Hans/test.dll', 'createdump.exe', 'boot.img', 'boot/initramfs.itb', 'backup.bin', 'boot/../x',
                           'boot/' + boot_bundle.FIRST.upper(), 'licenses/extra', 'boot//x'):
                 with self.subTest(extra=extra):
                     reject({**payload, extra: b'forbidden'}, 'Unexpected assistant member')

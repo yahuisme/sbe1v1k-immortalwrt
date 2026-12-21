@@ -1,47 +1,204 @@
 <Window x:Class="Assistant.Wizard"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="SBE1V1K 免拆引导助手" Width="790" Height="730" MinWidth="640" MinHeight="560"
- Background="#F3F6FA" Foreground="#17314B" FontFamily="Microsoft YaHei UI" FontSize="14"
+ Title="SBE1V1K 刷机助手" Width="824" Height="784" MinWidth="640" MinHeight="540"
+ Background="#F4F6F9" Foreground="#17263D" FontSize="14" Language="zh-CN"
+ FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
+ TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
  WindowStartupLocation="CenterScreen" Closing="OnClosing">
  <Window.Resources>
-  <Style TargetType="Button">
-   <Setter Property="Padding" Value="14,7"/><Setter Property="Margin" Value="0,4,8,4"/>
+  <SolidColorBrush x:Key="Accent" Color="#115FD1"/>
+  <SolidColorBrush x:Key="Muted" Color="#526379"/>
+  <SolidColorBrush x:Key="Line" Color="#D4DDE8"/>
+  <Style x:Key="Card" TargetType="Border">
+   <Setter Property="Background" Value="White"/>
+   <Setter Property="BorderBrush" Value="#E0E6EF"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="CornerRadius" Value="12"/>
+   <Setter Property="Padding" Value="20,16"/>
   </Style>
-  <Style TargetType="TextBlock">
-   <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,4"/>
+  <Style x:Key="Heading" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="16"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+  <Style x:Key="Hint" TargetType="TextBlock">
+   <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="LineHeight" Value="22"/>
+   <Setter Property="Margin" Value="0,6,0,10"/>
+  </Style>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="White"/>
+   <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+   <Setter Property="Foreground" Value="#22364F"/>
+   <Setter Property="Padding" Value="16,8"/>
+   <Setter Property="MinHeight" Value="38"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Frame" CornerRadius="7" Background="{TemplateBinding Background}"
+              BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource Accent}"/>
+        <Setter TargetName="Frame" Property="Opacity" Value="0.88"/>
+       </Trigger>
+       <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Frame" Property="Opacity" Value="0.72"/>
+       </Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True">
+        <Setter TargetName="Frame" Property="BorderBrush" Value="#082F70"/>
+       </Trigger>
+       <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Cursor" Value="Arrow"/>
+        <Setter Property="Foreground" Value="#78869A"/>
+        <Setter TargetName="Frame" Property="Background" Value="#EFF2F6"/>
+        <Setter TargetName="Frame" Property="BorderBrush" Value="#E1E7EF"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="{StaticResource Accent}"/>
+   <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+   <Setter Property="Foreground" Value="White"/>
   </Style>
   <Style TargetType="TextBox">
-   <Setter Property="IsReadOnly" Value="True"/><Setter Property="Padding" Value="8,6"/>
-   <Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Margin" Value="0,4,8,4"/>
+   <Setter Property="IsReadOnly" Value="True"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Foreground" Value="#233752"/>
   </Style>
  </Window.Resources>
- <ScrollViewer VerticalScrollBarVisibility="Auto">
-  <StackPanel Margin="24,14,16,20">
-   <TextBlock FontSize="23" FontWeight="SemiBold">SBE1V1K　免拆引导与备份</TextBlock>
-   <TextBlock>仅临时引导并备份 boot0、boot1 和 p01–p26，不含原厂根文件系统和用户数据，不能完整回退。安装由你在浏览器中确认。</TextBlock>
-   <StackPanel x:Name="Setup">
-    <TextBlock FontWeight="Bold" Margin="0,14,0,4">1　选择专用有线网卡</TextBlock>
-    <TextBlock>电脑只接 LAN1，断开其他网络，禁用共享和网桥。自行记录原设置，手动设 172.16.252.252/16（掩码 255.255.0.0），网关和 DNS 留空。全程不用换 IP。</TextBlock>
-    <DockPanel>
-     <Button DockPanel.Dock="Right" Click="Refresh">刷新</Button>
-     <ComboBox x:Name="Adapters" DisplayMemberPath="Label" SelectionChanged="AdapterChanged" Margin="0,4,8,4" Padding="6"/>
-    </DockPanel>
-    <CheckBox x:Name="Confirmed" Margin="0,6" Foreground="#923908">我已确认是专用物理网卡直连 LAN1，无交换机、无其他设备，操作期间不换线。</CheckBox>
-    <TextBlock FontWeight="Bold" Margin="0,12,0,4">2　选择备份目录</TextBlock>
-    <TextBlock>备份含设备私密数据，请选非同步的本地私有目录，预留 256 MiB。</TextBlock>
-    <DockPanel><Button Width="116" Click="PickBackup">备份目录</Button><TextBox x:Name="Output"/></DockPanel>
+ <Grid Margin="24,16,24,16">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto"/>
+   <RowDefinition Height="*"/>
+   <RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+  <DockPanel Margin="0,0,0,16">
+   <Border Background="{StaticResource Accent}" CornerRadius="12" Width="48" Height="48" Margin="0,0,14,0">
+    <Path Stroke="White" StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+          HorizontalAlignment="Center" VerticalAlignment="Center"
+          Data="M2,13 H26 V23 H2 Z M6,13 V3 M22,13 V3 M7,18 H9 M13,18 H15 M19,18 H21"/>
+   </Border>
+   <Border DockPanel.Dock="Right" CornerRadius="14" Background="#E4EDFC" Padding="14,6" VerticalAlignment="Center">
+    <TextBlock x:Name="Status" Foreground="#154E9C" FontWeight="SemiBold" Text="等待设置"/>
+   </Border>
+   <StackPanel VerticalAlignment="Center">
+    <TextBlock FontSize="23" FontWeight="SemiBold">SBE1V1K 刷机助手</TextBlock>
+    <TextBlock Foreground="{StaticResource Muted}" Margin="0,3,8,0" TextWrapping="Wrap">助手只做临时引导与备份，安装需在恢复页手动确认。</TextBlock>
    </StackPanel>
-   <TextBlock FontWeight="Bold" Margin="0,12,0,4">3　引导并备份</TextBlock>
-   <WrapPanel>
-    <Button x:Name="Start" Click="Run" Background="#0C5A80" Foreground="White">引导并备份</Button>
-    <Button x:Name="Resume" Click="Run">仅备份（已在恢复页）</Button>
-    <Button x:Name="Open" Click="OpenPage" IsEnabled="False">打开恢复页</Button>
-    <Button x:Name="Stop" Click="Finish" IsEnabled="False">停止</Button>
+  </DockPanel>
+  <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+   <StackPanel x:Name="Setup">
+    <Border Style="{StaticResource Card}">
+     <StackPanel>
+      <TextBlock Style="{StaticResource Heading}"><Run Foreground="{StaticResource Accent}">01</Run>　连接设备</TextBlock>
+      <TextBlock Style="{StaticResource Hint}">电脑只接 LAN1，断开其他网络，禁用共享和网桥。记下原设置，手动配置下方地址，网关和 DNS 留空。</TextBlock>
+      <Border Background="#F2F6FC" CornerRadius="6" Padding="12,8" Margin="0,0,0,12">
+       <WrapPanel>
+        <TextBlock Margin="0,0,24,0"><Run Foreground="{StaticResource Muted}">电脑 IPv4　</Run><Run FontWeight="SemiBold">172.16.252.252/16</Run></TextBlock>
+        <TextBlock><Run Foreground="{StaticResource Muted}">子网掩码　</Run><Run FontWeight="SemiBold">255.255.0.0</Run></TextBlock>
+       </WrapPanel>
+      </Border>
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <ComboBox x:Name="Adapters" SelectionChanged="AdapterChanged" AutomationProperties.Name="专用有线网卡"
+                 MinHeight="38" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
+        <ComboBox.ItemTemplate>
+         <DataTemplate><TextBlock Text="{Binding Label}" ToolTip="{Binding Label}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+        </ComboBox.ItemTemplate>
+        <ComboBox.Template>
+         <ControlTemplate TargetType="ComboBox">
+          <Grid>
+           <ToggleButton Focusable="False" ClickMode="Press"
+                         IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+            <ToggleButton.Template>
+             <ControlTemplate TargetType="ToggleButton">
+              <Border x:Name="Field" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="7">
+               <Path Margin="0,0,14,0" VerticalAlignment="Center" HorizontalAlignment="Right"
+                     Stroke="{StaticResource Muted}" StrokeThickness="1.6" Data="M0,0 L5,5 L10,0"/>
+              </Border>
+              <ControlTemplate.Triggers>
+               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+               <Trigger Property="IsChecked" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+              </ControlTemplate.Triggers>
+             </ControlTemplate>
+            </ToggleButton.Template>
+           </ToggleButton>
+           <TextBlock x:Name="Placeholder" Margin="12,0,36,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                      Foreground="{StaticResource Muted}" Text="选择直连 LAN1 的有线网卡" Visibility="Collapsed"/>
+           <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                             IsHitTestVisible="False" Margin="12,0,36,0" VerticalAlignment="Center"/>
+           <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
+            <Border Background="White" CornerRadius="7" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="4"
+                    Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="240">
+             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter/></ScrollViewer>
+            </Border>
+           </Popup>
+          </Grid>
+          <ControlTemplate.Triggers>
+           <Trigger Property="SelectedIndex" Value="-1"><Setter TargetName="Placeholder" Property="Visibility" Value="Visible"/></Trigger>
+           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.65"/></Trigger>
+          </ControlTemplate.Triggers>
+         </ControlTemplate>
+        </ComboBox.Template>
+       </ComboBox>
+       <Button Grid.Column="1" Margin="8,0,0,0" Width="104" Click="Refresh">刷新</Button>
+      </Grid>
+      <CheckBox x:Name="Confirmed" HorizontalContentAlignment="Stretch" Margin="0,12,0,0" VerticalContentAlignment="Center" Foreground="#263952">
+       <TextBlock Margin="4,0,0,0" TextWrapping="Wrap">我已确认使用专用物理网卡直连 LAN1，无交换机和其他设备，操作期间不换线。</TextBlock>
+      </CheckBox>
+     </StackPanel>
+    </Border>
+    <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+     <StackPanel>
+      <TextBlock Style="{StaticResource Heading}"><Run Foreground="{StaticResource Accent}">02</Run>　备份目录</TextBlock>
+      <TextBlock Style="{StaticResource Hint}">仅备份 boot0、boot1 和 p01–p26，不含原厂根文件系统和用户数据，不能完整回退。备份含设备私密数据，请选非同步的本地私有目录，预留 256 MiB。</TextBlock>
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <Border CornerRadius="7" Background="#F8FAFD" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="10,0">
+        <Grid>
+         <TextBlock VerticalAlignment="Center" Foreground="{StaticResource Muted}" Text="尚未选择文件夹">
+          <TextBlock.Style>
+           <Style TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Output}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+           </Style>
+          </TextBlock.Style>
+         </TextBlock>
+         <TextBox x:Name="Output" AutomationProperties.Name="备份目录" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Grid>
+       </Border>
+       <Button Grid.Column="1" Margin="8,0,0,0" Width="104" Click="PickBackup">选择目录</Button>
+      </Grid>
+     </StackPanel>
+    </Border>
+   </StackPanel>
+  </ScrollViewer>
+  <StackPanel Grid.Row="2">
+   <WrapPanel Margin="0,8,0,8">
+    <Button x:Name="Start" Click="Run" Margin="0,4,8,4" Style="{StaticResource Primary}">引导并备份</Button>
+    <Button x:Name="Resume" Click="Run" Margin="0,4,8,4">仅备份（已在恢复页）</Button>
+    <Button x:Name="Open" Click="OpenPage" Margin="0,4,8,4" Style="{StaticResource Primary}" IsEnabled="False">打开恢复页</Button>
+    <Button x:Name="Stop" Click="Finish" Margin="0,4" IsEnabled="False">停止</Button>
    </WrapPanel>
-   <TextBox x:Name="LogBox" Height="155" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"
-    VerticalContentAlignment="Top" Background="#132A40" Foreground="#EEFBFF"/>
-   <TextBlock Foreground="#923908">不更改防火墙。若被拦截，仅在隔离网卡上允许本程序 UDP 67、69。刷完请自行还原网卡设置。写入期间请勿退出或断电。</TextBlock>
+   <Border Style="{StaticResource Card}" Padding="16,12">
+    <StackPanel>
+     <TextBlock FontWeight="SemiBold" Margin="0,0,0,6">运行记录</TextBlock>
+     <TextBox x:Name="LogBox" Height="104" AutomationProperties.Name="运行记录" VerticalScrollBarVisibility="Auto"
+              FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" TextWrapping="Wrap" VerticalContentAlignment="Top"/>
+    </StackPanel>
+   </Border>
+   <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0" FontSize="13" LineHeight="19"><Run Foreground="#9A430C" FontWeight="SemiBold">写入期间请勿退出或断电。</Run>助手不更改防火墙。若被拦截，仅在隔离网卡上允许本程序 UDP 67、69。刷完请还原网卡设置。</TextBlock>
   </StackPanel>
- </ScrollViewer>
+ </Grid>
 </Window>

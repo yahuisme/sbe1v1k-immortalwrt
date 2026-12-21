@@ -6,6 +6,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Product>SBE1V1K 刷机助手</Product>
+    <AssemblyTitle>SBE1V1K 刷机助手</AssemblyTitle>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <AssemblyName>SBE1V1K</AssemblyName>
     <RootNamespace>Assistant</RootNamespace>
   </PropertyGroup>

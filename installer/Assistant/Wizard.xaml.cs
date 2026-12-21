@@ -16,6 +16,8 @@ public partial class Wizard : Window
     public Wizard()
     {
         InitializeComponent();
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         Refresh(this, new RoutedEventArgs());
         Log("引导文件随助手提供，无需联网。请先备好同版固件，等提示服务就绪后再按教程启动设备。");
     }
@@ -66,6 +68,7 @@ public partial class Wizard : Window
         var token = cts.Token;
         Setup.IsEnabled = Start.IsEnabled = Resume.IsEnabled = false;
         Stop.IsEnabled = true;
+        Status.Text = resume ? "正在备份" : "正在引导";
         try
         {
             await Task.Run(async () =>
@@ -80,6 +83,7 @@ public partial class Wizard : Window
                     await link.WaitReady(token);
                 }
                 link.Check();
+                Dispatcher.Invoke(() => { Status.Text = "正在识别与备份"; });
                 await Recovery.Save(link, target, Log, token);
                 token.ThrowIfCancellationRequested();
                 var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -87,6 +91,7 @@ public partial class Wizard : Window
                 {
                     current = link;
                     done = hold;
+                    Status.Text = "备份已核验";
                     Open.IsEnabled = true;
                     Stop.Content = "完成";
                     Log("已核对 28 个关键分区的长度和 SHA-256。请保存副本，再打开恢复页手动安装。原厂首装先迁移，再刷固件，中间不要重启。操作结束前保持向导开启。");
@@ -102,6 +107,7 @@ public partial class Wizard : Window
             current = null;
             done = null;
             Open.IsEnabled = Stop.IsEnabled = false;
+            Status.Text = "等待设置";
             Stop.Content = "停止";
             Setup.IsEnabled = Start.IsEnabled = Resume.IsEnabled = true;
             Confirmed.IsChecked = false;
