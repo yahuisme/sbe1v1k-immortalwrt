@@ -69,6 +69,7 @@ class Element {
   }
   setAttribute() {}
   appendChild() {}
+  focus() {}
   querySelector() { return null; }
   addEventListener(key, fn) { this.events[key] = fn; }
   emit(key, event = {}) { return this.events[key].call(this, event); }
@@ -77,7 +78,6 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m => [m[1], new Element()]));
   const get = id => { assert.ok(elements.has(id), id); return elements.get(id); };
-  get('layout-select').value = 'mainline';
   const info = {...about, ...overrides};
   const posts = [], reads = [], timers = [];
   class XHR extends Element {
@@ -205,48 +205,37 @@ async function main() {
   assert.equal(mismatch.get('upload-button').disabled, true);
   assert.equal(mismatch.get('backup-all-button').disabled, false);
 
+  mismatch.context.setView('layout');
+  mismatch.get('confirm-input').checked = true;
+  mismatch.get('repartition-button').emit('click');
+  assert.equal(mismatch.posts.length, 0, 'reject mismatched partition table before bootloader write');
   const m = await page({}, partitions(), '#layout');
   const input = m.get('confirm-input'), apply = m.get('repartition-button');
-  function confirmInstall() {
-    input.value = token; input.emit('input'); apply.emit('click');
-  }
-  confirmInstall();
-  assert.equal(m.posts.length, 0, 'never install without firmware');
-  assert.equal(m.get('upload-view').hidden, false);
+  assert.equal(m.get('upload-view').hidden, true, 'select firmware only after installing Web U-Boot');
   assert.equal(m.get('firmware-actions').hidden, true);
-  for (const bad of [image(board), image(pin), image(board + pin, 'junk'), image(board + pin, undefined, 'junk')]) {
-    await m.select(bad);
-    confirmInstall();
-    assert.equal(apply.disabled, true);
-    assert.equal(m.get('image-layout-choice').hidden, true);
-    assert.equal(m.posts.length, 0);
-  }
-  const candidate = process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image();
+  assert.equal(input.checked, false);
+  assert.equal(input.disabled, false);
+  assert.equal(apply.disabled, true);
+  apply.emit('click');
   await m.select(image());
-  input.value = token; input.emit('input');
-  m.info.firmware_locked = 1;
-  await m.timers[1000]();
-  assert.equal(input.value, '');
-  confirmInstall();
-  assert.equal(m.posts.length, 0);
-  m.info.firmware_locked = 0;
-  await m.timers[1000]();
-  input.value = token; input.emit('input');
-  const checking = m.select(candidate);
-  assert.equal(input.value, '');
-  assert.equal(apply.disabled, true);
-  await checking;
-  assert.equal(apply.disabled, true);
+  assert.equal(m.context.selectedFile, null, 'hidden chooser cannot preselect a file');
   m.context.setView('firmware');
   m.get('upload-button').emit('click');
   assert.equal(m.posts.length, 0, 'cannot skip bootloader in first install');
-  input.value = token + ' '; input.emit('input'); apply.emit('click');
-  assert.equal(m.posts.length, 0);
-  input.value = token; input.emit('input');
+  input.checked = true; input.emit('change');
   assert.equal(apply.disabled, false);
-  m.get('layout-select').value = 'large'; apply.emit('click');
+  m.info.firmware_locked = 1;
+  await m.timers[1000]();
+  assert.equal(input.checked, false);
+  assert.equal(input.disabled, true);
+  input.checked = true; input.emit('change'); apply.emit('click');
   assert.equal(m.posts.length, 0);
-  m.get('layout-select').value = 'mainline'; input.emit('input');
+  m.info.firmware_locked = 0;
+  await m.timers[1000]();
+  assert.equal(apply.disabled, true, 'lock invalidates confirmation');
+  input.checked = true; input.emit('change');
+  assert.equal(apply.disabled, false);
+  assert.equal(m.posts.length, 0, 'acknowledgment alone never writes');
   apply.emit('click'); apply.emit('click');
   assert.equal(m.posts.length, 1);
   assert.equal(m.posts[0].url, '/action/repartition?layout=mainline');
@@ -264,14 +253,30 @@ async function main() {
   m.info.firmware_locked = 0;
   await m.timers[1000]();
   assert.match(m.get('status-message').textContent, /Web U-Boot 已安装.*不要重启/);
-  assert.equal(input.value, '');
+  assert.equal(input.checked, false);
   assert.equal(apply.disabled, true);
   assert.equal(m.posts.length, 1);
   assert.ok(m.reads.filter(url => url === '/partitions').length >= 2);
   assert.equal(m.context.location.hash, '#firmware');
   assert.equal(m.get('firmware-actions').hidden, false);
   assert.equal(m.get('layout-view').hidden, true);
-  assert.equal(m.get('choose-button').disabled, true);
+  assert.equal(m.get('upload-view').hidden, false);
+  assert.equal(m.get('choose-button').disabled, false);
+  assert.equal(m.get('upload-button').disabled, true);
+  m.get('upload-button').emit('click');
+  assert.equal(m.posts.length, 1);
+  for (const bad of [image(board), image(pin), image(board + pin, 'junk'), image(board + pin, undefined, 'junk')]) {
+    await m.select(bad);
+    assert.equal(m.get('image-layout-choice').hidden, true);
+    assert.equal(m.get('upload-button').disabled, true);
+    m.get('upload-button').emit('click');
+    assert.equal(m.posts.length, 1, 'invalid file must not erase or reinstall');
+  }
+  const candidate = process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image();
+  const checking = m.select(candidate);
+  assert.equal(m.get('upload-button').disabled, true);
+  await checking;
+  assert.equal(m.posts.length, 1, 'inspection must not start the write');
   assert.equal(m.get('upload-button').disabled, false);
   m.info.firmware_locked = 1;
   await m.timers[1000]();
@@ -292,9 +297,8 @@ async function main() {
   assert.notEqual(m.posts[2].body, candidate, 'use the checked in-memory snapshot, not a disk handle');
 
   const fail = await page({}, partitions(), '#layout');
-  await fail.select(image());
-  fail.get('confirm-input').value = token;
-  fail.get('confirm-input').emit('input');
+  fail.get('confirm-input').checked = true;
+  fail.get('confirm-input').emit('change');
   fail.get('repartition-button').emit('click');
   fail.posts[0].emit('error');
   fail.context.setView('firmware');

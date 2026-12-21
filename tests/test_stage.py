@@ -171,11 +171,16 @@ class PublishTests(unittest.TestCase):
         wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
         page = Path('installer/Assistant/Wizard.xaml').read_text()
         self.assertIn('继续首次安装', page)
+        self.assertIn('Verified(saved, resume);', wizard)
+        self.assertIn('Open.IsEnabled = !backupOnly;', wizard)
         self.assertIn('Recovery.Home + "#layout"', wizard)
         self.assertIn('Open.IsEnabled = false;', wizard.split('void OpenPage(')[1].split('bool RequestStop')[0])
         guide = Path('docs/install.md').read_text().split('## 首次免拆安装')[1].split('## 日常升级')[0]
-        order = ['备份已核验', '继续首次安装', '选择固件', '已识别 Mainline 固件',
-                 'SBE1V1K_REPARTITION', 'Web U-Boot 已安装', '上传并刷入固件', '写入完成']
+        self.assertNotIn('SBE1V1K_REPARTITION', guide)
+        self.assertNotIn('先检查固件', page)
+        order = ['备份已核验', '### 04　安装 Web U-Boot', '继续首次安装', '我已另存备份',
+                 'Web U-Boot 已安装', '### 05　刷入固件', '选择固件', '已识别 Mainline 固件',
+                 '上传并刷入固件', '写入完成']
         self.assertEqual(sorted(order, key=guide.index), order)
 
     def test_recovery_cues(self):

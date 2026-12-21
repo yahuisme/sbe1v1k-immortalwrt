@@ -70,11 +70,17 @@ public partial class Wizard : Window
         if (Open.IsEnabled || !Activity.IsIndeterminate) throw new InvalidOperationException("Unverified backup");
         if (Steps.Value != 3 || Handoff.Visibility != Visibility.Collapsed || backupPath != null)
             throw new InvalidOperationException("Early handoff");
-        Verified(AppContext.BaseDirectory);
+        Verified(AppContext.BaseDirectory, false);
         LayoutPage();
         if (Steps.Value != 4 || Handoff.Visibility != Visibility.Visible || backupPath != AppContext.BaseDirectory)
             throw new InvalidOperationException("Missing backup folder");
-        if (!Open.IsEnabled || Open.Visibility != Visibility.Visible) throw new InvalidOperationException("Missing recovery action");
+        if (!Open.IsEnabled || Open.Visibility != Visibility.Visible || InstallHint.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Missing recovery action");
+        BeginSession(true);
+        Verified(AppContext.BaseDirectory, true);
+        LayoutPage();
+        if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || InstallHint.Visibility != Visibility.Collapsed ||
+            Handoff.Visibility != Visibility.Visible) throw new InvalidOperationException("Unexpected install action");
     }
 
     void Log(string text) => Dispatcher.Invoke(() =>
@@ -255,16 +261,17 @@ public partial class Wizard : Window
         else Present(Power, "正在准备引导", "路由器先不要通电。");
     }
 
-    void Verified(string folder)
+    void Verified(string folder, bool backupOnly)
     {
         backupPath = folder;
-        Step(4, "首次安装");
+        Step(4, backupOnly ? "备份完成" : "首次安装");
         Present(Check, "备份已核验", "还未写入路由器。请先将整个备份文件夹复制到另一块磁盘。");
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
-        Handoff.Visibility = Open.Visibility = Visibility.Visible;
-        Open.IsEnabled = true;
+        Handoff.Visibility = Visibility.Visible;
+        Open.Visibility = InstallHint.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
+        Open.IsEnabled = !backupOnly;
         Stop.Content = "完成";
     }
 
@@ -307,7 +314,7 @@ public partial class Wizard : Window
                     token.ThrowIfCancellationRequested();
                     current = link;
                     done = hold;
-                    Verified(saved);
+                    Verified(saved, resume);
                     Log("已核对 28 个关键分区的长度和 SHA-256。");
                 });
                 await hold.Task.WaitAsync(token);
@@ -361,7 +368,7 @@ public partial class Wizard : Window
 
     bool RequestStop()
     {
-        if (done != null && MessageBox.Show(this, "请确认网页没有正在写入。结束后请还原网卡设置。现在结束吗？", "结束向导",
+        if (done != null && Open.Visibility == Visibility.Visible && !Open.IsEnabled && MessageBox.Show(this, "请确认网页没有正在写入。结束后请还原网卡设置。现在结束吗？", "结束向导",
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
         Stop.IsEnabled = Open.IsEnabled = false;
         if (done != null) done.TrySetResult(true);
