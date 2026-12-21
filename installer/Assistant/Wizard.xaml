@@ -273,15 +273,15 @@
      </ProgressBar>
      <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="13"/>
      <StackPanel x:Name="Handoff" Visibility="Collapsed">
-      <Button x:Name="ShowBackup" Style="{StaticResource Plain}" Click="OpenBackup" Margin="0,8,0,0">打开备份文件夹</Button>
       <Border x:Name="InstallHint" Background="{StaticResource Soft}" CornerRadius="14" Padding="16" Margin="0,16,0,0">
        <StackPanel>
         <TextBlock Style="{StaticResource Note}">仅原厂机继续。先安装 Web U-Boot，再选择并刷入同版固件。</TextBlock>
         <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">从安装到自动重启，请勿退出助手、拔线或断电。</TextBlock>
        </StackPanel>
       </Border>
+      <Button x:Name="Open" Click="OpenPage" Style="{StaticResource Primary}" Visibility="Collapsed" IsEnabled="False">继续首次安装</Button>
+      <Button x:Name="ShowBackup" Style="{StaticResource Plain}" Click="OpenBackup" Margin="0,8,0,0">打开备份文件夹</Button>
      </StackPanel>
-     <Button x:Name="Open" Click="OpenPage" Style="{StaticResource Primary}" Visibility="Collapsed" IsEnabled="False">继续首次安装</Button>
      <Button x:Name="Stop" Click="Finish" Margin="0,8,0,0" Style="{StaticResource Plain}" IsEnabled="False">停止</Button>
     </StackPanel>
     <TextBlock x:Name="Notice" Style="{StaticResource Note}" Margin="0,12,0,0" Foreground="#B42318"

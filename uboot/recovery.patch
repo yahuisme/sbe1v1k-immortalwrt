@@ -414,7 +414,7 @@
 -            <button class="danger-button" id="repartition-button" type="button" disabled>Repartition eMMC</button>
 +            <label class="confirm-label">
 +              <input class="confirm-input" id="confirm-input" type="checkbox" autocomplete="off" disabled>
-+              我已另存备份，确认这是原厂机
++              我已完成备份，确认这是原厂机
 +            </label>
 +            <button class="danger-button" id="repartition-button" type="button" disabled>安装 Web U-Boot</button>
 @@ -538 +526 @@
@@ -1057,7 +1057,7 @@
 -  countdownStarted=false;
 @@ -1088 +870 @@
 -  setState("Idle","idle",message||(activeView==="layout"?"Type the confirmation token to continue.":"Select an image to begin."));
-+  setState("待操作","idle",message||(activeView==="layout"?"请确认已另存备份。":"请选择固件。"));
++  setState("待操作","idle",message||(activeView==="layout"?"请确认备份已完成。":"请选择固件。"));
 @@ -1096 +878 @@
 -    fileName.textContent="No file selected";
 +    fileName.textContent="未选择固件";
@@ -1113,7 +1113,7 @@
 +  repartitionButton.disabled=!canMigrate();
 +  if(busy||activeView!=="layout")return;
 +  if(firmwareLocked)setState("已锁定","error",lockReason);
-+  else if(!confirmInput.checked)setState("待确认","idle","请确认已另存备份。");
++  else if(!confirmInput.checked)setState("待确认","idle","请确认备份已完成。");
 +  else setState("就绪","success","请点击「安装 Web U-Boot」。");
 @@ -1139,3 +925,10 @@
 -  chooseButton.disabled=value;

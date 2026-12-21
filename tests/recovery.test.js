@@ -242,6 +242,8 @@ async function main() {
   assert.equal(mismatch.posts.length, 0, 'reject mismatched partition table before bootloader write');
   const m = await page({}, partitions(), '#layout');
   const input = m.get('confirm-input'), apply = m.get('repartition-button');
+  assert.match(html, /我已完成备份，确认这是原厂机/);
+  assert.match(m.get('status-message').textContent, /请确认备份已完成/);
   assert.equal(m.get('upload-view').hidden, true, 'select firmware only after installing Web U-Boot');
   assert.equal(m.get('firmware-actions').hidden, true);
   assert.equal(input.checked, false);

@@ -77,17 +77,20 @@ public partial class Wizard : Window
             throw new InvalidOperationException("Missing backup folder");
         if (!Open.IsEnabled || Open.Visibility != Visibility.Visible || InstallHint.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Missing recovery action");
-        if (!Equals(Stop.Content, "仅结束备份")) throw new InvalidOperationException("Premature completion");
+        if (Stop.Visibility != Visibility.Collapsed || Status.Text != "备份已完成")
+            throw new InvalidOperationException("Unexpected backup exit");
         BrowserHandoff();
         LayoutPage();
         if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || Handoff.Visibility != Visibility.Collapsed ||
-            !Equals(Stop.Content, "完成") || !Cue.Text.Contains("192.168.6.1"))
+            Stop.Visibility != Visibility.Visible || !Stop.IsEnabled || !Equals(Stop.Content, "完成") ||
+            !Cue.Text.Contains("192.168.6.1"))
             throw new InvalidOperationException("Missing browser instructions");
         BeginSession(true);
         Verified(AppContext.BaseDirectory, true);
         LayoutPage();
         if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || InstallHint.Visibility != Visibility.Collapsed ||
-            Handoff.Visibility != Visibility.Visible || !Equals(Stop.Content, "完成") || browserOpened)
+            Handoff.Visibility != Visibility.Visible || Stop.Visibility != Visibility.Visible ||
+            !Stop.IsEnabled || !Equals(Stop.Content, "完成") || browserOpened)
             throw new InvalidOperationException("Unexpected install action");
     }
 
@@ -269,6 +272,7 @@ public partial class Wizard : Window
         browserOpened = false;
         Records.IsExpanded = false;
         Navigate(Session);
+        Stop.Visibility = Visibility.Visible;
         Stop.Content = "停止";
         Stop.IsEnabled = true;
         Open.Visibility = Handoff.Visibility = Visibility.Collapsed;
@@ -282,15 +286,16 @@ public partial class Wizard : Window
     void Verified(string folder, bool backupOnly)
     {
         backupPath = folder;
-        Step(4, backupOnly ? "备份完成" : "另存备份");
-        Present(Check, "备份已核验", "助手未写入路由器。请将整个备份文件夹复制到另一块磁盘，保留原件。");
+        Step(4, backupOnly ? "备份完成" : "首次安装");
+        Present(Check, "备份已完成", "关键分区已保存到所选文件夹，核验通过。");
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
         Handoff.Visibility = Visibility.Visible;
         Open.Visibility = InstallHint.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
         Open.IsEnabled = !backupOnly;
-        Stop.Content = backupOnly ? "完成" : "仅结束备份";
+        Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;
+        if (backupOnly) Stop.Content = "完成";
     }
 
     async void Run(object sender, RoutedEventArgs e)
@@ -400,6 +405,7 @@ public partial class Wizard : Window
         Notify("");
         Step(4, "网页安装");
         Present("M24,48 H72 M52,28 L72,48 52,68", "请在浏览器中继续", "等网页显示「写入完成」且设备自动重启后，再点「完成」。\n然后将电脑改为自动获取 IP 和 DNS，访问 http://192.168.6.1/。");
+        Stop.Visibility = Visibility.Visible;
         Stop.Content = "完成";
     }
 

@@ -139,7 +139,8 @@ class PublishTests(unittest.TestCase):
         nodes = {e.get(name): e for e in wizard.iter() if name in e.attrib}
         self.assertIn('NetworkHint', list(nodes))
         self.assertIn(nodes['NetworkHint'], nodes['Connection'].iter())
-        self.assertIn(nodes['ShowBackup'], nodes['Handoff'].iter())
+        actions = list(nodes['Handoff'])
+        self.assertLess(actions.index(nodes['Open']), actions.index(nodes['ShowBackup']))
         self.assertEqual(nodes['ShowBackup'].get('Click'), 'OpenBackup')
         self.assertEqual(nodes['Handoff'].get('Visibility'), 'Collapsed')
         self.assertIn('Steps', nodes)
@@ -178,7 +179,8 @@ class PublishTests(unittest.TestCase):
         guide = Path('docs/install.md').read_text().split('## 首次免拆安装')[1].split('## 日常升级')[0]
         self.assertNotIn('SBE1V1K_REPARTITION', guide)
         self.assertNotIn('先检查固件', page)
-        order = ['备份已核验', '### 04　安装 Web U-Boot', '继续首次安装', '我已另存备份',
+        self.assertNotIn('打开备份文件夹', guide)
+        order = ['### 04　安装 Web U-Boot', '备份已完成', '继续首次安装', '我已完成备份，确认这是原厂机',
                  'Web U-Boot 已安装', '### 05　刷入固件', '选择固件', '已识别 Mainline 固件',
                  '上传并刷入固件', '写入完成']
         self.assertEqual(sorted(order, key=guide.index), order)
@@ -187,11 +189,15 @@ class PublishTests(unittest.TestCase):
         wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
         guide = Path('docs/install.md').read_text()
         verified = wizard.split('void Verified(')[1].split('async void Run(')[0]
-        self.assertIn('backupOnly ? "完成" : "仅结束备份"', verified)
+        self.assertIn('Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;', verified)
+        handoff = wizard.split('void BrowserHandoff()')[1].split('bool RequestStop')[0]
+        self.assertIn('Stop.Visibility = Visibility.Visible;', handoff)
+        self.assertIn('Stop.Content = "完成";', handoff)
         self.assertIn('结束助手', wizard)
         self.assertIn('192.168.6.1', wizard)
         self.assertIn('AvailableFreeSpace', wizard.split('void PickBackup(')[1].split('void Present(')[0])
-        self.assertIn('仅结束备份', guide)
+        self.assertIn('仅备份（已在恢复页）', guide)
+        self.assertNotRegex(guide + wizard, '另存|仅结束备份|复制到另一块磁盘')
         self.assertIn('自动获取 IP 和 DNS', guide)
         self.assertNotIn('退出助手，正常重启', guide)
 
