@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace Assistant;
@@ -19,7 +20,42 @@ public partial class Wizard : Window
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         Refresh(this, new RoutedEventArgs());
-        Log("引导文件随助手提供，无需联网。请先备好同版固件，等提示服务就绪后再按教程启动设备。");
+    }
+
+    // Exercise the published window without opening a socket or a folder picker.
+    internal void CheckPresentation()
+    {
+        void LayoutPage()
+        {
+            Measure(new Size(MinWidth, MinHeight));
+            Arrange(new Rect(0, 0, MinWidth, MinHeight));
+        }
+
+        LayoutPage();
+        if (Next.IsEnabled || Records.IsExpanded || Destination.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("Unexpected initial state");
+        Adapters.ItemsSource = new[] { new Link("offline", 0, new string('W', 200)) };
+        Adapters.SelectedIndex = 0;
+        Confirmed.IsChecked = true;
+        ContinueSetup(Next, new RoutedEventArgs());
+        LayoutPage();
+        if (Destination.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled)
+            throw new InvalidOperationException("Expected a directory choice");
+        GoBack(Back, new RoutedEventArgs());
+        if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Stale confirmation");
+        BeginSession(false);
+        foreach (var cue in Enum.GetValues<Tftp.Cue>())
+        {
+            Prompt(cue);
+            LayoutPage();
+            if (!Status.Text.Contains("Reset") || Open.IsEnabled) throw new InvalidOperationException("Missing Reset cue");
+        }
+        BackupProgress(1, 28);
+        BackupProgress(28, 28);
+        if (Open.IsEnabled || !Activity.IsIndeterminate) throw new InvalidOperationException("Unverified backup");
+        Verified();
+        LayoutPage();
+        if (!Open.IsEnabled || Open.Visibility != Visibility.Visible) throw new InvalidOperationException("Missing recovery action");
     }
 
     void Log(string text) => Dispatcher.Invoke(() =>
@@ -28,47 +64,160 @@ public partial class Wizard : Window
         LogBox.ScrollToEnd();
     });
 
+    void Notify(string message)
+    {
+        Notice.Text = message;
+        Notice.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (message.Length == 0) return;
+        Log(message);
+        Viewport.ScrollToEnd();
+    }
+
+    void Navigate(FrameworkElement page)
+    {
+        foreach (var panel in new[] { Connection, Destination, Session })
+            panel.Visibility = panel == page ? Visibility.Visible : Visibility.Collapsed;
+        Notify("");
+        Viewport.ScrollToTop();
+    }
+
     void Refresh(object sender, RoutedEventArgs e)
     {
         Confirmed.IsChecked = false;
-        try { Adapters.ItemsSource = Link.List().ToArray(); }
-        catch (Exception ex) { Log(ex.Message); }
+        Adapters.ItemsSource = null;
+        Notify("");
+        try
+        {
+            Adapters.ItemsSource = Link.List().ToArray();
+            if (Adapters.Items.Count == 0) Notify("未找到有线网卡。请接入网卡后刷新。");
+        }
+        catch (Exception ex) { Notify(ex.Message); }
     }
 
-    void AdapterChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => Confirmed.IsChecked = false;
+    void AdapterChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        Confirmed.IsChecked = false;
+        Confirmed.IsEnabled = Adapters.SelectedItem is Link;
+    }
 
-    string Choose(string previous)
+    bool Connected => Adapters.SelectedItem is Link && Confirmed.IsChecked == true;
+
+    void UpdateNext(object sender, RoutedEventArgs e) => Next.IsEnabled = Connected;
+
+    void ContinueSetup(object sender, RoutedEventArgs e)
+    {
+        if (active != null || !Connected) return;
+        Navigate(Destination);
+        Pick.Focus();
+    }
+
+    void GoBack(object sender, RoutedEventArgs e)
+    {
+        if (active != null) return;
+        Confirmed.IsChecked = false;
+        Navigate(Connection);
+        Adapters.Focus();
+    }
+
+    void PickBackup(object sender, RoutedEventArgs e)
     {
         var picker = new OpenFolderDialog();
-        if (picker.ShowDialog(this) != true) return previous;
+        if (picker.ShowDialog(this) != true) return;
         string folder = picker.FolderName;
+        Output.Clear();
+        EmptyPath.Visibility = Visibility.Visible;
+        Start.IsEnabled = Resume.IsEnabled = false;
         try
         {
             if (folder.Length >= 3 && folder[1] == ':' && new DriveInfo(folder).DriveType == DriveType.Fixed)
-                return folder;
+            {
+                Notify("");
+                Output.Text = folder;
+                EmptyPath.Visibility = Visibility.Collapsed;
+                Start.IsEnabled = Resume.IsEnabled = true;
+                return;
+            }
         }
         catch (IOException ex) { Log(ex.Message); }
-        Log("请选择本地固定磁盘上的文件夹。");
-        return previous;
+        Notify("请选择本地固定磁盘上的文件夹。");
     }
-    void PickBackup(object sender, RoutedEventArgs e) => Output.Text = Choose(Output.Text);
+
+    const string Power = "M48,24 V48 M35,31 A22,22 0 1 0 61,31";
+    const string Release = "M48,70 V26 M31,43 L48,26 65,43";
+    const string Press = "M48,26 V70 M31,53 L48,70 65,53";
+    const string Check = "M26,48 L42,64 71,33";
+
+    void Present(string icon, string title, string hint)
+    {
+        Symbol.Data = Geometry.Parse(icon);
+        Status.Text = title;
+        Cue.Text = hint;
+    }
+
+    void Prompt(Tftp.Cue step) => Dispatcher.Invoke(() =>
+    {
+        switch (step)
+        {
+            case Tftp.Cue.Ready:
+                Present(Power, "按住 Reset，接通电源", "服务已就绪。等下一条提示再松开。");
+                break;
+            case Tftp.Cue.FirstImage:
+                Present(Release, "松开 Reset", "正在发送首个文件，准备再次按下。");
+                break;
+            case Tftp.Cue.SecondImage:
+                Present(Press, "立即再次按住 Reset", "正在发送 initramfs.itb。等识别到恢复页再松开。");
+                break;
+        }
+    });
+
+    void BackupProgress(int count, int total) => Dispatcher.Invoke(() =>
+    {
+        bool verifying = count == total;
+        Activity.IsIndeterminate = verifying;
+        Activity.Maximum = total;
+        Activity.Value = count;
+        ProgressLabel.Text = verifying ? "正在核验备份…" : $"已备份 {count} / {total} 个分区";
+    });
+
+    void BeginSession(bool resume)
+    {
+        Records.IsExpanded = false;
+        Navigate(Session);
+        Stop.Content = "停止";
+        Stop.IsEnabled = true;
+        Open.Visibility = Handoff.Visibility = Visibility.Collapsed;
+        Activity.Visibility = Visibility.Visible;
+        Activity.IsIndeterminate = true;
+        ProgressLabel.Text = "";
+        if (resume) Present(Press, "正在识别恢复页", "请保持网线连接。");
+        else Present(Power, "正在准备引导", "路由器先不要通电。");
+    }
+
+    void Verified()
+    {
+        Present(Check, "备份已核验", "请将备份复制到另一块磁盘，再到恢复页手动安装。");
+        Activity.IsIndeterminate = false;
+        Activity.Visibility = Visibility.Collapsed;
+        ProgressLabel.Text = "";
+        Handoff.Visibility = Open.Visibility = Visibility.Visible;
+        Open.IsEnabled = true;
+        Stop.Content = "完成";
+    }
 
     async void Run(object sender, RoutedEventArgs e)
     {
         bool resume = sender == Resume;
-        if (active != null) return;
-        if (Adapters.SelectedItem is not Link link || Confirmed.IsChecked != true ||
-            Output.Text.Length == 0)
+        if (active != null || Destination.Visibility != Visibility.Visible) return;
+        if (Adapters.SelectedItem is not Link link || Confirmed.IsChecked != true || Output.Text.Length == 0)
         {
-            Log("请先选择网卡、确认隔离并选择备份目录。");
+            Notify("请先选择网卡、确认隔离并选择备份目录。");
             return;
         }
         string target = Output.Text;
         using var cts = active = new CancellationTokenSource();
         var token = cts.Token;
-        Setup.IsEnabled = Start.IsEnabled = Resume.IsEnabled = false;
-        Stop.IsEnabled = true;
-        Status.Text = resume ? "正在备份" : "正在引导";
+        BeginSession(resume);
+        string message = "";
         try
         {
             await Task.Run(async () =>
@@ -76,41 +225,45 @@ public partial class Wizard : Window
                 if (!resume)
                 {
                     var (first, second) = Images.Load(AppContext.BaseDirectory);
-                    Log("两个引导文件 SHA-256 均匹配。正在检查网卡…");
+                    Log("引导文件已核验。正在检查网卡…");
                     link.Check(allowDown: true);
-                    await Tftp.BootAsync(link, first, second, Log, token);
+                    await Tftp.BootAsync(link, first, second, Log, Prompt, token);
                     Log("已停止 DHCP / TFTP。等待 LAN1 恢复链路…");
                     await link.WaitReady(token);
                 }
                 link.Check();
-                Dispatcher.Invoke(() => { Status.Text = "正在识别与备份"; });
-                await Recovery.Save(link, target, Log, token);
+                await Recovery.Save(link, target, Log, () => Dispatcher.Invoke(() =>
+                {
+                    Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset，正在备份", "已识别中文恢复页。请保持连接。");
+                }), BackupProgress, token);
                 token.ThrowIfCancellationRequested();
                 var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Dispatcher.Invoke(() =>
                 {
+                    token.ThrowIfCancellationRequested();
                     current = link;
                     done = hold;
-                    Status.Text = "备份已核验";
-                    Open.IsEnabled = true;
-                    Stop.Content = "完成";
-                    Log("已核对 28 个关键分区的长度和 SHA-256。请保存副本，再打开恢复页手动安装。原厂首装先迁移，再刷固件，中间不要重启。操作结束前保持向导开启。");
+                    Verified();
+                    Log("已核对 28 个关键分区的长度和 SHA-256。");
                 });
                 await hold.Task.WaitAsync(token);
             }, token);
         }
-        catch (OperationCanceledException) { Log(cts.IsCancellationRequested ? "已停止。" : "操作超时。请检查链路、入站规则与设备状态。"); }
-        catch (Exception ex) { Log("未完成：" + ex.Message); }
+        catch (OperationCanceledException)
+        {
+            message = cts.IsCancellationRequested ? "已停止。" : "操作超时。请检查 LAN1、设备和防火墙入站规则。";
+        }
+        catch (Exception ex) { message = "未完成：" + ex.Message; }
         finally
         {
             active = null;
             current = null;
             done = null;
             Open.IsEnabled = Stop.IsEnabled = false;
-            Status.Text = "等待设置";
-            Stop.Content = "停止";
-            Setup.IsEnabled = Start.IsEnabled = Resume.IsEnabled = true;
+            Activity.IsIndeterminate = false;
             Confirmed.IsChecked = false;
+            Navigate(Connection);
+            if (message.Length != 0) Notify((resume ? "" : "请松开 Reset。") + message);
             if (closeAfterStop) Close();
         }
     }
@@ -123,12 +276,12 @@ public partial class Wizard : Window
             current.Check();
             Process.Start(new ProcessStartInfo(Recovery.Home) { UseShellExecute = true });
         }
-        catch (Exception ex) { Log(ex.Message); }
+        catch (Exception ex) { Notify(ex.Message); }
     }
 
     bool RequestStop()
     {
-        if (done != null && MessageBox.Show(this, "请确认网页未在安装或写入。现在结束向导吗？", "结束向导",
+        if (done != null && MessageBox.Show(this, "请确认网页没有正在写入。结束后请还原网卡设置。现在结束吗？", "结束向导",
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
         Stop.IsEnabled = Open.IsEnabled = false;
         if (done != null) done.TrySetResult(true);

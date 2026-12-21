@@ -113,6 +113,25 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(names['Adapters'].get('SelectionChanged'), 'AdapterChanged')
         self.assertEqual(window.get('Closing'), 'OnClosing')
 
+    def test_guided_setup(self):
+        window = ET.parse('installer/Assistant/Wizard.xaml').getroot()
+        name = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
+        nodes = {e.get(name): e for e in window.iter() if name in e.attrib}
+        self.assertIn('Connection', list(nodes))
+        for panel, controls in [('Connection', ('Adapters', 'Confirmed', 'Next')),
+                                ('Destination', ('Output', 'Start', 'Resume', 'Back')),
+                                ('Session', ('Status', 'Cue', 'Open', 'Stop'))]:
+            self.assertEqual(nodes[panel].get('Visibility', 'Visible'),
+                             'Visible' if panel == 'Connection' else 'Collapsed')
+            for control in controls:
+                self.assertIn(nodes[control], nodes[panel].iter())
+        self.assertEqual(nodes['Records'].get('IsExpanded'), 'False')
+        self.assertIn(nodes['LogBox'], nodes['Records'].iter())
+        self.assertNotIn(nodes['Cue'], nodes['Records'].iter())
+        self.assertEqual(nodes['Next'].get('Click'), 'ContinueSetup')
+        self.assertEqual(nodes['Back'].get('Click'), 'GoBack')
+        self.assertEqual(nodes['Open'].get('Visibility'), 'Collapsed')
+
     def test_stock_recovery_network(self):
         # Stock Reset checks the /16 lease and requests the first image at a fixed IP.
         guide = Path('docs/install.md').read_text()

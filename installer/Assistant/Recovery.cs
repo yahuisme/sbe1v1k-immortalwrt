@@ -75,19 +75,22 @@ internal static class Recovery
         }
     }
 
-    public static async Task Save(Link link, string folder, Action<string> log, CancellationToken token)
+    public static async Task Save(Link link, string folder, Action<string> log, Action pageReady,
+        Action<int, int> progress, CancellationToken token)
     {
         log("正在识别 " + Home);
         using var client = Client(link);
         await WaitPage(client, token);
+        pageReady();
         log("已识别中文恢复页，请松开 Reset。");
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(TimeSpan.FromMinutes(15));
-        string saved = await SaveCritical(client, folder, log, lifetime.Token);
+        string saved = await SaveCritical(client, folder, log, lifetime.Token, progress);
         log("关键分区备份已保存：" + saved);
     }
 
-    internal static async Task<string> SaveCritical(HttpClient client, string folder, Action<string> log, CancellationToken token)
+    internal static async Task<string> SaveCritical(HttpClient client, string folder, Action<string> log,
+        CancellationToken token, Action<int, int>? progress = null)
     {
         string about = await Read(client, "/about", token);
         CheckProfile(about);
@@ -122,6 +125,7 @@ internal static class Recovery
             string digest = await Download(client, file, item, token);
             file.Flush(flushToDisk: true);
             sums.Add((item.FileName, digest));
+            progress?.Invoke(index, layout.Images.Count);
         }
 
         log("正在回读全部关键分区和清单，核对 SHA-256…");

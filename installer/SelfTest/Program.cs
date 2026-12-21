@@ -112,12 +112,14 @@ try
         var device = new FakeDevice(about, json, routes, names, fault);
         using var client = new HttpClient(device) { BaseAddress = new Uri(Recovery.Home) };
         using var stop = new CancellationTokenSource();
+        var progress = new List<(int, int)>();
         try
         {
             string saved = await Recovery.SaveCritical(client, folder, _ =>
             {
                 if (fault == "cancel" && device.Calls >= 3) stop.Cancel();
-            }, stop.Token);
+            }, stop.Token, (completed, total) => progress.Add((completed, total)));
+            Check(progress.SequenceEqual(Enumerable.Range(1, 28).Select(i => (i, 28))), "progress after each saved partition");
             Check(fault == "" && device.Calls == routes.Length && !saved.EndsWith(".partial"), "only expected GETs and atomic publish");
             var sums = File.ReadAllLines(Path.Combine(saved, "SHA256SUMS"));
             Check(sums.Length == 30 && Directory.GetFiles(saved, "*.img").Length == 28, "28 images plus two inventories");
@@ -132,7 +134,9 @@ try
         catch (InvalidDataException) when (fault != "" && fault != "cancel") { }
         catch (OperationCanceledException) when (fault == "cancel" && stop.IsCancellationRequested) { }
         if (fault != "")
-            Check(device.Calls == 3 && Directory.GetDirectories(folder).Single().EndsWith(".partial"),
+            // Cancellation is requested at the start of the second partition, after the first flush.
+            Check(progress.Count == (fault == "cancel" ? 1 : 0) && device.Calls == 3 &&
+                  Directory.GetDirectories(folder).Single().EndsWith(".partial"),
                 "failed backup not published: " + fault);
     }
 }

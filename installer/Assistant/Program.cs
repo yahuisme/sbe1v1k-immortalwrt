@@ -15,8 +15,7 @@ internal static class Program
                 Images.Load(AppContext.BaseDirectory);
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 var window = new Wizard();
-                window.Measure(new Size(window.MinWidth, window.MinHeight));
-                window.Arrange(new Rect(0, 0, window.MinWidth, window.MinHeight));
+                window.CheckPresentation();
                 window.Close();
                 app.Shutdown();
                 return 0;

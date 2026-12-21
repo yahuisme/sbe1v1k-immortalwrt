@@ -57,7 +57,10 @@ internal static class Tftp
         }
     }
 
-    public static async Task BootAsync(Link link, byte[] first, byte[] second, Action<string> log, CancellationToken cancel)
+    internal enum Cue { Ready, FirstImage, SecondImage }
+
+    public static async Task BootAsync(Link link, byte[] first, byte[] second, Action<string> log,
+        Action<Cue> prompt, CancellationToken cancel)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         lifetime.CancelAfter(TimeSpan.FromMinutes(5));
@@ -68,6 +71,7 @@ internal static class Tftp
         var buffer = new byte[2048];
         EndPoint any = new IPEndPoint(IPAddress.Any, 0);
         log("DHCP / TFTP 已就绪。现在按住 Reset 接通电源，看到首个文件开始发送时松开（限时 5 分钟）。");
+        prompt(Cue.Ready);
         while (!lease.Ready)
         {
             var rx = await dhcp.ReceiveMessageFromAsync(buffer.AsMemory(), SocketFlags.None, any, token);
@@ -92,6 +96,7 @@ internal static class Tftp
             link.Check();
             if (!sentFirst) log($"收到原厂引导请求：{client.Address} → {Link.Boot}，{file}");
             log("正在发送 " + file + (file == Images.First ? "，请松开 Reset。" : "，请再次按住 Reset，等识别到恢复页后松开。"));
+            prompt(file == Images.First ? Cue.FirstImage : Cue.SecondImage);
             await Transfer(link, client, file == Images.First ? first : second, token);
             log(file + " 已收到末块确认");
             if (file == Images.Second) return;
