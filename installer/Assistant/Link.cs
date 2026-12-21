@@ -30,10 +30,14 @@ internal sealed record Link(string Id, int Index, string Label)
         var props = nic.GetIPProperties();
         var ip = props.GetIPv4Properties();
         var addresses = props.UnicastAddresses.Where(x => x.Address.AddressFamily == AddressFamily.InterNetwork).ToArray();
-        if (ip.Index != Index || ip.IsDhcpEnabled || ip.IsForwardingEnabled || props.GatewayAddresses.Count != 0 ||
-            addresses.Length != 1 || !addresses[0].Address.Equals(Boot) || addresses[0].PrefixLength != 16 ||
-            (!allowDown && addresses[0].DuplicateAddressDetectionState != DuplicateAddressDetectionState.Preferred))
-            throw new IOException($"请仅设置 {Boot}/16，不设网关，关闭共享和转发。");
+        if (ip.Index != Index) throw new IOException("网卡已变化。请刷新后重新选择。");
+        if (ip.IsForwardingEnabled) throw new IOException("请关闭网络共享和转发。");
+        if (ip.IsDhcpEnabled) throw new IOException($"请手动设置 IP 地址为 {Boot}，子网掩码为 255.255.0.0。");
+        if (props.GatewayAddresses.Count != 0) throw new IOException("请清空直连网卡的默认网关。");
+        if (addresses.Length != 1 || !addresses[0].Address.Equals(Boot) || addresses[0].PrefixLength != 16)
+            throw new IOException($"请仅保留 {Boot}，子网掩码设为 255.255.0.0。");
+        if (!allowDown && addresses[0].DuplicateAddressDetectionState != DuplicateAddressDetectionState.Preferred)
+            throw new IOException("IPv4 地址尚不可用。请检查地址冲突和 LAN1 链路。");
     }
 
     public async Task WaitReady(CancellationToken token)

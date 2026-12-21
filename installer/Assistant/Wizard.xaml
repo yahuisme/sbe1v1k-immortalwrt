@@ -65,6 +65,55 @@
    <Setter Property="FontSize" Value="14"/>
    <Setter Property="HorizontalAlignment" Value="Center"/>
   </Style>
+  <Style TargetType="CheckBox">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="CheckBox">
+      <DockPanel Background="Transparent">
+       <Border x:Name="Box" Width="20" Height="20" CornerRadius="6" Background="White"
+               BorderThickness="1" BorderBrush="#85858D" VerticalAlignment="Center" Margin="0,0,8,0">
+        <Path x:Name="Tick" Visibility="Hidden" Stroke="White" StrokeThickness="2" StrokeLineJoin="Round"
+              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M3,9 L7,13 15,5"/>
+       </Border>
+       <ContentPresenter VerticalAlignment="Center"/>
+      </DockPanel>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsChecked" Value="True">
+        <Setter TargetName="Box" Property="Background" Value="{StaticResource Accent}"/>
+        <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}"/>
+        <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+       </Trigger>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#143E71"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style TargetType="ComboBoxItem">
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ComboBoxItem">
+      <Border x:Name="Row" Padding="10" CornerRadius="8" Background="Transparent"><ContentPresenter/></Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#EAF4FF"/></Trigger>
+       <Trigger Property="IsHighlighted" Value="True">
+        <Setter TargetName="Row" Property="Background" Value="{StaticResource Accent}"/>
+        <Setter Property="Foreground" Value="White"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <ControlTemplate x:Key="Meter" TargetType="ProgressBar">
+   <Grid x:Name="PART_Track">
+    <Border Background="{TemplateBinding Background}" CornerRadius="3"/>
+    <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="3"/>
+   </Grid>
+  </ControlTemplate>
   <Style TargetType="TextBox">
    <Setter Property="IsReadOnly" Value="True"/>
    <Setter Property="Background" Value="Transparent"/>
@@ -87,7 +136,12 @@
   </Grid.RowDefinitions>
   <ScrollViewer x:Name="Viewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                 VerticalContentAlignment="Center" Focusable="False">
-   <StackPanel MaxWidth="516" Margin="24,20" VerticalAlignment="Center">
+   <StackPanel MaxWidth="516" Margin="24,12" VerticalAlignment="Center">
+    <StackPanel Width="184" HorizontalAlignment="Center" Margin="0,0,0,20">
+     <TextBlock x:Name="StepLabel" Style="{StaticResource Note}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+     <ProgressBar x:Name="Steps" Height="4" Maximum="4" Template="{StaticResource Meter}"
+                  Foreground="{StaticResource Accent}" Background="#E5E5EA" AutomationProperties.Name="向导步骤"/>
+    </StackPanel>
     <StackPanel x:Name="Connection">
      <Canvas Width="240" Height="100" HorizontalAlignment="Center">
       <Ellipse Width="134" Height="7" Canvas.Top="89" Fill="#11001639"/>
@@ -104,21 +158,21 @@
       <Rectangle Canvas.Left="200" Canvas.Top="71" Width="6" Height="10" RadiusX="3" RadiusY="3" Fill="#0071E3"/>
      </Canvas>
      <TextBlock Style="{StaticResource TitleText}">连接 SBE1V1K</TextBlock>
-     <TextBlock Style="{StaticResource Note}">电脑只接 LAN1，断开其他网络，关闭共享和网桥。</TextBlock>
-     <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="16,12" Margin="0,24,0,12">
+     <TextBlock Style="{StaticResource Note}">只接 LAN1。断开其他网络，关闭共享、网桥和转发。</TextBlock>
+     <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="16,12" Margin="0,16,0,12">
       <StackPanel>
        <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
         <StackPanel>
          <TextBlock Foreground="{StaticResource Muted}" FontSize="13">电脑 IPv4</TextBlock>
-         <TextBlock FontSize="17" FontWeight="SemiBold" Margin="0,2,0,0">172.16.252.252/16</TextBlock>
+         <TextBlock FontSize="17" FontWeight="SemiBold" Margin="0,2,0,0">172.16.252.252</TextBlock>
         </StackPanel>
         <StackPanel Grid.Column="1" Margin="12,0,0,0">
          <TextBlock Foreground="{StaticResource Muted}" FontSize="13">子网掩码</TextBlock>
          <TextBlock FontSize="17" FontWeight="SemiBold" Margin="0,2,0,0">255.255.0.0</TextBlock>
         </StackPanel>
        </Grid>
-       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">记下原设置，手动填写。网关和 DNS 留空。</TextBlock>
+       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">记下原设置。手动填写 IPv4，网关和 DNS 留空。</TextBlock>
       </StackPanel>
      </Border>
      <Grid>
@@ -166,9 +220,11 @@
       </ComboBox>
       <Button Grid.Column="1" Margin="8,0,0,0" Click="Refresh">刷新</Button>
      </Grid>
-     <CheckBox x:Name="Confirmed" Margin="2,16,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
+     <TextBlock x:Name="NetworkHint" Style="{StaticResource Note}" TextAlignment="Left" FontSize="14"
+                Margin="2,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+     <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
                IsEnabled="False" Checked="UpdateNext" Unchecked="UpdateNext">
-      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">我用专用物理网卡直连，不接交换机或其他设备，期间不换线。</TextBlock>
+      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已用专用物理网卡直连，不接交换机或其他设备，期间不换线。</TextBlock>
      </CheckBox>
      <Button x:Name="Next" Style="{StaticResource Primary}" Click="ContinueSetup" IsEnabled="False">继续</Button>
     </StackPanel>
@@ -206,12 +262,21 @@
      <TextBlock x:Name="Status" Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive"/>
      <TextBlock x:Name="Cue" Style="{StaticResource Note}" FontSize="16" AutomationProperties.LiveSetting="Polite"/>
      <ProgressBar x:Name="Activity" Width="210" Height="4" Margin="0,28,0,8" BorderThickness="0"
-                  Foreground="{StaticResource Accent}" Background="#E5E5EA" AutomationProperties.Name="备份进度"/>
+                  Foreground="{StaticResource Accent}" Background="#E5E5EA" AutomationProperties.Name="备份进度">
+      <ProgressBar.Style>
+       <Style TargetType="ProgressBar">
+        <Style.Triggers>
+         <Trigger Property="IsIndeterminate" Value="False"><Setter Property="Template" Value="{StaticResource Meter}"/></Trigger>
+        </Style.Triggers>
+       </Style>
+      </ProgressBar.Style>
+     </ProgressBar>
      <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="13"/>
      <StackPanel x:Name="Handoff" Visibility="Collapsed">
+      <Button x:Name="ShowBackup" Style="{StaticResource Plain}" Click="OpenBackup" Margin="0,8,0,0">打开备份文件夹</Button>
       <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="16" Margin="0,16,0,0">
        <StackPanel>
-        <TextBlock Style="{StaticResource Note}">原厂首装：先迁移，再刷入同版固件，中途不要重启。</TextBlock>
+        <TextBlock Style="{StaticResource Note}">原厂首装：先「首装迁移」，再「刷入固件」，中途不要重启。</TextBlock>
         <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">写入时不要退出助手、拔线或断电。</TextBlock>
        </StackPanel>
       </Border>

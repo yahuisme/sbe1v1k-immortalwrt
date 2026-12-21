@@ -132,10 +132,33 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(nodes['Back'].get('Click'), 'GoBack')
         self.assertEqual(nodes['Open'].get('Visibility'), 'Collapsed')
 
+    def test_setup_polish(self):
+        assistant = Path('installer/Assistant')
+        wizard = ET.parse(assistant / 'Wizard.xaml').getroot()
+        name = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
+        nodes = {e.get(name): e for e in wizard.iter() if name in e.attrib}
+        self.assertIn('NetworkHint', list(nodes))
+        self.assertIn(nodes['NetworkHint'], nodes['Connection'].iter())
+        self.assertIn(nodes['ShowBackup'], nodes['Handoff'].iter())
+        self.assertEqual(nodes['ShowBackup'].get('Click'), 'OpenBackup')
+        self.assertEqual(nodes['Handoff'].get('Visibility'), 'Collapsed')
+        self.assertIn('Steps', nodes)
+        project = ET.parse(assistant / 'Assistant.csproj')
+        icon = (assistant / project.findtext('PropertyGroup/ApplicationIcon')).read_bytes()
+        self.assertEqual(icon[:4], b'\x00\x00\x01\x00')
+        sizes = {icon[6 + i * 16] or 256 for i in range(int.from_bytes(icon[4:6], 'little'))}
+        self.assertTrue({16, 32, 48, 256} <= sizes)
+
     def test_stock_recovery_network(self):
         # Stock Reset checks the /16 lease and requests the first image at a fixed IP.
         guide = Path('docs/install.md').read_text()
-        self.assertIn('172.16.252.252/16', Path('installer/Assistant/Wizard.xaml').read_text())
+        # Parse only the checked-in XAML, never a user-supplied file.
+        wizard = ET.parse('installer/Assistant/Wizard.xaml')
+        fields = [node.text for node in wizard.iter() if node.tag.endswith('}TextBlock')]
+        for label, value in [('电脑 IPv4', '172.16.252.252'), ('子网掩码', '255.255.0.0')]:
+            self.assertEqual(fields[fields.index(label) + 1], value)
+        for path in ('README.md', 'docs/install.md', 'installer/Assistant/Link.cs', 'installer/Assistant/Wizard.xaml'):
+            self.assertNotIn('/16', Path(path).read_text(), path)
         for value in ('172.16.252.252', '255.255.0.0', 'http://172.16.252.1/', 'http://192.168.6.1/'):
             self.assertIn(value, guide)
         additions = [line[1:] for line in Path('uboot/recovery.patch').read_text().splitlines()

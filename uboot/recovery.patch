@@ -25,15 +25,159 @@
 @@ -6 +6 @@
 -<title>SBE1V1K Recovery Console</title>
 +<title>SBE1V1K 恢复中心</title>
-@@ -284 +283,0 @@
+@@ -10 +10 @@
+-  --page:#edf0f2;
++  --page:#f5f5f7;
+@@ -12,9 +12,9 @@
+-  --sidebar:#171c1f;
+-  --sidebar-line:#30373b;
+-  --sidebar-text:#dce1e3;
+-  --sidebar-muted:#929ca1;
+-  --ink:#1d2529;
+-  --muted:#667176;
+-  --line:#d8dde0;
+-  --line-strong:#bcc5c9;
+-  --soft:#f5f7f7;
++  --sidebar:#f5f5f7;
++  --sidebar-line:#d2d2d7;
++  --sidebar-text:#1d1d1f;
++  --sidebar-muted:#616167;
++  --ink:#1d1d1f;
++  --muted:#616167;
++  --line:#e5e5ea;
++  --line-strong:#d2d2d7;
++  --soft:#f7f7fa;
+@@ -22 +22 @@
+-  --picker:#fafbfb;
++  --picker:#fafafd;
+@@ -28,4 +28,3 @@
+-  --shadow:0 10px 28px rgba(31,43,49,.08);
+-  --accent:#c94f2d;
+-  --accent-dark:#a83e21;
+-  --accent-soft:#fff0eb;
++  --shadow:0 8px 32px rgba(0,0,0,.04);
++  --accent:#0066cc;
++  --accent-soft:#e7f2ff;
+@@ -42 +41 @@
+-  --footer-ink:#7b8589;
++  --footer-ink:#616167;
+@@ -46,4 +45,4 @@
+-    --page:#101416;
+-    --surface:#191f22;
+-    --sidebar:#0c0f11;
+-    --sidebar-line:#252c30;
++    --page:#111113;
++    --surface:#1c1c1e;
++    --sidebar:#111113;
++    --sidebar-line:#343438;--sidebar-text:#f5f5f7;--sidebar-muted:#aeaeb2;
+@@ -63,3 +62,2 @@
+-    --accent:#e06a45;
+-    --accent-dark:#c94f2d;
+-    --accent-soft:#33211b;
++    --accent:#72b6ff;
++    --accent-soft:#123457;
+@@ -76 +74 @@
+-    --footer-ink:#727d82;
++    --footer-ink:#a8a8ae;
+@@ -84 +82 @@
+-  font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
++  font:15px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei UI",sans-serif;
+@@ -100 +98 @@
+-  background:var(--sidebar);
++  background:var(--sidebar);border-right:1px solid var(--sidebar-line);
+@@ -113 +111 @@
+-  color:#a9d8be;
++  color:var(--green);
+@@ -125 +123 @@
+-.nav-label{margin:26px 10px 9px;color:#788288;font-size:11px;font-weight:720;text-transform:uppercase}
++.nav-label{margin:26px 10px 9px;color:var(--sidebar-muted);font-size:12px;font-weight:720;text-transform:uppercase}
+@@ -135,2 +133,2 @@
+-  border-radius:6px;
+-  color:#b9c1c5;
++  border-radius:12px;
++  color:var(--sidebar-text);
+@@ -143,2 +141,2 @@
+-.nav-button:hover{color:#ffffff;background:#20272b}
+-.nav-button.active{color:#ffffff;border-color:#424a4e;background:#293034}
++.nav-button:hover{color:var(--ink);background:var(--line)}
++.nav-button.active{color:var(--accent);background:var(--accent-soft)}
+@@ -160 +158 @@
+-  font-size:11px;
++  font-size:12px;
+@@ -163 +161 @@
+-.side-meta strong{display:block;margin-bottom:5px;color:#d7dcde;font-size:13px;font-weight:690}
++.side-meta strong{display:block;margin-bottom:5px;color:var(--sidebar-text);font-size:13px;font-weight:690}
+@@ -181 +179 @@
+-  border-radius:8px;
++  border-radius:20px;
+@@ -193 +191 @@
+-.eyebrow{margin:0 0 7px;color:var(--accent);font-size:11px;font-weight:760;text-transform:uppercase}
++.eyebrow{margin:0 0 7px;color:var(--accent);font-size:12px;font-weight:760;text-transform:uppercase}
+@@ -204 +202 @@
+-  border-radius:5px;
++  border-radius:20px;
+@@ -207 +205 @@
+-  font-size:11px;
++  font-size:12px;
+@@ -221 +219 @@
+-.fact-label{display:block;margin-bottom:4px;color:var(--muted);font-size:11px;font-weight:680}
++.fact-label{display:block;margin-bottom:4px;color:var(--muted);font-size:12px;font-weight:680}
+@@ -234 +232 @@
+-  border-radius:7px;
++  border-radius:12px;
+@@ -252 +250 @@
+-.choose-button:hover:not(:disabled){color:var(--accent-dark);background:var(--accent-soft)}
++.choose-button:hover:not(:disabled){color:var(--accent);background:var(--accent-soft)}
+@@ -268 +266 @@
+-  border-radius:7px;
++  border-radius:12px;
+@@ -284 +281,0 @@
 -.warning p.qwrt-risk{color:var(--danger);line-height:1.55;white-space:pre-line;unicode-bidi:plaintext;overflow-wrap:anywhere}
-@@ -376,3 +374,0 @@
+@@ -292 +289 @@
+-  border-radius:7px;
++  border-radius:12px;
+@@ -298,2 +295,2 @@
+-.primary-button{border-color:var(--accent-dark);background:var(--accent)}
+-.primary-button:hover:not(:disabled){background:var(--accent-dark);transform:translateY(-1px)}
++.primary-button{border-color:transparent;background:#0066cc}
++.primary-button:hover:not(:disabled){background:#004eac;transform:translateY(-1px)}
+@@ -333 +330 @@
+-.partition-row.header{min-height:36px;color:var(--muted);background:var(--soft);font-size:11px;font-weight:700}
++.partition-row.header{min-height:36px;color:var(--muted);background:var(--soft);font-size:12px;font-weight:700}
+@@ -352 +349 @@
+-  border-radius:7px;
++  border-radius:12px;
+@@ -365 +362 @@
+-  border-radius:7px;
++  border-radius:12px;
+@@ -371 +368 @@
+-.partition-select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(201,79,45,.09)}
++.partition-select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(0,102,204,.09)}
+@@ -376,4 +373 @@
 -.restore-section{margin-top:25px;padding-top:23px;border-top:1px solid var(--line)}
 -.restore-section .warning{margin-top:20px}
 -.restore-confirm{margin-top:20px}
-@@ -390 +386 @@
+-.footer{padding:14px 3px 0;color:var(--footer-ink);font-size:11px;text-align:right}
++.footer{padding:14px 3px 0;color:var(--footer-ink);font-size:12px;text-align:right}
+@@ -386 +380 @@
+-  .sidebar{min-height:0;padding:15px 14px}
++  .sidebar{min-height:0;padding:16px 14px;border-right:0;border-bottom:1px solid var(--line)}
+@@ -390 +384 @@
 -  .nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding-top:12px}
 +  .nav{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-top:12px}
+@@ -399 +393 @@
+-  .surface-head{padding:23px 19px 20px}
++  .surface-head{padding:20px;gap:10px;flex-wrap:wrap}
+@@ -402 +396,3 @@
+-  .fact{padding:12px 19px;border-top:1px solid var(--line);border-left:0}
++  .fact{display:flex;justify-content:space-between;gap:12px;padding:8px 20px;border-top:1px solid var(--line);border-left:0}
++  .fact-label{flex:none;margin:0}
++  .fact-value{text-align:right;min-width:0;overflow-wrap:anywhere}
+@@ -414,2 +410,2 @@
+-  .brand-model{font-size:11px}
+-  .nav-button{min-height:42px;font-size:11px}
++  .brand-model{font-size:12px}
++  .nav-button{min-height:42px;font-size:12px}
 @@ -428,2 +424,2 @@
 -        <strong class="brand-name">SBE1V1K</strong>
 -        <span class="brand-model">Recovery Console</span>
@@ -73,7 +217,7 @@
 -            <p id="view-copy">Flash an OpenWrt sysupgrade image.</p>
 +            <p class="eyebrow" id="eyebrow">系统恢复</p>
 +            <h1 id="view-title">刷入固件</h1>
-+            <p id="view-copy">原厂首装请先备份并完成首装迁移。已安装本引导的设备无需再次迁移。</p>
++            <p id="view-copy">原厂首装：备份后先做「首装迁移」。已装本引导：恢复时直接选固件。</p>
 @@ -463 +458 @@
 -          <span class="state" id="state" data-tone="idle">Idle</span>
 +          <span class="state" id="state" data-tone="idle">待操作</span>
@@ -96,7 +240,7 @@
 +            <span class="file-name" id="file-name">未选择固件</span>
 @@ -480 +475 @@
 -          <p class="file-help" id="file-help">Select a sysupgrade image.</p>
-+          <p class="file-help" id="file-help">请选择已校验的 sysupgrade 固件（.bin 或 .tar）。</p>
++          <p class="file-help" id="file-help" aria-live="polite">请选择已校验的 sysupgrade 固件（.bin 或 .tar）。</p>
 @@ -482 +477 @@
 -            <label class="backup-label" for="image-layout-select">Partition for this image</label>
 +            <label class="backup-label" for="image-layout-select">确认旧版固件布局</label>
@@ -205,7 +349,7 @@
 -            <div class="progress-head"><strong>Progress</strong><span id="progress-detail"></span></div>
 -            <p class="status-message" id="status-message">Select an image to begin.</p>
 +            <div class="progress-head"><strong>操作进度</strong><span id="progress-detail"></span></div>
-+            <p class="status-message" id="status-message">请选择固件。</p>
++            <p class="status-message" id="status-message" role="status">请选择固件。</p>
 @@ -592 +557 @@
 -              <span class="progress-label">Erase</span>
 +              <span class="progress-label">擦除</span>
@@ -270,7 +414,7 @@
 -    action:"Upload chainloader"
 +    eyebrow:"系统恢复",
 +    title:"刷入固件",
-+    copy:"原厂首装请先备份并完成首装迁移。已安装本引导的设备无需再次迁移。",
++    copy:"原厂首装：备份后先做「首装迁移」。已装本引导：恢复时直接选固件。",
 +    target:"待核对",
 +    methodLabel:"方式",
 +    method:"先擦除，再写入",
@@ -290,7 +434,7 @@
 -    limitLabel:"Boundary",
 +    eyebrow:"仅限原厂首装",
 +    title:"首装迁移",
-+    copy:"即使显示 Mainline，也不代表已安装引导。原厂首装须迁移一次，日常恢复请勿重复迁移。",
++    copy:"原厂首装即使显示 Mainline 也要迁移一次。日常恢复不要迁移。",
 +    target:"Mainline",
 +    methodLabel:"方式",
 +    method:"写入引导和启动设置",

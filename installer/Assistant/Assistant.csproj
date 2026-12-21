@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationIcon>Assistant.ico</ApplicationIcon>
     <Product>SBE1V1K 刷机助手</Product>
     <AssemblyTitle>SBE1V1K 刷机助手</AssemblyTitle>
     <PublishSingleFile>true</PublishSingleFile>

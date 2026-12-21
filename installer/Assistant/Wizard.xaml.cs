@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Microsoft.Win32;
 
 namespace Assistant;
@@ -12,6 +13,7 @@ public partial class Wizard : Window
     CancellationTokenSource? active;
     TaskCompletionSource<bool>? done;
     Link? current;
+    string? backupPath;
     bool closeAfterStop;
 
     public Wizard()
@@ -19,6 +21,7 @@ public partial class Wizard : Window
         InitializeComponent();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        Step(1, "连接");
         Refresh(this, new RoutedEventArgs());
     }
 
@@ -36,8 +39,17 @@ public partial class Wizard : Window
             throw new InvalidOperationException("Unexpected initial state");
         Adapters.ItemsSource = new[] { new Link("offline", 0, new string('W', 200)) };
         Adapters.SelectedIndex = 0;
+        if (Confirmed.IsEnabled || Next.IsEnabled || NetworkHint.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Unknown adapter accepted");
+        NetworkResult(null);
         Confirmed.IsChecked = true;
-        ContinueSetup(Next, new RoutedEventArgs());
+        if (!Next.IsEnabled) throw new InvalidOperationException("Missing next action");
+        Adapters.SelectedIndex = -1;
+        if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Changed adapter");
+        Adapters.SelectedIndex = 0;
+        NetworkResult(null);
+        Confirmed.IsChecked = true;
+        ChooseDestination();
         LayoutPage();
         if (Destination.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled)
             throw new InvalidOperationException("Expected a directory choice");
@@ -51,10 +63,17 @@ public partial class Wizard : Window
             if (!Status.Text.Contains("Reset") || Open.IsEnabled) throw new InvalidOperationException("Missing Reset cue");
         }
         BackupProgress(1, 28);
+        LayoutPage();
+        if (Activity.IsIndeterminate || Activity.Value != 1 || Activity.Maximum != 28)
+            throw new InvalidOperationException("Missing partition progress");
         BackupProgress(28, 28);
         if (Open.IsEnabled || !Activity.IsIndeterminate) throw new InvalidOperationException("Unverified backup");
-        Verified();
+        if (Steps.Value != 3 || Handoff.Visibility != Visibility.Collapsed || backupPath != null)
+            throw new InvalidOperationException("Early handoff");
+        Verified(AppContext.BaseDirectory);
         LayoutPage();
+        if (Steps.Value != 4 || Handoff.Visibility != Visibility.Visible || backupPath != AppContext.BaseDirectory)
+            throw new InvalidOperationException("Missing backup folder");
         if (!Open.IsEnabled || Open.Visibility != Visibility.Visible) throw new InvalidOperationException("Missing recovery action");
     }
 
@@ -73,10 +92,23 @@ public partial class Wizard : Window
         Viewport.ScrollToEnd();
     }
 
+    void Step(int number, string label)
+    {
+        Steps.Value = number;
+        StepLabel.Text = $"{number} / 4   ·   {label}";
+    }
+
     void Navigate(FrameworkElement page)
     {
         foreach (var panel in new[] { Connection, Destination, Session })
             panel.Visibility = panel == page ? Visibility.Visible : Visibility.Collapsed;
+        if (page == Connection) Step(1, "连接");
+        else if (page == Destination) Step(2, "保存位置");
+        else Step(3, "备份");
+        // Never fade time-sensitive Reset instructions or errors.
+        if (page != Session && IsVisible && SystemParameters.ClientAreaAnimation)
+            page.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, 1, TimeSpan.FromMilliseconds(140))
+                { FillBehavior = FillBehavior.Stop });
         Notify("");
         Viewport.ScrollToTop();
     }
@@ -97,16 +129,44 @@ public partial class Wizard : Window
     void AdapterChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         Confirmed.IsChecked = false;
-        Confirmed.IsEnabled = Adapters.SelectedItem is Link;
+        Notify("");
+        if (Adapters.SelectedItem is Link link) CheckNetwork(link);
+        else
+        {
+            NetworkHint.Visibility = Visibility.Collapsed;
+            Confirmed.IsEnabled = false;
+        }
     }
 
-    bool Connected => Adapters.SelectedItem is Link && Confirmed.IsChecked == true;
+    bool CheckNetwork(Link link)
+    {
+        try { link.Check(allowDown: true); }
+        catch (Exception ex) { NetworkResult(ex.Message); return false; }
+        NetworkResult(null);
+        return true;
+    }
+
+    void NetworkResult(string? error)
+    {
+        if (error != null) Confirmed.IsChecked = false;
+        Confirmed.IsEnabled = error == null;
+        NetworkHint.Text = error == null ? "网卡配置已检查。请确认接线。" : error + " 修改后请刷新。";
+        NetworkHint.Foreground = error == null ? Brushes.DarkGreen : Brushes.Firebrick;
+        NetworkHint.Visibility = Visibility.Visible;
+    }
+
+    bool Connected => Adapters.SelectedItem is Link && Confirmed.IsEnabled && Confirmed.IsChecked == true;
 
     void UpdateNext(object sender, RoutedEventArgs e) => Next.IsEnabled = Connected;
 
     void ContinueSetup(object sender, RoutedEventArgs e)
     {
-        if (active != null || !Connected) return;
+        if (active != null || !Connected || Adapters.SelectedItem is not Link link || !CheckNetwork(link)) return;
+        ChooseDestination();
+    }
+
+    void ChooseDestination()
+    {
         Navigate(Destination);
         Pick.Focus();
     }
@@ -116,6 +176,7 @@ public partial class Wizard : Window
         if (active != null) return;
         Confirmed.IsChecked = false;
         Navigate(Connection);
+        if (Adapters.SelectedItem is Link selected) CheckNetwork(selected);
         Adapters.Focus();
     }
 
@@ -149,6 +210,7 @@ public partial class Wizard : Window
 
     void Present(string icon, string title, string hint)
     {
+        Viewport.ScrollToTop();
         Symbol.Data = Geometry.Parse(icon);
         Status.Text = title;
         Cue.Text = hint;
@@ -193,9 +255,11 @@ public partial class Wizard : Window
         else Present(Power, "正在准备引导", "路由器先不要通电。");
     }
 
-    void Verified()
+    void Verified(string folder)
     {
-        Present(Check, "备份已核验", "请将备份复制到另一块磁盘，再到恢复页手动安装。");
+        backupPath = folder;
+        Step(4, "手动安装");
+        Present(Check, "备份已核验", "将整个文件夹复制到另一块磁盘，再打开恢复页。");
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
@@ -232,7 +296,7 @@ public partial class Wizard : Window
                     await link.WaitReady(token);
                 }
                 link.Check();
-                await Recovery.Save(link, target, Log, () => Dispatcher.Invoke(() =>
+                string saved = await Recovery.Save(link, target, Log, () => Dispatcher.Invoke(() =>
                 {
                     Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset，正在备份", "已识别中文恢复页。请保持连接。");
                 }), BackupProgress, token);
@@ -243,7 +307,7 @@ public partial class Wizard : Window
                     token.ThrowIfCancellationRequested();
                     current = link;
                     done = hold;
-                    Verified();
+                    Verified(saved);
                     Log("已核对 28 个关键分区的长度和 SHA-256。");
                 });
                 await hold.Task.WaitAsync(token);
@@ -258,14 +322,27 @@ public partial class Wizard : Window
         {
             active = null;
             current = null;
+            backupPath = null;
             done = null;
             Open.IsEnabled = Stop.IsEnabled = false;
             Activity.IsIndeterminate = false;
             Confirmed.IsChecked = false;
             Navigate(Connection);
+            if (Adapters.SelectedItem is Link selected) CheckNetwork(selected);
             if (message.Length != 0) Notify((resume ? "" : "请松开 Reset。") + message);
             if (closeAfterStop) Close();
         }
+    }
+
+    void OpenBackup(object sender, RoutedEventArgs e)
+    {
+        if (done == null || done.Task.IsCompleted || backupPath == null) return;
+        try
+        {
+            if (!Directory.Exists(backupPath)) throw new IOException("找不到备份文件夹。请先核对备份，不要刷写。");
+            Process.Start(new ProcessStartInfo(backupPath) { UseShellExecute = true });
+        }
+        catch (Exception ex) { Notify(ex.Message); }
     }
 
     void OpenPage(object sender, RoutedEventArgs e)

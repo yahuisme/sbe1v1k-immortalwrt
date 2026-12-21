@@ -75,7 +75,7 @@ internal static class Recovery
         }
     }
 
-    public static async Task Save(Link link, string folder, Action<string> log, Action pageReady,
+    public static async Task<string> Save(Link link, string folder, Action<string> log, Action pageReady,
         Action<int, int> progress, CancellationToken token)
     {
         log("正在识别 " + Home);
@@ -87,6 +87,7 @@ internal static class Recovery
         lifetime.CancelAfter(TimeSpan.FromMinutes(15));
         string saved = await SaveCritical(client, folder, log, lifetime.Token, progress);
         log("关键分区备份已保存：" + saved);
+        return saved;
     }
 
     internal static async Task<string> SaveCritical(HttpClient client, string folder, Action<string> log,
