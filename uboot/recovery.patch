@@ -1,3 +1,22 @@
+--- a/cmd/http_recovery.c
++++ b/cmd/http_recovery.c
+@@ -16,2 +16,2 @@
+-	env_set("ipaddr", "192.168.255.1");
+-	env_set("netmask", "255.255.255.0");
++	env_set("ipaddr", "172.16.252.1");
++	env_set("netmask", "255.255.0.0");
+--- a/net/lwip/httpd_recovery.c
++++ b/net/lwip/httpd_recovery.c
+@@ -161,5 +161,5 @@
+-#define RECOVERY_STATIC_IPADDR           "192.168.255.1"
+-#define RECOVERY_STATIC_NETMASK          "255.255.255.0"
++#define RECOVERY_STATIC_IPADDR           "172.16.252.1"
++#define RECOVERY_STATIC_NETMASK          "255.255.0.0"
+ #define RECOVERY_STATIC_GATEWAY          "0.0.0.0"
+-#define RECOVERY_DHCP_CLIENT_IPADDR      "192.168.255.2"
+-#define RECOVERY_DHCP_BROADCAST_IPADDR   "192.168.255.255"
++#define RECOVERY_DHCP_CLIENT_IPADDR      "172.16.252.252"
++#define RECOVERY_DHCP_BROADCAST_IPADDR   "172.16.255.255"
 --- a/lib/lwip/httpd/htdocs/index.html
 +++ b/lib/lwip/httpd/htdocs/index.html
 @@ -2 +2 @@
@@ -35,8 +54,10 @@
 +      <button class="nav-button active" type="button" data-view="firmware" aria-current="page"><span class="nav-mark"></span>刷入固件</button>
 +      <button class="nav-button" type="button" data-view="layout"><span class="nav-mark"></span>首装迁移</button>
 +      <button class="nav-button" type="button" data-view="backup"><span class="nav-mark"></span>分区备份</button>
-@@ -442 +437 @@
+@@ -441,2 +436,2 @@
+-      <strong>192.168.255.1</strong>
 -      <span id="side-version">Loading U-Boot version...</span>
++      <strong>172.16.252.1</strong>
 +      <span id="side-version">正在读取 U-Boot 版本…</span>
 @@ -450,2 +445,2 @@
 -          <p class="topbar-label">SBE1V1K</p>
@@ -45,7 +66,7 @@
 +          <p class="topbar-title" id="device-layout">正在核对设备布局…</p>
 @@ -453 +448 @@
 -        <div class="endpoint">Endpoint<strong>192.168.255.1</strong></div>
-+        <div class="endpoint">恢复地址<strong>192.168.255.1</strong></div>
++        <div class="endpoint">恢复地址<strong>172.16.252.1</strong></div>
 @@ -459,3 +454,3 @@
 -            <p class="eyebrow" id="eyebrow">Firmware recovery</p>
 -            <h1 id="view-title">System firmware</h1>

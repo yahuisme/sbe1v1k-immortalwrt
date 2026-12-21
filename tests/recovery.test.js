@@ -95,7 +95,8 @@ async function page(overrides = {}, rows = partitions()) {
 }
 
 async function main() {
-  assert.ok(html.includes('192.168.255.1'));
+  assert.equal(html.split('<strong>172.16.252.1</strong>').length - 1, 2, 'sidebar and header endpoints');
+  assert.ok(!html.includes('192.168.255.'));
   const p = await page();
   await p.select(process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image());
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);

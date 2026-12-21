@@ -7,8 +7,8 @@ namespace Assistant;
 
 internal sealed record Link(string Id, int Index, string Label)
 {
-    public static readonly IPAddress Boot = IPAddress.Parse("192.168.255.2");
-    public static readonly IPAddress Peer = IPAddress.Parse("192.168.255.10");
+    public static readonly IPAddress Boot = IPAddress.Parse("172.16.252.252");
+    public static readonly IPAddress Peer = IPAddress.Parse("172.16.252.10");
 
     static bool Ethernet(NetworkInterface n) => n.NetworkInterfaceType == NetworkInterfaceType.Ethernet &&
         n.Supports(NetworkInterfaceComponent.IPv4) && n.GetPhysicalAddress().GetAddressBytes().Length == 6;
@@ -31,9 +31,9 @@ internal sealed record Link(string Id, int Index, string Label)
         var ip = props.GetIPv4Properties();
         var addresses = props.UnicastAddresses.Where(x => x.Address.AddressFamily == AddressFamily.InterNetwork).ToArray();
         if (ip.Index != Index || ip.IsDhcpEnabled || ip.IsForwardingEnabled || props.GatewayAddresses.Count != 0 ||
-            addresses.Length != 1 || !addresses[0].Address.Equals(Boot) || addresses[0].PrefixLength != 24 ||
+            addresses.Length != 1 || !addresses[0].Address.Equals(Boot) || addresses[0].PrefixLength != 16 ||
             (!allowDown && addresses[0].DuplicateAddressDetectionState != DuplicateAddressDetectionState.Preferred))
-            throw new IOException($"请仅设置 {Boot}/24，不设网关，关闭共享和转发。");
+            throw new IOException($"请仅设置 {Boot}/16，不设网关，关闭共享和转发。");
     }
 
     public async Task WaitReady(CancellationToken token)

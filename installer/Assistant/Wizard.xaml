@@ -22,7 +22,7 @@
    <TextBlock>仅临时引导并备份 boot0、boot1 和 p01–p26，不含原厂根文件系统和用户数据，不能完整回退。安装由你在浏览器中确认。</TextBlock>
    <StackPanel x:Name="Setup">
     <TextBlock FontWeight="Bold" Margin="0,14,0,4">1　选择专用有线网卡</TextBlock>
-    <TextBlock>电脑只接 LAN1，断开其他网络，禁用共享和网桥。自行记录原设置，手动设 192.168.255.2/24，不设网关。引导和恢复全程使用该地址，不用切换。</TextBlock>
+    <TextBlock>电脑只接 LAN1，断开其他网络，禁用共享和网桥。自行记录原设置，手动设 172.16.252.252/16（掩码 255.255.0.0），网关和 DNS 留空。全程不用换 IP。</TextBlock>
     <DockPanel>
      <Button DockPanel.Dock="Right" Click="Refresh">刷新</Button>
      <ComboBox x:Name="Adapters" DisplayMemberPath="Label" SelectionChanged="AdapterChanged" Margin="0,4,8,4" Padding="6"/>

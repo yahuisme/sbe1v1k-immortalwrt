@@ -32,17 +32,20 @@ packet[28] = 2;
 packet[33] = 5;
 new byte[] { 99, 130, 83, 99 }.CopyTo(packet, 236);
 byte[] discover = [..packet, 53, 1, 1, 255];
-byte[] request = [..packet, 53, 1, 3, 50, 4, 192, 168, 255, 10, 54, 4, 192, 168, 255, 2, 255];
+byte[] request = [..packet, 53, 1, 3, 50, 4, 172, 16, 252, 10, 54, 4, 172, 16, 252, 252, 255];
 var lease = new Dhcp();
 Check(lease.Reply(request) == null && !lease.Ready, "no unsolicited lease");
 Check(lease.Reply(discover[..^1]) == null, "truncated option");
 var offer = lease.Reply(discover)!;
 Check(offer[0] == 2 && offer[7] == 45 && offer[242] == 2 && !lease.Ready &&
-    offer.AsSpan(16, 8).SequenceEqual(new byte[] { 192, 168, 255, 10, 192, 168, 255, 2 }) &&
-    offer.AsSpan(243, 12).SequenceEqual(new byte[] { 54, 4, 192, 168, 255, 2, 1, 4, 255, 255, 255, 0 }) &&
+    offer.AsSpan(16, 8).SequenceEqual(new byte[] { 172, 16, 252, 10, 172, 16, 252, 252 }) &&
+    offer.AsSpan(243, 12).SequenceEqual(new byte[] { 54, 4, 172, 16, 252, 252, 1, 4, 255, 255, 0, 0 }) &&
     offer.AsSpan(108).StartsWith("rtq7300t_boot_auto_upgrade_fw.img\0"u8) &&
     offer.AsSpan().IndexOf("\u002b\u0005askey"u8) > 0 &&
-    offer.AsSpan().IndexOf("B\u000d192.168.255.2"u8) > 0, "offer: xid, yiaddr, options 43 and 66");
+    offer.AsSpan().IndexOf("B\u000e172.16.252.252"u8) > 0, "offer: xid, yiaddr, options 43 and 66");
+var wrongSubnet = request.ToArray();
+wrongSubnet[246] = 17;
+Check(lease.Reply(wrongSubnet) == null && !lease.Ready, "reject non-stock subnet");
 var alien = request.ToArray();
 alien[33]++;
 Check(lease.Reply(alien) == null, "different client");
@@ -144,7 +147,7 @@ sealed class FakeDevice(string about, string json, string[] routes, string[] nam
     {
         int n = Calls++;
         if (request.Method != HttpMethod.Get || n >= routes.Length ||
-            request.RequestUri?.AbsoluteUri != "http://192.168.255.1" + routes[n])
+            request.RequestUri?.AbsoluteUri != "http://172.16.252.1" + routes[n])
             throw new Exception("Unexpected recovery operation");
         if (n < 2) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             { Content = new StringContent(n == 0 ? about : json) });

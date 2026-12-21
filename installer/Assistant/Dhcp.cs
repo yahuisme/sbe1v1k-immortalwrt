@@ -64,7 +64,7 @@ internal sealed class Dhcp
         Encoding.ASCII.GetBytes(Images.First).CopyTo(result, 108);
         p[236..240].CopyTo(result.AsSpan(236));
         byte[] host = Encoding.ASCII.GetBytes(Link.Boot.ToString());
-        byte[] options = [53, 1, (byte)(type == 1 ? 2 : 5), 54, 4, ..server, 1, 4, 255, 255, 255, 0,
+        byte[] options = [53, 1, (byte)(type == 1 ? 2 : 5), 54, 4, ..server, 1, 4, 255, 255, 0, 0,
             51, 4, 0, 0, 2, 88, 43, 5, .."askey"u8, 66, (byte)host.Length, ..host, 255];
         options.CopyTo(result, 240);
         return result;

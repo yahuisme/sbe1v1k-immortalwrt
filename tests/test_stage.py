@@ -54,14 +54,14 @@ class PublishTests(unittest.TestCase):
         for key in ('FirstSha', 'SecondSha', 'FirstSize', 'SecondSize'):
             self.assertIn('BootPins.' + key, images)
         link = (assistant / 'Link.cs').read_text()
-        self.assertIn('192.168.255.2', link)
-        self.assertIn('192.168.255.10', link)
-        self.assertIn('PrefixLength != 24', link)
+        self.assertIn('172.16.252.252', link)
+        self.assertIn('172.16.252.10', link)
+        self.assertIn('PrefixLength != 16', link)
         self.assertNotRegex(link, 'HoldAlias|AddIPAddress|runas|WithWebAsync')
-        self.assertIn('192.168.255.1', (assistant / 'Recovery.cs').read_text())
-        self.assertIn('1, 4, 255, 255, 255, 0,', (assistant / 'Dhcp.cs').read_text())
+        self.assertIn('172.16.252.1', (assistant / 'Recovery.cs').read_text())
+        self.assertIn('1, 4, 255, 255, 0, 0,', (assistant / 'Dhcp.cs').read_text())
         self.assertEqual(Path('uboot/boot.cmd').read_text().splitlines(), [
-            'setenv serverip 192.168.255.2', 'tftpboot 0x80000000 initramfs.itb && bootm 0x80000000'])
+            'setenv serverip 172.16.252.252', 'tftpboot 0x80000000 initramfs.itb && bootm 0x80000000'])
         spec = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())
         runs = [step.get('run', '') for step in spec['jobs']['installer']['steps']]
         prepare = runs.index('python scripts/boot_bundle.py prepare')
@@ -72,6 +72,18 @@ class PublishTests(unittest.TestCase):
         self.assertIn('dotnet run --project installer/SelfTest', runs[prepare + 1])
         self.assertIn('$env:GITHUB_WORKSPACE/output', runs[prepare + 1])
         self.assertIn('CreateFromDirectory', runs[prepare + 2])
+
+    def test_stock_recovery_network(self):
+        # Stock Reset checks the /16 lease and requests the first image at a fixed IP.
+        guide = Path('docs/install.md').read_text()
+        self.assertIn('172.16.252.252/16', Path('installer/Assistant/Wizard.xaml').read_text())
+        for value in ('172.16.252.252', '255.255.0.0', 'http://172.16.252.1/', 'http://192.168.6.1/'):
+            self.assertIn(value, guide)
+        additions = [line[1:] for line in Path('uboot/recovery.patch').read_text().splitlines()
+                     if line.startswith('+')]
+        for key, value in [('STATIC_IPADDR', '172.16.252.1'), ('STATIC_NETMASK', '255.255.0.0'),
+                           ('DHCP_CLIENT_IPADDR', '172.16.252.252'), ('DHCP_BROADCAST_IPADDR', '172.16.255.255')]:
+            self.assertIn(['#define', 'RECOVERY_' + key, f'"{value}"'], [line.split() for line in additions])
 
     def test_staging(self):
         payload = {name: name.encode() for name in boot_bundle.FILES}

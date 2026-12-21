@@ -69,11 +69,15 @@ def check(path, names, algo, arch):
 
 
 cmd = (src / 'boot.cmd').read_bytes()
-expect(cmd == b'setenv serverip 192.168.255.2\ntftpboot 0x80000000 initramfs.itb && bootm 0x80000000\n', 'RAM boot')
+expect(cmd == b'setenv serverip 172.16.252.252\ntftpboot 0x80000000 initramfs.itb && bootm 0x80000000\n', 'RAM boot')
 check(first, {'RTQ7300T': ('firmware', b'\0'), 'script': ('script', cmd)}, 'sha256', 'arm')
 payload = Path('u-boot.bin').read_bytes()
 html = (src / 'index.html').read_bytes()
-expect('SBE1V1K 恢复中心'.encode() in html and b'192.168.255.1' in html and html in payload, 'recovery page')
+# Verify the compiled network settings independently of the HTML address.
+code = payload.replace(html, b'')
+for address in (b'172.16.252.1', b'255.255.0.0', b'172.16.252.252', b'172.16.255.255'):
+    expect(address + b'\0' in code, 'recovery network: ' + address.decode())
+expect('SBE1V1K 恢复中心'.encode() in html and b'172.16.252.1' in html and html in payload, 'recovery page')
 expect(second.stat().st_size <= 4 << 20, 'rsvd_2 capacity')
 check(second, {
     'fdt-1': ('flat_dt', Path('fit/sbe1v1k-chainloader-control.dtb').read_bytes()),

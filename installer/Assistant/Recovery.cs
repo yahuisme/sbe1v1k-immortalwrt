@@ -10,7 +10,7 @@ namespace Assistant;
 
 internal static class Recovery
 {
-    const string Address = "192.168.255.1";
+    const string Address = "172.16.252.1";
     public const string Home = "http://" + Address + "/";
 
     public static bool IsPage(string html) =>
