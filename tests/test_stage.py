@@ -13,6 +13,17 @@ from scripts.verify_staged import ASSETS, ASSISTANT, IMAGE, verify
 
 
 class PublishTests(unittest.TestCase):
+    def test_firmware_summary(self):
+        job = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())['jobs']['firmware']
+        self.assertEqual(job['name'], 'Firmware')
+        steps = job['steps']
+        record, = (s for s in steps if s['name'] == 'Upload build record')
+        self.assertEqual(record['with']['name'], 'build-record-${{ github.run_attempt }}')
+        self.assertEqual(record['with']['retention-days'], 30)
+        cache, = (s for s in steps if s.get('uses') == './.github/actions/maintain-caches')
+        self.assertEqual(set(cache), {'name', 'uses', 'env'})
+        self.assertLess(steps.index(cache), steps.index(record))
+
     def test_workflow(self):
         spec = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())
         jobs = spec['jobs']
