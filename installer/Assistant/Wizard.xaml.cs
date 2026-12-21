@@ -15,6 +15,7 @@ public partial class Wizard : Window
     Link? current;
     string? backupPath;
     bool closeAfterStop;
+    bool browserOpened;
 
     public Wizard()
     {
@@ -76,11 +77,18 @@ public partial class Wizard : Window
             throw new InvalidOperationException("Missing backup folder");
         if (!Open.IsEnabled || Open.Visibility != Visibility.Visible || InstallHint.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Missing recovery action");
+        if (!Equals(Stop.Content, "仅结束备份")) throw new InvalidOperationException("Premature completion");
+        BrowserHandoff();
+        LayoutPage();
+        if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || Handoff.Visibility != Visibility.Collapsed ||
+            !Equals(Stop.Content, "完成") || !Cue.Text.Contains("192.168.6.1"))
+            throw new InvalidOperationException("Missing browser instructions");
         BeginSession(true);
         Verified(AppContext.BaseDirectory, true);
         LayoutPage();
         if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || InstallHint.Visibility != Visibility.Collapsed ||
-            Handoff.Visibility != Visibility.Visible) throw new InvalidOperationException("Unexpected install action");
+            Handoff.Visibility != Visibility.Visible || !Equals(Stop.Content, "完成") || browserOpened)
+            throw new InvalidOperationException("Unexpected install action");
     }
 
     void Log(string text) => Dispatcher.Invoke(() =>
@@ -196,13 +204,22 @@ public partial class Wizard : Window
         Start.IsEnabled = Resume.IsEnabled = false;
         try
         {
-            if (folder.Length >= 3 && folder[1] == ':' && new DriveInfo(folder).DriveType == DriveType.Fixed)
+            if (folder.Length >= 3 && folder[1] == ':')
             {
-                Notify("");
-                Output.Text = folder;
-                EmptyPath.Visibility = Visibility.Collapsed;
-                Start.IsEnabled = Resume.IsEnabled = true;
-                return;
+                var drive = new DriveInfo(folder);
+                if (drive.DriveType == DriveType.Fixed)
+                {
+                    if (drive.AvailableFreeSpace < (256L << 20))
+                    {
+                        Notify("磁盘空间不足。请选择至少有 256 MiB 可用空间的本地磁盘。");
+                        return;
+                    }
+                    Notify("");
+                    Output.Text = folder;
+                    EmptyPath.Visibility = Visibility.Collapsed;
+                    Start.IsEnabled = Resume.IsEnabled = true;
+                    return;
+                }
             }
         }
         catch (IOException ex) { Log(ex.Message); }
@@ -249,6 +266,7 @@ public partial class Wizard : Window
 
     void BeginSession(bool resume)
     {
+        browserOpened = false;
         Records.IsExpanded = false;
         Navigate(Session);
         Stop.Content = "停止";
@@ -264,15 +282,15 @@ public partial class Wizard : Window
     void Verified(string folder, bool backupOnly)
     {
         backupPath = folder;
-        Step(4, backupOnly ? "备份完成" : "首次安装");
-        Present(Check, "备份已核验", "还未写入路由器。请先将整个备份文件夹复制到另一块磁盘。");
+        Step(4, backupOnly ? "备份完成" : "另存备份");
+        Present(Check, "备份已核验", "助手未写入路由器。请将整个备份文件夹复制到另一块磁盘，保留原件。");
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
         Handoff.Visibility = Visibility.Visible;
         Open.Visibility = InstallHint.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
         Open.IsEnabled = !backupOnly;
-        Stop.Content = "完成";
+        Stop.Content = backupOnly ? "完成" : "仅结束备份";
     }
 
     async void Run(object sender, RoutedEventArgs e)
@@ -289,6 +307,7 @@ public partial class Wizard : Window
         var token = cts.Token;
         BeginSession(resume);
         string message = "";
+        bool backingUp = false;
         try
         {
             await Task.Run(async () =>
@@ -305,6 +324,7 @@ public partial class Wizard : Window
                 link.Check();
                 string saved = await Recovery.Save(link, target, Log, () => Dispatcher.Invoke(() =>
                 {
+                    backingUp = true;
                     Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset，正在备份", "已识别中文恢复页。请保持连接。");
                 }), BackupProgress, token);
                 token.ThrowIfCancellationRequested();
@@ -334,10 +354,17 @@ public partial class Wizard : Window
             Open.IsEnabled = Stop.IsEnabled = false;
             Activity.IsIndeterminate = false;
             Confirmed.IsChecked = false;
-            Navigate(Connection);
-            if (Adapters.SelectedItem is Link selected) CheckNetwork(selected);
-            if (message.Length != 0) Notify((resume ? "" : "请松开 Reset。") + message);
             if (closeAfterStop) Close();
+            else
+            {
+                Navigate(Connection);
+                if (Adapters.SelectedItem is Link selected) CheckNetwork(selected);
+            }
+            if (!closeAfterStop && message.Length != 0)
+            {
+                if (backingUp) message += " 请勿刷写。若仍在恢复页，排除问题后可用「仅备份」从头备份。";
+                Notify((resume || backingUp ? "" : "请松开 Reset。") + message);
+            }
         }
     }
 
@@ -360,22 +387,36 @@ public partial class Wizard : Window
             current.Check();
             if (!Directory.Exists(backupPath)) throw new IOException("找不到备份文件夹，请先核对备份。");
             Process.Start(new ProcessStartInfo(Recovery.Home + "#layout") { UseShellExecute = true });
-            Open.IsEnabled = false;
-            Cue.Text = "请在浏览器中继续。等固件写入完成并自动重启后再点「完成」。";
+            BrowserHandoff();
         }
-        catch (Exception ex) { Notify(ex.Message); }
+        catch (Exception ex) { Notify("未打开安装页：" + ex.Message); }
+    }
+
+    void BrowserHandoff()
+    {
+        browserOpened = true;
+        Open.IsEnabled = false;
+        Open.Visibility = Handoff.Visibility = Visibility.Collapsed;
+        Notify("");
+        Step(4, "网页安装");
+        Present("M24,48 H72 M52,28 L72,48 52,68", "请在浏览器中继续", "等网页显示「写入完成」且设备自动重启后，再点「完成」。\n然后将电脑改为自动获取 IP 和 DNS，访问 http://192.168.6.1/。");
+        Stop.Content = "完成";
     }
 
     bool RequestStop()
     {
-        if (done != null && Open.Visibility == Visibility.Visible && !Open.IsEnabled && MessageBox.Show(this, "请确认网页没有正在写入。结束后请还原网卡设置。现在结束吗？", "结束向导",
+        if (done != null && browserOpened && MessageBox.Show(this, "确认设备已自动重启，或从未开始安装？写入中或状态不明时，请选「否」并保持供电和连接。", "结束助手",
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
         Stop.IsEnabled = Open.IsEnabled = false;
         if (done != null) done.TrySetResult(true);
         else active?.Cancel();
         return true;
     }
-    void Finish(object sender, RoutedEventArgs e) => RequestStop();
+    void Finish(object sender, RoutedEventArgs e)
+    {
+        if (done != null) Close();
+        else RequestStop();
+    }
     void OnClosing(object? sender, CancelEventArgs e)
     {
         if (active == null) return;

@@ -183,15 +183,31 @@ class PublishTests(unittest.TestCase):
                  '上传并刷入固件', '写入完成']
         self.assertEqual(sorted(order, key=guide.index), order)
 
+    def test_wizard_exit_and_login(self):
+        wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
+        guide = Path('docs/install.md').read_text()
+        verified = wizard.split('void Verified(')[1].split('async void Run(')[0]
+        self.assertIn('backupOnly ? "完成" : "仅结束备份"', verified)
+        self.assertIn('结束助手', wizard)
+        self.assertIn('192.168.6.1', wizard)
+        self.assertIn('AvailableFreeSpace', wizard.split('void PickBackup(')[1].split('void Present(')[0])
+        self.assertIn('仅结束备份', guide)
+        self.assertIn('自动获取 IP 和 DNS', guide)
+        self.assertNotIn('退出助手，正常重启', guide)
+
     def test_recovery_cues(self):
         guide = Path('docs/install.md').read_text()
         self.assertIn('暂时关闭 Wi-Fi、VPN 和虚拟网卡，手动设置有线网卡的 IPv4：', guide)
         self.assertNotIn('ncpa.cpl', guide)
         first, recovery = guide.split('## 网页恢复 · Web U-Boot')
-        self.assertIn('立即再次按住 Reset', first)
+        prompts = ['按住 Reset，接通电源', '松开 Reset', '立即再次按住 Reset', '松开 Reset，正在备份']
+        self.assertEqual(sorted(prompts, key=first.index), prompts)
+        recovery = recovery.split('## 常见问题')[0]
         self.assertNotIn('二阶段', recovery)
-        for cue in ('不要按住 Reset 上电', '绿灯', '5 秒', '彩色', '松开 Reset', '旧版', '不会更新'):
-            self.assertIn(cue, recovery)
+        self.assertNotIn('安装 Web U-Boot', recovery)
+        cues = ['接通电源', '绿灯', '5 秒', '按住 Reset', '彩色', '松开 Reset',
+                'http://172.16.252.1/', '选择固件', '固件写入完成', 'http://192.168.6.1/']
+        self.assertEqual(sorted(cues, key=recovery.index), cues)
 
     def test_staging(self):
         payload = {name: b'payload:' + name.encode() for name in boot_bundle.FILES}

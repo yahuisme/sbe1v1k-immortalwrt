@@ -6,25 +6,20 @@
 
 [下载固件](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [首次免拆安装](docs/install.md#first) · [日常升级](docs/install.md#upgrade) · [网页恢复](docs/install.md#recovery)
 
-首次安装请下载同一版本的全部三个文件。日常升级和网页恢复只需固件与校验文件。
+首次安装需下载同一版本的全部三个文件。日常升级和网页恢复只需固件和校验文件。
 
 | 文件 | 用途 |
 | --- | --- |
-| `*-squashfs-sysupgrade.bin` | 首次安装、LuCI 升级和 Web U-Boot 恢复共用的系统固件，无需解压 |
-| `SBE1V1K-Assistant-win-x64.zip` | SBE1V1K 刷机助手（Windows x64 离线版），完整解压后运行 `SBE1V1K.exe` |
-| `SHA256SUMS` | [校验固件和助手](docs/install.md#files) |
-
-**首次免拆安装和冷启动尚未完成实机验证。** 请使用新版助手，电脑 IP 地址设为 `172.16.252.252`，子网掩码设为 `255.255.0.0`。旧版助手不兼容原厂 Reset 引导。
+| `*-squashfs-sysupgrade.bin` | 系统固件，三种方式通用，无需解压 |
+| `SBE1V1K-Assistant-win-x64.zip` | Windows x64 离线刷机助手，完整解压后运行 `SBE1V1K.exe` |
+| `SHA256SUMS` | 固件和助手的 SHA-256 校验值 |
 
 ## 特性
 
 - 中文 LuCI、Aurora 主题，主题和配置应用可通过作者的签名 APK 源更新
 - [无线与网口补丁](user/sbe1v1k-patches/SOURCES.md)：优化三频初始化、漫游、密钥更新、射频地址及以太网收发
 - 默认开启软件和硬件流量分载，实际效果取决于驱动和流量类型
-- 刷机助手内置引导文件，电脑直连 LAN1，引导和备份期间无需更改 IP
-- 首次安装 Web U-Boot 后自动进入刷机页，选择固件后自动检查兼容性，确认后才刷入
-
-助手仅备份 `boot0`、`boot1` 和 `p01`–`p26`，不能用这份备份完整恢复原厂系统。网页重刷会清空配置，日常升级建议使用 LuCI。
+- 支持免拆安装，助手自动备份，Web U-Boot 提供中文刷机和恢复页面
 
 ## 预装应用
 
