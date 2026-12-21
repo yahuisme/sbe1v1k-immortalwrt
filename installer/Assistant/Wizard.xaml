@@ -276,12 +276,12 @@
       <Button x:Name="ShowBackup" Style="{StaticResource Plain}" Click="OpenBackup" Margin="0,8,0,0">打开备份文件夹</Button>
       <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="16" Margin="0,16,0,0">
        <StackPanel>
-        <TextBlock Style="{StaticResource Note}">原厂首装：先「首装迁移」，再「刷入固件」，中途不要重启。</TextBlock>
+        <TextBlock Style="{StaticResource Note}">仅限原厂首装。网页会先检查固件，再分两步确认写入。</TextBlock>
         <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">写入时不要退出助手、拔线或断电。</TextBlock>
        </StackPanel>
       </Border>
      </StackPanel>
-     <Button x:Name="Open" Click="OpenPage" Style="{StaticResource Primary}" Visibility="Collapsed" IsEnabled="False">打开恢复页</Button>
+     <Button x:Name="Open" Click="OpenPage" Style="{StaticResource Primary}" Visibility="Collapsed" IsEnabled="False">继续首次安装</Button>
      <Button x:Name="Stop" Click="Finish" Margin="0,8,0,0" Style="{StaticResource Plain}" IsEnabled="False">停止</Button>
     </StackPanel>
     <TextBlock x:Name="Notice" Style="{StaticResource Note}" Margin="0,12,0,0" Foreground="#B42318"

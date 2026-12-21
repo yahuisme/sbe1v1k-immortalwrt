@@ -167,6 +167,17 @@ class PublishTests(unittest.TestCase):
                            ('DHCP_CLIENT_IPADDR', '172.16.252.252'), ('DHCP_BROADCAST_IPADDR', '172.16.255.255')]:
             self.assertIn(['#define', 'RECOVERY_' + key, f'"{value}"'], [line.split() for line in additions])
 
+    def test_first_install_handoff(self):
+        wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
+        page = Path('installer/Assistant/Wizard.xaml').read_text()
+        self.assertIn('继续首次安装', page)
+        self.assertIn('Recovery.Home + "#layout"', wizard)
+        self.assertIn('Open.IsEnabled = false;', wizard.split('void OpenPage(')[1].split('bool RequestStop')[0])
+        guide = Path('docs/install.md').read_text().split('## 首次免拆安装')[1].split('## 日常升级')[0]
+        order = ['备份已核验', '继续首次安装', '选择固件', '已识别 Mainline 固件',
+                 'SBE1V1K_REPARTITION', 'Web U-Boot 已安装', '上传并刷入固件', '写入完成']
+        self.assertEqual(sorted(order, key=guide.index), order)
+
     def test_recovery_cues(self):
         guide = Path('docs/install.md').read_text()
         self.assertIn('暂时关闭 Wi-Fi、VPN 和虚拟网卡，手动设置有线网卡的 IPv4：', guide)

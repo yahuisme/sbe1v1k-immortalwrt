@@ -227,7 +227,7 @@ public partial class Wizard : Window
                 Present(Release, "松开 Reset", "正在发送首个文件，准备再次按下。");
                 break;
             case Tftp.Cue.SecondImage:
-                Present(Press, "立即再次按住 Reset", "正在发送 initramfs.itb。等识别到恢复页再松开。");
+                Present(Press, "立即再次按住 Reset", "正在启动临时恢复页。等提示再松开。");
                 break;
         }
     });
@@ -258,8 +258,8 @@ public partial class Wizard : Window
     void Verified(string folder)
     {
         backupPath = folder;
-        Step(4, "手动安装");
-        Present(Check, "备份已核验", "将整个文件夹复制到另一块磁盘，再打开恢复页。");
+        Step(4, "首次安装");
+        Present(Check, "备份已核验", "还未写入路由器。请先将整个备份文件夹复制到另一块磁盘。");
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
@@ -347,11 +347,14 @@ public partial class Wizard : Window
 
     void OpenPage(object sender, RoutedEventArgs e)
     {
-        if (current == null || done == null || done.Task.IsCompleted) return;
+        if (!Open.IsEnabled || current == null || done == null || done.Task.IsCompleted) return;
         try
         {
             current.Check();
-            Process.Start(new ProcessStartInfo(Recovery.Home) { UseShellExecute = true });
+            if (!Directory.Exists(backupPath)) throw new IOException("找不到备份文件夹，请先核对备份。");
+            Process.Start(new ProcessStartInfo(Recovery.Home + "#layout") { UseShellExecute = true });
+            Open.IsEnabled = false;
+            Cue.Text = "请在浏览器中继续。等固件写入完成并自动重启后再点「完成」。";
         }
         catch (Exception ex) { Notify(ex.Message); }
     }

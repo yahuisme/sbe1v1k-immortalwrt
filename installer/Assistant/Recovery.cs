@@ -17,6 +17,7 @@ internal static class Recovery
         html.Contains("SBE1V1K 恢复中心", StringComparison.Ordinal) &&
         html.Contains("U-Boot", StringComparison.OrdinalIgnoreCase) &&
         html.Contains("SBE1V1K_REPARTITION", StringComparison.Ordinal) &&
+        html.Contains("id=\"firmware-actions\"", StringComparison.Ordinal) &&
         html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
 
     public static void CheckProfile(string json)

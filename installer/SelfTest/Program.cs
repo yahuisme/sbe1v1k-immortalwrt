@@ -21,6 +21,7 @@ if (args.Length == 1)
 {
     var images = Images.Load(args[0]);
     Check(images.First.Length == BootPins.FirstSize && images.Second.Length == BootPins.SecondSize, "offline boot bundle");
+    Check(Recovery.IsPage(File.ReadAllText(Path.Combine(args[0], "licenses", "index.html"))), "bundled install page");
     images.Second[^1] ^= 1;
     Reject(() => Images.Verify(Images.Second, images.Second), "modified offline chainloader");
 }
@@ -96,8 +97,9 @@ const string about = """{"layout":"mainline","kernel_pad":7340032,"firmware_lock
 Recovery.CheckProfile(about);
 Reject(() => Recovery.CheckProfile(about.Replace("mainline", "large")), "wrong profile");
 Reject(() => Recovery.CheckProfile(about.Replace("locked\":0", "locked\":1")), "locked profile");
-Check(Recovery.IsPage("<html>SBE1V1K 恢复中心 U-Boot SBE1V1K_REPARTITION /partitions /about</html>") &&
-    !Recovery.IsPage("<html>U-Boot</html>"), "recovery page markers");
+const string oldPage = "<html>SBE1V1K 恢复中心 U-Boot SBE1V1K_REPARTITION /partitions /about</html>";
+Check(Recovery.IsPage(oldPage.Replace("<html>", "<html><div id=\"firmware-actions\"></div>")) &&
+    !Recovery.IsPage(oldPage) && !Recovery.IsPage("<html>U-Boot</html>"), "recovery page markers");
 string[] routes = ["/about", "/partitions", "/backup/boot0.bin", "/backup/boot1.bin",
     .. Enumerable.Range(1, 26).Select(i => $"/backup/partition-{i}.bin")];
 string[] names = ["emmc-boot0.img", "emmc-boot1.img",

@@ -210,52 +210,58 @@
 -.primary-button:hover:not(:disabled){background:var(--accent-dark);transform:translateY(-1px)}
 +.primary-button{border-color:transparent;background:#0066cc}
 +.primary-button:hover:not(:disabled){background:#004eac;transform:translateY(-1px)}
-@@ -333 +330 @@
+@@ -322,2 +319,3 @@
+-.layout-copy{margin:0 0 22px;color:var(--muted)}
+-.layout-view .layout-copy{margin-top:20px}
++.upload-view{padding-bottom:0}
++.layout-copy{cursor:pointer;color:var(--muted);font-size:13px}
++#firmware-actions{padding-top:0}
+@@ -333 +331 @@
 -.partition-row.header{min-height:36px;color:var(--muted);background:var(--soft);font-size:11px;font-weight:700}
 +.partition-row.header{min-height:36px;color:var(--muted);background:var(--soft);font-size:12px;font-weight:700}
-@@ -352 +349 @@
+@@ -352 +350 @@
 -  border-radius:7px;
 +  border-radius:12px;
-@@ -365 +362 @@
+@@ -365 +363 @@
 -  border-radius:7px;
 +  border-radius:12px;
-@@ -371 +368 @@
+@@ -371 +369 @@
 -.partition-select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(201,79,45,.09)}
 +.partition-select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(0,102,204,.09)}
-@@ -376,4 +373 @@
+@@ -376,4 +374 @@
 -.restore-section{margin-top:25px;padding-top:23px;border-top:1px solid var(--line)}
 -.restore-section .warning{margin-top:20px}
 -.restore-confirm{margin-top:20px}
 -.footer{padding:14px 3px 0;color:var(--footer-ink);font-size:11px;text-align:right}
 +.footer{padding:14px 3px 0;color:var(--footer-ink);font-size:12px;text-align:right}
-@@ -386 +380 @@
+@@ -386 +381 @@
 -  .sidebar{min-height:0;padding:15px 14px}
 +  .sidebar{min-height:0;padding:16px 14px;border-right:0;border-bottom:1px solid var(--line)}
-@@ -390 +384 @@
+@@ -390 +385 @@
 -  .nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding-top:12px}
 +  .nav{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-top:12px}
-@@ -399 +393 @@
+@@ -399 +394 @@
 -  .surface-head{padding:23px 19px 20px}
 +  .surface-head{padding:20px;gap:10px;flex-wrap:wrap}
-@@ -402 +396,3 @@
+@@ -402 +397,3 @@
 -  .fact{padding:12px 19px;border-top:1px solid var(--line);border-left:0}
 +  .fact{display:flex;justify-content:space-between;gap:12px;padding:8px 20px;border-top:1px solid var(--line);border-left:0}
 +  .fact-label{flex:none;margin:0}
 +  .fact-value{text-align:right;min-width:0;overflow-wrap:anywhere}
-@@ -414,2 +410,2 @@
+@@ -414,2 +411,2 @@
 -  .brand-model{font-size:11px}
 -  .nav-button{min-height:42px;font-size:11px}
 +  .brand-model{font-size:12px}
 +  .nav-button{min-height:42px;font-size:12px}
-@@ -428,2 +424,2 @@
+@@ -428,2 +425,2 @@
 -        <strong class="brand-name">SBE1V1K</strong>
 -        <span class="brand-model">Recovery Console</span>
 +        <strong class="brand-name">SBE1V1K 恢复中心</strong>
 +        <span class="brand-model">Web U-Boot · Mainline</span>
-@@ -431 +427 @@
+@@ -431 +428 @@
 -      <div class="online"><span class="online-dot"></span>Recovery online</div>
 +      <div class="online"><span class="online-dot"></span>恢复页已加载</div>
-@@ -433,6 +429,5 @@
+@@ -433,6 +430,5 @@
 -    <p class="nav-label">Operations</p>
 -    <nav class="nav" aria-label="Recovery operations">
 -      <button class="nav-button active" type="button" data-view="firmware" aria-current="page"><span class="nav-mark"></span>Firmware</button>
@@ -265,118 +271,133 @@
 +    <p class="nav-label">操作</p>
 +    <nav class="nav" aria-label="恢复操作">
 +      <button class="nav-button active" type="button" data-view="firmware" aria-current="page"><span class="nav-mark"></span>刷入固件</button>
-+      <button class="nav-button" type="button" data-view="layout"><span class="nav-mark"></span>首装迁移</button>
++      <button class="nav-button" type="button" data-view="layout"><span class="nav-mark"></span>安装 Web U-Boot</button>
 +      <button class="nav-button" type="button" data-view="backup"><span class="nav-mark"></span>分区备份</button>
-@@ -441,2 +436,2 @@
+@@ -441,2 +437,2 @@
 -      <strong>192.168.255.1</strong>
 -      <span id="side-version">Loading U-Boot version...</span>
 +      <strong>172.16.252.1</strong>
 +      <span id="side-version">正在读取 U-Boot 版本…</span>
-@@ -450,2 +445,2 @@
+@@ -450,2 +446,2 @@
 -          <p class="topbar-label">SBE1V1K</p>
 -          <p class="topbar-title">Recovery</p>
 +          <p class="topbar-label">SBE1V1K · 仅支持 Mainline</p>
 +          <p class="topbar-title" id="device-layout">正在核对设备布局…</p>
-@@ -453 +448 @@
+@@ -453 +449 @@
 -        <div class="endpoint">Endpoint<strong>192.168.255.1</strong></div>
 +        <div class="endpoint">恢复地址<strong>172.16.252.1</strong></div>
-@@ -459,3 +454,3 @@
+@@ -459,3 +455,3 @@
 -            <p class="eyebrow" id="eyebrow">Firmware recovery</p>
 -            <h1 id="view-title">System firmware</h1>
 -            <p id="view-copy">Flash an OpenWrt sysupgrade image.</p>
 +            <p class="eyebrow" id="eyebrow">系统恢复</p>
 +            <h1 id="view-title">刷入固件</h1>
-+            <p id="view-copy">原厂首装：备份后先做「首装迁移」。已装本引导：恢复时直接选固件。</p>
-@@ -463 +458 @@
++            <p id="view-copy">原厂机请先备份，再选「安装 Web U-Boot」。已装本引导可直接选固件恢复。</p>
+@@ -463 +459 @@
 -          <span class="state" id="state" data-tone="idle">Idle</span>
 +          <span class="state" id="state" data-tone="idle">待操作</span>
-@@ -467,3 +462,3 @@
+@@ -467,3 +463,3 @@
 -          <div class="fact"><span class="fact-label">Target</span><span class="fact-value" id="target-value">kernel + rootfs</span></div>
 -          <div class="fact"><span class="fact-label" id="method-label">Mode</span><span class="fact-value" id="method-value">Erase, then write</span></div>
 -          <div class="fact"><span class="fact-label" id="limit-label">Size</span><span class="fact-value" id="limit-value">32 MiB – 1 GiB</span></div>
 +          <div class="fact"><span class="fact-label">目标</span><span class="fact-value" id="target-value">待核对</span></div>
 +          <div class="fact"><span class="fact-label" id="method-label">方式</span><span class="fact-value" id="method-value">先擦除，再写入</span></div>
 +          <div class="fact"><span class="fact-label" id="limit-label">大小</span><span class="fact-value" id="limit-value">待核对</span></div>
-@@ -473,2 +468,2 @@
+@@ -473,2 +469,2 @@
 -          <label class="file-label" for="file-input">Image file</label>
 -          <input class="file-input" id="file-input" type="file" accept=".bin,.img,.itb,.tar">
 +          <label class="file-label" for="file-input">Mainline 固件</label>
 +          <input class="file-input" id="file-input" type="file" accept=".bin,.tar">
-@@ -476,2 +471,2 @@
+@@ -476,2 +472,2 @@
 -            <button class="choose-button" id="choose-button" type="button">Choose file</button>
 -            <span class="file-name" id="file-name">No file selected</span>
 +            <button class="choose-button" id="choose-button" type="button">选择固件</button>
 +            <span class="file-name" id="file-name">未选择固件</span>
-@@ -480 +475 @@
+@@ -480 +476 @@
 -          <p class="file-help" id="file-help">Select a sysupgrade image.</p>
 +          <p class="file-help" id="file-help" aria-live="polite">请选择已校验的 sysupgrade 固件（.bin 或 .tar）。</p>
-@@ -482 +477 @@
+@@ -482 +478 @@
 -            <label class="backup-label" for="image-layout-select">Partition for this image</label>
 +            <label class="backup-label" for="image-layout-select">确认旧版固件布局</label>
-@@ -484,3 +479,2 @@
+@@ -484,3 +480,2 @@
 -              <option value="">Choose mainline or large</option>
 -              <option value="mainline">mainline — 7 MiB 0:HLOS</option>
 -              <option value="large">large — 32 MiB kernel</option>
 +              <option value="">尚未确认</option>
 +              <option value="mainline">我确认这是 Mainline 固件</option>
-@@ -488 +482 @@
+@@ -488 +483 @@
 -            <p class="backup-help">This askey,sbe1v1k image has no SBE1V1K_LAYOUT line, so mainline and large cannot be told apart. Choose the partition it was built for.</p>
 +            <p class="backup-help">此包没有布局标记，板型相同不代表布局相同。请核对发布说明，不确定请停止。</p>
-@@ -494,2 +488,2 @@
+@@ -490 +485,3 @@
+-
++        </div>
++
++        <div class="workspace" id="firmware-actions">
+@@ -494,2 +491,2 @@
 -              <strong>Destructive operation</strong>
 -              <p id="warning-copy">Target partitions are erased before writing. Do not power off.</p>
 +              <strong>将清空系统和配置</strong>
 +              <p id="warning-copy">写入前会擦除目标分区。请勿断电或断开网线。</p>
-@@ -500,2 +494,2 @@
+@@ -500,2 +497,2 @@
 -            <p class="action-note" id="action-note">First 32 MiB → kernel, rest → rootfs.</p>
 -            <button class="primary-button" id="upload-button" type="button" disabled>Upload firmware</button>
 +            <p class="action-note" id="action-note">请先备份，无法自动回滚。</p>
 +            <button class="primary-button" id="upload-button" type="button" disabled>上传并刷入固件</button>
-@@ -506 +500 @@
+@@ -506,11 +503,11 @@
 -          <label class="backup-label" for="layout-select">Partition profile</label>
-+          <label class="backup-label" for="layout-select">目标布局</label>
-@@ -508,2 +502 @@
+-          <select class="partition-select" id="layout-select">
 -            <option value="mainline">OpenWrt mainline / factory-compatible</option>
 -            <option value="large" selected>Large storage</option>
-+            <option value="mainline">Mainline（原厂兼容布局）</option>
-@@ -511,2 +504,2 @@
+-          </select>
 -          <p class="backup-help" id="layout-help">Choose the target partition profile.</p>
 -          <p class="layout-copy" id="layout-copy">Partitions before LBA 110626 are preserved; the tail is rebuilt as shown.</p>
-+          <p class="backup-help" id="layout-help">内核：0:HLOS · 根文件系统：rootfs · 引导：rsvd_2</p>
-+          <p class="layout-copy" id="layout-copy">以下为迁移后的关键分区。请先完成备份，核对后再操作。</p>
-@@ -514,2 +507,2 @@
+-          <div class="partition-scroll">
 -            <div class="partition-table" role="table" aria-label="Target eMMC layout">
 -              <div class="partition-row header" role="row"><span>Name</span><span>Start LBA</span><span>Size</span><span>Purpose</span></div>
-+            <div class="partition-table" role="table" aria-label="目标 eMMC 布局">
-+              <div class="partition-row header" role="row"><span>分区名</span><span>起始 LBA</span><span>大小</span><span>用途</span></div>
-@@ -523,2 +516,2 @@
+-              <div id="layout-rows" role="rowgroup"></div>
++          <details>
++            <summary class="layout-copy">查看 Mainline 分区信息</summary>
++            <select id="layout-select" aria-label="目标布局" hidden>
++              <option value="mainline">Mainline（原厂兼容布局）</option>
++            </select>
++            <p class="backup-help" id="layout-help">内核：0:HLOS · 根文件系统：rootfs · 引导：rsvd_2</p>
++            <div class="partition-scroll">
++              <div class="partition-table" role="table" aria-label="目标 eMMC 布局">
++                <div class="partition-row header" role="row"><span>分区名</span><span>起始 LBA</span><span>大小</span><span>用途</span></div>
++                <div id="layout-rows" role="rowgroup"></div>
++              </div>
+@@ -518,2 +515 @@
+-          </div>
+-
++          </details>
+@@ -523,2 +519,2 @@
 -              <strong id="layout-warning-title">Erases the current tail layout</strong>
 -              <p id="layout-warning-copy">Upload firmware before rebooting.</p>
-+              <strong id="layout-warning-title">将安装引导，必要时重建分区表</strong>
-+              <p id="layout-warning-copy">将重写 rsvd_2 和 APPSBLENV，可能丢失数据。请勿断电或断开网线。迁移后请先刷入固件，不要重启。</p>
-@@ -530,2 +523,2 @@
++              <strong id="layout-warning-title">将永久写入引导和启动设置</strong>
++              <p id="layout-warning-copy">将重写 rsvd_2 和 APPSBLENV，可能丢失数据。确认已另存关键分区备份。安装后须继续刷入固件，切勿断电、断网或重启。</p>
+@@ -530,2 +526,2 @@
 -              <label class="confirm-label" for="confirm-input">Type SBE1V1K_REPARTITION to confirm</label>
 -              <input class="confirm-input" id="confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="SBE1V1K_REPARTITION">
 +              <label class="confirm-label" for="confirm-input">请手动输入 SBE1V1K_REPARTITION 确认</label>
 +              <input class="confirm-input" id="confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="区分大小写">
-@@ -533 +526 @@
+@@ -533 +529 @@
 -            <button class="danger-button" id="repartition-button" type="button" disabled>Repartition eMMC</button>
-+            <button class="danger-button" id="repartition-button" type="button" disabled>迁移至 Mainline</button>
-@@ -538 +531 @@
++            <button class="danger-button" id="repartition-button" type="button" disabled>安装 Web U-Boot</button>
+@@ -538 +534 @@
 -          <label class="backup-label" for="partition-select">Partition</label>
 +          <label class="backup-label" for="partition-select">选择分区</label>
-@@ -540 +533 @@
+@@ -540 +536 @@
 -            <option value="">Loading...</option>
 +            <option value="">正在读取…</option>
-@@ -542 +535 @@
+@@ -542 +538 @@
 -          <p class="backup-help" id="backup-help">Reading partition table.</p>
 +          <p class="backup-help" id="backup-help">正在读取分区表。</p>
-@@ -547,2 +540,2 @@
+@@ -547,2 +543,2 @@
 -              <strong>Sensitive data</strong>
 -              <p>Backups may contain MAC addresses, keys and calibration data.</p>
 +              <strong>妥善保管备份</strong>
 +              <p>备份可能包含 MAC 地址、密钥和校准数据。请勿公开或与其他设备混用。</p>
-@@ -553,31 +546,3 @@
+@@ -553,31 +549,3 @@
 -            <p class="action-note">Read-only; nothing is modified.</p>
 -            <button class="primary-button" id="backup-button" type="button" disabled>Download partition</button>
 -            <button class="primary-button" id="backup-all-button" type="button" disabled>Download all (.tar)</button>
@@ -411,32 +432,32 @@
 +            <p class="action-note">只读下载，不会改写分区。</p>
 +            <button class="primary-button" id="backup-button" type="button" disabled>下载所选分区</button>
 +            <button class="primary-button" id="backup-all-button" type="button" disabled>下载全部分区（.tar）</button>
-@@ -587 +552 @@
+@@ -587 +555 @@
 -        <section class="progress-section" id="progress-section" aria-label="Operation progress">
 +        <section class="progress-section" id="progress-section" aria-label="操作进度">
-@@ -589,2 +554,2 @@
+@@ -589,2 +557,2 @@
 -            <div class="progress-head"><strong>Progress</strong><span id="progress-detail"></span></div>
 -            <p class="status-message" id="status-message">Select an image to begin.</p>
 +            <div class="progress-head"><strong>操作进度</strong><span id="progress-detail"></span></div>
 +            <p class="status-message" id="status-message" role="status">请选择固件。</p>
-@@ -592 +557 @@
+@@ -592 +560 @@
 -              <span class="progress-label">Erase</span>
 +              <span class="progress-label">擦除</span>
-@@ -597 +562 @@
+@@ -597 +565 @@
 -              <span class="progress-label">Upload</span>
 +              <span class="progress-label">上传</span>
-@@ -602 +567 @@
+@@ -602 +570 @@
 -              <span class="progress-label">Write</span>
 +              <span class="progress-label">写入</span>
-@@ -609 +574 @@
+@@ -609 +577 @@
 -      <footer class="footer" id="footer-version">SBE1V1K HTTP Recovery</footer>
 +      <footer class="footer" id="footer-version">SBE1V1K · Web U-Boot</footer>
-@@ -618 +582,0 @@
+@@ -618 +585,0 @@
 -var selectedRawLayout="";
-@@ -622,2 +585,0 @@
+@@ -622,2 +588,0 @@
 -var selectedUploadFormat="raw";
 -var selectedUploadProfile="";
-@@ -625,5 +587,5 @@
+@@ -625,5 +590,6 @@
 -var activeDiskLayout="unknown";
 -var firmwareKernelPad=32*1024*1024;
 -var firmwareMax=1024*1024*1024;
@@ -445,16 +466,17 @@
 +var firmwareMax=0;
 +var firmwareLocked=true;
 +var lockReason="正在核对设备布局和写入锁。";
++var firstInstall=false;
 +var migrated=false;
 +var MiB=1024*1024;
-@@ -636,6 +597,0 @@
+@@ -636,6 +601,0 @@
 -var operationFailed=false;
 -var restoreFile=null;
 -var restoreOffset=0;
 -var restoreInProgress=false;
 -var restoreChunkActive=false;
 -var restoreChunkSize=16*1024*1024;
-@@ -645,26 +601,12 @@
+@@ -645,26 +605,12 @@
 -    eyebrow:"Firmware recovery",
 -    title:"System firmware",
 -    copy:"Flash an OpenWrt sysupgrade image.",
@@ -483,7 +505,7 @@
 -    action:"Upload chainloader"
 +    eyebrow:"系统恢复",
 +    title:"刷入固件",
-+    copy:"原厂首装：备份后先做「首装迁移」。已装本引导：恢复时直接选固件。",
++    copy:"原厂机请先备份，再选「安装 Web U-Boot」。已装本引导可直接选固件恢复。",
 +    target:"待核对",
 +    methodLabel:"方式",
 +    method:"先擦除，再写入",
@@ -493,7 +515,7 @@
 +    warning:"将擦除 0:HLOS、rootfs 和 rootfs_data，无法自动回滚。请勿断电或断开网线。",
 +    note:"内核 ≤ 7 MiB，根文件系统 ≤ 122 MiB。",
 +    action:"上传并刷入固件"
-@@ -673,7 +615,7 @@
+@@ -673,8 +619,8 @@
 -    eyebrow:"Storage migration",
 -    title:"eMMC layout",
 -    copy:"Rebuild the tail partition map for OpenWrt.",
@@ -501,14 +523,16 @@
 -    methodLabel:"Mode",
 -    method:"Keep prefix, rebuild tail",
 -    limitLabel:"Boundary",
-+    eyebrow:"仅限原厂首装",
-+    title:"首装迁移",
-+    copy:"原厂首装即使显示 Mainline 也要迁移一次。日常恢复不要迁移。",
+-    limit:"LBA 110626"
++    eyebrow:"首次安装 · 第 1 步，共 2 步",
++    title:"安装 Web U-Boot",
++    copy:"原厂首次安装：请先选择已校验的同版固件，检查通过后再安装引导。已装本引导请勿重复安装。",
 +    target:"Mainline",
 +    methodLabel:"方式",
 +    method:"写入引导和启动设置",
-+    limitLabel:"分区表尾部起点",
-@@ -683,8 +625,8 @@
++    limitLabel:"下一步",
++    limit:"刷入固件"
+@@ -683,8 +629,8 @@
 -    eyebrow:"Partition backup",
 -    title:"Download partition",
 -    copy:"Save a raw copy of any partition.",
@@ -525,7 +549,7 @@
 +    method:"只读",
 +    limitLabel:"大小",
 +    limit:"正在读取…"
-@@ -694,60 +636,29 @@
+@@ -694,60 +640,29 @@
 -var qwrtRiskWarning=[
 -  "قد يمحو برنامج QWRT الثابت قسم CDT في الجهاز، مما قد يمنع الجهاز من الإقلاع. بتأكيد التهيئة، فإنك تقر بفهم هذا الخطر وقبوله. لا يتحمل المؤلف مسؤولية أي تلف للجهاز أو فقدان للبيانات ينتج عن ذلك.",
 -  "QWRT 固件可能擦除设备的 CDT 分区，导致设备无法启动。确认格式化即表示您已了解并接受此风险；作者不对由此造成的设备损坏或数据丢失承担责任。",
@@ -615,7 +639,7 @@
 +      line.appendChild(cell);
 +    }
 +    layoutRows.appendChild(line);
-@@ -771,8 +681,0 @@
+@@ -771,8 +685,0 @@
 -var restoreFileInput=document.getElementById("restore-file-input");
 -var restoreChooseButton=document.getElementById("restore-choose-button");
 -var restoreFileName=document.getElementById("restore-file-name");
@@ -624,12 +648,12 @@
 -var restoreConfirmInput=document.getElementById("restore-confirm-input");
 -var restoreButton=document.getElementById("restore-button");
 -var restoreToken=document.getElementById("restore-token");
-@@ -793,4 +695,0 @@
+@@ -793,4 +699,0 @@
 -function rawLayoutForProfile(layout){
 -  return layout==="qwrt"?"mainline":layout;
 -}
 -
-@@ -814,14 +713,34 @@
+@@ -814,14 +717,34 @@
 -function inspectTarControl(file,epoch){
 -  var reader=new FileReader();
 -  var limit=Math.min(file.size,128*1024);
@@ -678,7 +702,7 @@
 +        if(fields.length!==2||fields[1]!=="SBE1V1K_LAYOUT=mainline")
 +          throw new Error("固件布局不是 Mainline 或 CONTROL 标记异常。");
 +        layout="mainline";
-@@ -829 +748,15 @@
+@@ -829 +752,15 @@
 -      off+=512+Math.ceil(size/512)*512;
 +    }else{
 +      if(part==="kernel"){
@@ -695,7 +719,7 @@
 +           !used||used>entry.size||root.getUint32(44,true)!==0)
 +          throw new Error("根文件系统 SquashFS 格式或长度异常。");
 +      }
-@@ -831,29 +764,6 @@
+@@ -831,29 +768,6 @@
 -    var board=text.match(/(?:^|\n)BOARD=([A-Za-z0-9,_.:-]+)(?:\r?\n|$)/);
 -    var layout=text.match(/(?:^|\n)SBE1V1K_LAYOUT=(mainline|large|qwrt)(?:\r?\n|$)/);
 -    selectedTarBoard=board?board[1]:"";
@@ -731,7 +755,7 @@
 +  return layout;
 +}
 +
-@@ -861,9 +771 @@
+@@ -861,9 +775 @@
 -  return activeView==="firmware"&&selectedFileFormat==="tar"&&
 -    !selectedTarLayout&&tarBoardIsAskey();
 -}
@@ -742,7 +766,7 @@
 -  if(tarBoardIsSpectrum())return activeDiskLayout==="qwrt"?"qwrt":"mainline";
 -  return"";
 +  return activeView==="firmware"&&selectedFileFormat==="tar"&&!selectedTarLayout;
-@@ -879,107 +781,26 @@
+@@ -879,108 +785,27 @@
 -  var query="";
 -  if(selectedUploadProfile)query+="&profile="+encodeURIComponent(selectedUploadProfile);
 -  /* CONTROL board names are restricted to URI-safe punctuation. */
@@ -850,6 +874,7 @@
 -}
 -
 -function inspectSelectedFile(){
+-  var file=selectedFile;
 +  return "&profile=mainline&board="+selectedTarBoard+(selectedTarLayout?"&pin=mainline":"");
 +}
 +
@@ -869,21 +894,22 @@
 +  if(activeView==="firmware"){
 +    document.getElementById("target-value").textContent=profiles.firmware.target;
 +    document.getElementById("limit-value").textContent=profiles.firmware.limit;
-+    validateFile();
 +  }
-+  if(firmwareLocked)confirmInput.value="";
-+  validateConfirmation();
++  if(activeView!=="backup")validateFile();
 +}
 +
-+async function inspectSelectedFile(){
-@@ -988 +808,0 @@
++async function inspectSelectedFile(file){
++  if(busy||migrated||activeView==="backup")return;
++  confirmInput.value="";
++  selectedFile=file;
+@@ -988 +812,0 @@
 -  operationFailed=false;
-@@ -993,3 +813 @@
+@@ -993,3 +817 @@
 -  if(!file){selectedFileFormat="";selectedRawLayout="";validateFile();return}
 -  selectedFileFormat="pending";
 -  selectedRawLayout="";
 +  selectedFileFormat=file?"pending":"";
-@@ -997,37 +815,3 @@
+@@ -997,11 +819,9 @@
 -  var reader=new FileReader();
 -  reader.addEventListener("load",function(){
 -    if(epoch!==fileInspection||file!==selectedFile)return;
@@ -895,7 +921,16 @@
 -      selectedFileFormat="unknown";
 -      validateFile();
 -      return;
--    }
++  if(!file)return;
++  try{
++    // Keep preflight and upload on identical bytes even if the local file disappears.
++    if(firstInstall){
++      if(file.size>129*MiB)throw new Error("固件不能超过 129 MiB。");
++      var snapshot=new Blob([await file.arrayBuffer()]);
++      if(epoch!==fileInspection)return;
++      snapshot.name=file.name;
++      selectedFile=snapshot;
+@@ -1009,25 +829 @@
 -    var pads=[7*1024*1024,32*1024*1024];
 -    var matches=[false,false];
 -    var complete=0;
@@ -921,10 +956,8 @@
 -    }
 -  });
 -  reader.addEventListener("error",function(){
-+  if(!file)return;
-+  try{
-+    var layout=await inspectSysupgrade(file);
-@@ -1035,4 +819,8 @@
++    var layout=await inspectSysupgrade(selectedFile);
+@@ -1035,4 +831,8 @@
 -    selectedFileFormat="unknown";
 -    validateFile();
 -  });
@@ -937,8 +970,7 @@
 +    selectedFileFormat=error.name==="Error"?error.message:"无法读取固件，请重新选择。";
 +  }
 +  validateFile();
-@@ -1042,21 +830,5 @@
--  if(!selectedFile)return"";
+@@ -1043,20 +843,5 @@
 -  if(selectedFileFormat==="pending")return"";
 -  if(activeView==="firmware"&&firmwareLocked)return"Firmware upload is locked until a verified eMMC layout migration completes.";
 -  if(selectedFileFormat==="unknown")return"Image must be a FIT-based raw image or an OpenWrt sysupgrade tar.";
@@ -959,34 +991,38 @@
 -  if(activeView==="uboot"&&selectedFileFormat!=="raw")return"Chainloader must be a raw FIT image.";
 -  if(activeView==="uboot"&&selectedFile.size>4*1024*1024)return"Chainloader must not exceed 4 MiB.";
 -  if(activeView==="uboot"&&selectedFile.size===0)return"Chainloader image is empty.";
-+  if(activeView!=="firmware"||!selectedFile)return"";
 +  if(firmwareLocked)return lockReason;
 +  if(selectedFileFormat!=="tar")return selectedFileFormat==="pending"?"":selectedFileFormat;
 +  if(selectedFile.size>firmwareMax)return"固件不能超过 "+formatBytes(firmwareMax)+"。";
++  if(firstInstall&&!selectedTarLayout)return"首次安装需要同版带 Mainline 标记的固件。";
 +  if((selectedTarLayout||selectedImageLayoutChoice)!=="mainline")return"旧版固件没有布局标记，请手动确认 Mainline。";
-@@ -1063,0 +836,4 @@
+@@ -1063,0 +849,8 @@
++}
++
++function fileReady(){
++  return !!selectedFile&&selectedFileFormat==="tar"&&!fileError();
 +}
 +
 +function canUpload(){
-+  return activeView==="firmware"&&selectedFile&&selectedFileFormat==="tar"&&!fileError();
-@@ -1081 +856,0 @@
++  return activeView==="firmware"&&(!firstInstall||migrated)&&fileReady();
+@@ -1081 +873,0 @@
 -  operationFailed=false;
-@@ -1088 +863 @@
+@@ -1088 +880 @@
 -  setState("Idle","idle",message||(activeView==="layout"?"Type the confirmation token to continue.":"Select an image to begin."));
 +  setState("待操作","idle",message||(activeView==="layout"?"请输入确认口令。":"请选择固件。"));
-@@ -1096 +871 @@
+@@ -1096 +888 @@
 -    fileName.textContent="No file selected";
 +    fileName.textContent="未选择固件";
-@@ -1099 +874 @@
+@@ -1099 +891 @@
 -    fileHelp.textContent=profile().help;
 +    fileHelp.textContent=lockReason||profiles.firmware.help;
-@@ -1105 +880 @@
+@@ -1105 +897 @@
 -      fileHelp.textContent="Inspecting image format.";
 +      fileHelp.textContent="正在检查固件格式…";
-@@ -1110 +885 @@
+@@ -1110 +902 @@
 -      fileHelp.textContent=selectedFileFormat==="tar"?"OpenWrt sysupgrade tar ready.":"Raw FIT image ready.";
 +      fileHelp.textContent=selectedTarLayout?"已识别 Mainline 固件。":"已手动确认 Mainline 布局。";
-@@ -1114,10 +889,12 @@
+@@ -1114,10 +906,14 @@
 -  if(activeView==="firmware"&&selectedFileFormat==="tar")
 -    document.getElementById("action-note").textContent="kernel and root entries are streamed directly to their target partitions.";
 -  else if(activeView==="firmware")
@@ -998,7 +1034,9 @@
 -    else if(selectedFile&&!operationFailed)setState("Ready","success","Ready to upload.");
 -  }
 +  uploadButton.disabled=busy||!canUpload();
++  if(activeView==="layout")return validateConfirmation();
 +  if(!busy&&activeView==="firmware"){
++    if(migrated)return showMigrationResult();
 +    if(error)setState("未通过","error",error);
 +    else if(selectedFileFormat==="pending")setState("检查中","idle","正在核对固件内容。");
 +    else if(selectedFile)setState("就绪","success","确认已备份后，点击上传并刷入固件。");
@@ -1007,9 +1045,9 @@
 +}
 +
 +function canMigrate(){
-+  return activeView==="layout"&&!busy&&!migrated&&!firmwareLocked&&
++  return activeView==="layout"&&!busy&&!migrated&&fileReady()&&
 +    layoutSelect.value==="mainline"&&confirmInput.value==="SBE1V1K_REPARTITION";
-@@ -1127,7 +904,7 @@
+@@ -1127,7 +923,9 @@
 -  var qwrt=layoutSelect.value==="qwrt";
 -  var authorized=!qwrt||qwrtUnlocked;
 -  repartitionButton.disabled=busy||confirmInput.value!=="SBE1V1K_REPARTITION"||!authorized;
@@ -1017,32 +1055,38 @@
 -    if(confirmInput.value!=="SBE1V1K_REPARTITION")setState("Confirm","error","Token does not match.");
 -    else if(qwrt&&!qwrtUnlocked)setState("Unavailable","idle","The selected profile is currently unavailable.");
 -    else setState("Ready","success","Ready to apply the selected profile.");
++  confirmInput.disabled=busy||migrated||!fileReady();
++  if(confirmInput.disabled)confirmInput.value="";
 +  repartitionButton.disabled=!canMigrate();
 +  if(!busy&&activeView==="layout"){
-+    if(migrated)return showMigrationResult();
 +    if(firmwareLocked)setState("已锁定","error",lockReason);
++    else if(!fileReady())setState("待检查","idle",fileError()||"请先选择并检查同版固件。");
 +    else if(!confirmInput.value)setState("待确认","idle","请手动输入确认口令。");
 +    else if(!canMigrate())setState("待确认","error","口令或布局不匹配。");
-+    else setState("就绪","success","请核对备份，仅在原厂首装时执行一次迁移。");
-@@ -1140,2 +917,3 @@
++    else setState("就绪","success","请确认备份已另存，仅原厂首装需要安装引导。");
+@@ -1139,3 +937,4 @@
+-  chooseButton.disabled=value;
 -  confirmInput.disabled=value;
 -  layoutSelect.disabled=value;
-+  fileInput.disabled=value;
++  chooseButton.disabled=value||migrated;
++  fileInput.disabled=value||migrated;
 +  confirmInput.disabled=value||migrated;
 +  layoutSelect.disabled=value||migrated;
-@@ -1143,2 +920,0 @@
+@@ -1143,2 +941,0 @@
 -  restoreChooseButton.disabled=value;
 -  restoreConfirmInput.disabled=value;
-@@ -1147 +923 @@
+@@ -1146,2 +943,2 @@
+-  for(var i=0;i<buttons.length;i++)buttons[i].disabled=value;
 -  uploadButton.disabled=value||!selectedFile||selectedFileFormat==="pending"||!!fileError();
++  for(var i=0;i<buttons.length;i++)buttons[i].disabled=value||blockedView(buttons[i].getAttribute("data-view"));
 +  uploadButton.disabled=value||!canUpload();
-@@ -1149,2 +925 @@
+@@ -1149,2 +946 @@
 -  repartitionButton.disabled=value||confirmInput.value!=="SBE1V1K_REPARTITION"||
 -    (layoutSelect.value==="qwrt"&&!qwrtUnlocked);
 +  repartitionButton.disabled=!canMigrate();
-@@ -1153 +927,0 @@
+@@ -1153 +948,0 @@
 -  updateRestoreControls();
-@@ -1160,45 +933,0 @@
+@@ -1160,45 +954,0 @@
 -}
 -
 -function restoreConfirmationToken(){
@@ -1088,60 +1132,80 @@
 -  restoreFileInput.value="";
 -  restoreConfirmInput.value="";
 -  updateRestoreControls();
-@@ -1212,2 +941,2 @@
+@@ -1212,2 +962,2 @@
 -    document.getElementById("target-value").textContent="Select a partition";
 -    document.getElementById("limit-value").textContent=partitionsLoaded?"Not selected":"Loading GPT";
 +    document.getElementById("target-value").textContent="请选择分区";
 +    document.getElementById("limit-value").textContent=partitionsLoaded?"未选择":"正在读取分区表";
-@@ -1215,2 +944,2 @@
+@@ -1215,2 +965,2 @@
 -      backupHelp.textContent="Choose one eMMC area or GPT partition.";
 -      setState("Idle","idle","Choose a partition to download.");
 +      backupHelp.textContent="请选择 eMMC 启动区或 GPT 分区。";
 +      setState("待操作","idle","请选择要下载的分区。");
-@@ -1218 +946,0 @@
+@@ -1218 +967,0 @@
 -    updateRestoreControls();
-@@ -1224 +952 @@
+@@ -1224 +973 @@
 -  backupHelp.textContent=(part.kind==="hardware"?"Hardware boot area; ":"Starts at LBA "+part.start+"; ")+part.blocks+" logical blocks.";
 +  backupHelp.textContent=(part.kind==="hardware"?"硬件启动区；":"起始 LBA："+part.start+"; ")+part.blocks+" 个逻辑块。";
-@@ -1226,2 +954 @@
+@@ -1226,2 +975 @@
 -  setState("Ready","success","Partition is ready for a read-only download.");
 -  updateRestoreControls();
 +  setState("就绪","success","可以开始只读下载。");
-@@ -1240 +967 @@
+@@ -1240 +988 @@
 -    placeholder.textContent=partitions.length?"Choose a partition":"No GPT partitions found";
 +    placeholder.textContent=partitions.length?"请选择分区":"未找到分区";
-@@ -1254,0 +982 @@
+@@ -1254,0 +1003 @@
 +    partitions=[];
-@@ -1257 +985 @@
+@@ -1257 +1006 @@
 -    failed.textContent="Partition table unavailable";
 +    failed.textContent="无法读取分区表";
-@@ -1261 +989 @@
+@@ -1261 +1010 @@
 -    backupHelp.textContent="Could not read the eMMC partition table. Review the serial console.";
 +    backupHelp.textContent="无法读取 eMMC 分区表，请查看串口日志。";
-@@ -1263 +991 @@
+@@ -1263,2 +1012,6 @@
 -    if(activeView==="backup")setState("Unavailable","error","The eMMC partition table could not be loaded.");
+-  }
 +    if(activeView==="backup")setState("不可用","error","无法读取 eMMC 分区表。");
-@@ -1268 +996,2 @@
++  }
++}
++
++function blockedView(view){
++  return migrated?view!=="firmware":firstInstall&&view==="firmware";
+@@ -1268 +1021,10 @@
 -  if(busy||!profiles[view])return;
-+  if(busy||!Object.prototype.hasOwnProperty.call(profiles,view))return;
++  if(busy||blockedView(view)||!Object.prototype.hasOwnProperty.call(profiles,view))return;
++  if(view==="layout"&&!firstInstall){
++    firstInstall=true;
++    // Discard any recovery-only selection or unfinished read before first install.
++    fileInput.value="";
++    selectedFile=null;
++    selectedFileFormat="";
++    fileInspection++;
++  }
 +  confirmInput.value="";
-@@ -1292 +1021 @@
+@@ -1273,0 +1036 @@
++    buttons[i].disabled=blockedView(buttons[i].getAttribute("data-view"));
+@@ -1289 +1052,2 @@
+-  document.getElementById("upload-view").hidden=!upload;
++  document.getElementById("upload-view").hidden=backup;
++  document.getElementById("firmware-actions").hidden=!upload;
+@@ -1292 +1056 @@
 -  document.getElementById("progress-section").hidden=backup&&!restoreInProgress;
 +  document.getElementById("progress-section").hidden=backup;
-@@ -1302 +1031 @@
+@@ -1302 +1066 @@
 -    updateLayoutSelection();
-+    validateConfirmation();
-@@ -1314 +1043 @@
++    validateFile();
+@@ -1314 +1078 @@
 -    setState("Erasing","working","Target partitions are being erased. Do not disconnect power.");
 +    setState("擦除中","working","正在擦除目标分区，请勿断电。");
-@@ -1318,3 +1047,3 @@
+@@ -1318,3 +1082,3 @@
 -    setState("Writing","working",activeView==="layout"?
 -      (layoutSelect.value==="qwrt"?"Applying QWRT compatibility settings.":"Writing the new partition layout."):
 -      "Streaming image data directly to eMMC.");
 +    setState("写入中","working",activeView==="layout"?
-+      "正在迁移分区并安装引导，请勿断电。":
++      "正在安装 Web U-Boot，请勿断电。":
 +      "正在将固件写入 eMMC，请勿断电。");
-@@ -1327,86 +1055,0 @@
+@@ -1327,86 +1090,0 @@
 -}
 -
 -function failRestore(label,message){
@@ -1228,10 +1292,10 @@
 -  xhr.open("POST","/action/prepare/restore?id="+encodeURIComponent(part.id)+"&size="+restoreFile.size,true);
 -  xhr.setRequestHeader("Content-Type","text/plain");
 -  xhr.send(token);
-@@ -1424 +1067 @@
+@@ -1424 +1102 @@
 -    setState("Complete","success","Operation complete. Device restart in "+left+" seconds.");
 +    setState("已完成","success","写入完成，设备将在 "+left+" 秒后重启。");
-@@ -1429,0 +1073,8 @@
+@@ -1429,0 +1108,8 @@
 +// After a failed or interrupted write, keep this page locked against resubmission.
 +function failOperation(label,message){
 +  pollOutcome=-1;
@@ -1240,16 +1304,16 @@
 +}
 +
 +var readingStatus=false;
-@@ -1431 +1082,2 @@
+@@ -1431 +1117,2 @@
 -  if(epoch!==pollEpoch||pollOutcome!==0)return;
 +  if(epoch!==pollEpoch||pollOutcome!==0||readingStatus)return;
 +  readingStatus=true;
-@@ -1433,0 +1086 @@
+@@ -1433,0 +1121 @@
 +    if(!response.ok)throw new Error("status request failed");
-@@ -1436 +1089 @@
+@@ -1436 +1124 @@
 -    if(data.prepared){
 +    if(data.prepared&&activeView==="firmware"){
-@@ -1438,7 +1091,2 @@
+@@ -1438,7 +1126,2 @@
 -      if(restoreInProgress){
 -        setState("Prepared","working","Target erase complete. Starting partition restore.");
 -        sendRestoreChunk();
@@ -1259,7 +1323,10 @@
 -      }
 +      setState("已擦除","working","目标分区已擦除，开始上传固件。");
 +      sendUpload();
-@@ -1450,11 +1097,0 @@
+@@ -1447 +1130 @@
+-    }else if(data.ok){
++    }else if(data.ok&&(activeView==="layout"||uploadStarted)){
+@@ -1450,11 +1132,0 @@
 -      if(restoreInProgress){
 -        restoreInProgress=false;
 -        restoreChunkActive=false;
@@ -1271,7 +1338,7 @@
 -        setBusy(false);
 -        return;
 -      }
-@@ -1464,12 +1101,7 @@
+@@ -1464,12 +1136,9 @@
 -      if(data.reboot)startCountdown(3);
 -      else{
 -        if(activeView==="layout"){
@@ -1291,12 +1358,15 @@
 +        setState("核对中","working","正在重新核对分区和写入锁，请勿重启。");
 +        await loadPartitions();
 +        await refreshAbout();
-@@ -1477 +1109,3 @@
++        profiles.firmware.eyebrow="首次安装 · 第 2 步，共 2 步";
++        profiles.firmware.copy="Web U-Boot 已安装。继续使用已检查的固件，不要重启。";
+@@ -1477 +1146,4 @@
 -      }
-+        showMigrationResult();
++        setView("firmware");
++        location.replace("#firmware");
 +      }else if(data.reboot)startCountdown(3);
 +      else setState("已完成","success","固件写入完成，等待设备重启。");
-@@ -1479,8 +1113 @@
+@@ -1479,8 +1151 @@
 -      if(restoreInProgress)failRestore("Failed","Partition restore failed. Review the serial console before retrying.");
 -      else{
 -        operationFailed=true;
@@ -1306,7 +1376,7 @@
 -        setBusy(false);
 -      }
 +      failOperation("失败","操作失败，请查看串口日志。");
-@@ -1488 +1115,6 @@
+@@ -1488 +1153,6 @@
 -  }catch(error){}
 +  }catch(error){
 +    if(epoch===pollEpoch&&pollOutcome===0)
@@ -1314,31 +1384,31 @@
 +  }finally{
 +    readingStatus=false;
 +  }
-@@ -1495 +1127 @@
+@@ -1495 +1165 @@
 -  setTimeout(function(){pollStatus(epoch)},100);
 +  pollStatus(epoch);
-@@ -1499 +1131 @@
+@@ -1499 +1169 @@
 -  if(uploadStarted||pollOutcome!==0)return;
 +  if(!busy||!canUpload()||uploadStarted||pollOutcome!==0)return;
-@@ -1504 +1136 @@
+@@ -1504 +1174 @@
 -    if(!event.lengthComputable||event.total<=0)return;
 +    if(pollOutcome!==0||!event.lengthComputable||event.total<=0)return;
-@@ -1508 +1140 @@
+@@ -1508 +1178 @@
 -    if(!complete)setState("Streaming","working","Writing upload data directly to eMMC.");
 +    if(!complete)setState("传输中","working","正在将固件写入 eMMC，请勿断电。");
-@@ -1510,0 +1143 @@
+@@ -1510,0 +1181 @@
 +    if(pollOutcome!==0)return;
-@@ -1512,5 +1145 @@
+@@ -1512,5 +1183 @@
 -      operationFailed=true;
 -      pollOutcome=-1;
 -      stopPolling();
 -      setState("Rejected","error","The server rejected the operation. Review the serial console.");
 -      setBusy(false);
 +      failOperation("已拒绝","设备拒绝写入，请查看串口日志。");
-@@ -1520 +1149 @@
+@@ -1520 +1187 @@
 -    setState("Finalizing","working","Upload complete. Waiting for the recovery status.");
 +    setState("等待结果","working","上传完成，等待设备确认写入结果。");
-@@ -1524,5 +1153,2 @@
+@@ -1524,5 +1191,2 @@
 -    operationFailed=true;
 -    pollOutcome=-1;
 -    stopPolling();
@@ -1346,10 +1416,10 @@
 -    setBusy(false);
 +    if(pollOutcome!==0)return;
 +    failOperation("连接异常","上传中断，设备可能无法启动。");
-@@ -1530 +1156 @@
+@@ -1530 +1194 @@
 -  xhr.open("POST","/upload/"+activeView+"?format="+selectedUploadFormat+selectedProfileQuery(),true);
 +  xhr.open("POST","/upload/firmware?format=tar"+selectedProfileQuery(),true);
-@@ -1536,8 +1162 @@
+@@ -1536,8 +1200 @@
 -  if(!selectedFile||fileError()||activeView==="layout")return;
 -  selectedUploadFormat=activeView==="firmware"&&selectedFileFormat==="tar"?"tar":"raw";
 -  selectedUploadProfile=selectedUploadFormat==="tar"?effectiveTarLayout():"";
@@ -1359,46 +1429,46 @@
 -    return;
 -  }
 +  if(busy||!canUpload())return;
-@@ -1545 +1164 @@
+@@ -1545 +1202 @@
 -  resetProgress("Preparing destructive upload.");
 +  resetProgress("正在准备刷入固件。");
-@@ -1548 +1167 @@
+@@ -1548 +1205 @@
 -  setState("Preparing","working","Requesting a complete target erase before upload.");
 +  setState("准备中","working","正在请求擦除目标分区，请勿断电。");
-@@ -1553,5 +1172 @@
+@@ -1553,5 +1210 @@
 -      operationFailed=true;
 -      pollOutcome=-1;
 -      stopPolling();
 -      setState("Rejected","error","The server rejected the erase request. Review the serial console.");
 -      setBusy(false);
 +      failOperation("已拒绝","设备拒绝擦除，请查看串口日志。");
-@@ -1560 +1175 @@
+@@ -1560 +1213 @@
 -    setState("Erasing","working","Target partitions are being erased. Do not disconnect power.");
 +    setState("擦除中","working","正在擦除目标分区，请勿断电。");
-@@ -1562 +1176,0 @@
+@@ -1562 +1214,0 @@
 -    pollStatus(pollEpoch);
-@@ -1565,5 +1179 @@
+@@ -1565,5 +1217 @@
 -    operationFailed=true;
 -    pollOutcome=-1;
 -    stopPolling();
 -    setState("Network error","error","The erase request was interrupted before streaming began.");
 -    setBusy(false);
 +    failOperation("连接异常","擦除请求中断。");
-@@ -1571 +1181 @@
+@@ -1571 +1219 @@
 -  xhr.open("POST","/action/prepare/"+activeView+"?format="+selectedUploadFormat+selectedProfileQuery(),true);
 +  xhr.open("POST","/action/prepare/firmware?format=tar"+selectedProfileQuery(),true);
-@@ -1577 +1187,3 @@
+@@ -1577 +1225,3 @@
 -  if(repartitionButton.disabled||busy)return;
 +  if(!canMigrate())return;
 +  var token=confirmInput.value;
 +  confirmInput.value="";
-@@ -1579 +1191 @@
+@@ -1579 +1229 @@
 -  resetProgress("Submitting factory migration request.");
-+  resetProgress("正在提交首装迁移请求。");
-@@ -1582 +1194 @@
++  resetProgress("正在提交引导安装请求。");
+@@ -1582 +1232 @@
 -  setState("Preparing","working","Verifying the factory eMMC layout.");
 +  setState("准备中","working","正在核对原厂 eMMC 布局。");
-@@ -1586,6 +1198,2 @@
+@@ -1586,6 +1236,2 @@
 -    if(xhr.status<200||xhr.status>=300){
 -      operationFailed=true;
 -      pollOutcome=-1;
@@ -1406,47 +1476,56 @@
 -      setState("Rejected","error","Migration was rejected. Review the serial console.");
 -      setBusy(false);
 +    if(requestRejected(xhr)){
-+      failOperation("已拒绝","设备拒绝迁移，请查看串口日志。");
-@@ -1594,2 +1202,2 @@
++      failOperation("已拒绝","设备拒绝安装引导，请查看串口日志。");
+@@ -1594,2 +1240,2 @@
 -    setState("Finalizing","working","Migration request complete. Waiting for status.");
 -    pollStatus(pollEpoch);
-+    setState("等待结果","working","迁移请求已提交，等待设备确认。");
++    setState("等待结果","working","引导安装请求已提交，等待设备确认。");
 +    startPolling();
-@@ -1598,5 +1206 @@
+@@ -1598,5 +1244 @@
 -    operationFailed=true;
 -    pollOutcome=-1;
 -    stopPolling();
 -    setState("Network error","error","Migration request was interrupted. Review the serial console.");
 -    setBusy(false);
-+    failOperation("连接异常","迁移请求中断，请查看串口日志。");
-@@ -1604 +1208 @@
++    failOperation("连接异常","引导安装请求中断，请查看串口日志。");
+@@ -1604 +1246 @@
 -  xhr.open("POST","/action/repartition?layout="+layoutSelect.value,true);
 +  xhr.open("POST","/action/repartition?layout=mainline",true);
-@@ -1606,2 +1210 @@
+@@ -1606,2 +1248 @@
 -  xhr.send("SBE1V1K_REPARTITION");
 -  startPolling();
 +  xhr.send(token);
-@@ -1619,2 +1222,2 @@
+@@ -1619,2 +1260,2 @@
 -  setState("Downloading","working","The raw partition stream has started. Keep this recovery page open.");
 -  backupHelp.textContent="Streaming "+(part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name)+" to the browser.";
 +  setState("下载中","working","已请求下载分区，请保持页面打开。");
 +  backupHelp.textContent="正在下载 "+(part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name)+"，请保持页面打开。";
-@@ -1632,2 +1235,2 @@
+@@ -1632,2 +1273,2 @@
 -  setState("Downloading","working","The full eMMC partition archive has started.");
 -  backupHelp.textContent="Streaming boot0, boot1 and all GPT partitions to one tar archive.";
 +  setState("下载中","working","已请求下载全部分区。");
 +  backupHelp.textContent="正在下载 boot0、boot1 和全部 GPT 分区的 tar 归档，请保持页面打开。";
-@@ -1644 +1247 @@
+@@ -1644 +1285 @@
 -fileInput.addEventListener("change",function(){selectedFile=this.files[0]||null;inspectSelectedFile()});
-+fileInput.addEventListener("change",function(){if(!busy){selectedFile=this.files[0]||null;inspectSelectedFile()}});
-@@ -1645,0 +1249 @@
++fileInput.addEventListener("change",function(){return inspectSelectedFile(this.files[0]||null)});
+@@ -1645,0 +1287 @@
 +  if(busy||!imageLayoutIsAmbiguous())return;
-@@ -1665,2 +1269,2 @@
+@@ -1652 +1294 @@
+-  if(!busy&&activeView!=="layout"&&activeView!=="backup")filePicker.classList.add("dragover");
++  if(!busy&&!migrated&&activeView!=="backup")filePicker.classList.add("dragover");
+@@ -1658 +1300 @@
+-  if(busy||activeView==="layout"||activeView==="backup")return;
++  if(busy||migrated||activeView==="backup")return;
+@@ -1660 +1302 @@
+-  if(files&&files[0]){selectedFile=files[0];inspectSelectedFile()}
++  if(files&&files[0])inspectSelectedFile(files[0]);
+@@ -1665,2 +1307,2 @@
 -layoutSelect.addEventListener("change",updateLayoutSelection);
 -partitionSelect.addEventListener("change",function(){clearRestoreFile();updateBackupSelection()});
 +layoutSelect.addEventListener("change",validateConfirmation);
 +partitionSelect.addEventListener("change",updateBackupSelection);
-@@ -1669,17 +1272,0 @@
+@@ -1669,17 +1310,0 @@
 -restoreChooseButton.addEventListener("click",function(){if(!busy)restoreFileInput.click()});
 -restoreFileInput.addEventListener("change",function(){restoreFile=this.files[0]||null;restoreConfirmInput.value="";updateRestoreControls()});
 -restoreConfirmInput.addEventListener("input",updateRestoreControls);
@@ -1464,12 +1543,16 @@
 -  var files=event.dataTransfer&&event.dataTransfer.files;
 -  if(files&&files[0]){restoreFile=files[0];restoreFileInput.value="";restoreConfirmInput.value="";updateRestoreControls()}
 -});
-@@ -1696,2 +1283,11 @@
+@@ -1687 +1312 @@
+-  if(!busy)return;
++  if(!busy&&!migrated)return;
+@@ -1696,2 +1321,12 @@
 -var aboutInitialized=false;
 -async function refreshAbout(initial){
 +function showMigrationResult(){
-+  if(firmwareLocked)setState("核对失败","error","迁移后未能核实 Mainline 布局和写入锁。不要重启或重复提交，请查看串口日志。");
-+  else setState("已完成","success","Mainline 迁移完成。请先刷入固件，不要重启。");
++  if(firmwareLocked)setState("核对失败","error","未能核实 Mainline 布局和写入锁。不要重启或重复提交，请查看串口日志。");
++  else if(!fileReady())setState("核对失败","error",fileError()+"不要重启。");
++  else setState("待刷入","success","Web U-Boot 已安装。请点击「上传并刷入固件」，不要重启。");
 +}
 +
 +var readingAbout=null;
@@ -1478,7 +1561,7 @@
 +  if(readingAbout===epoch)return;
 +  readingAbout=epoch;
 +  var data=null;
-@@ -1700,3 +1296,5 @@
+@@ -1700,3 +1335,5 @@
 -    var data=await response.json();
 -    if(!data||!data.u_boot)return;
 -    var wasUnlocked=qwrtUnlocked;
@@ -1487,7 +1570,7 @@
 +  if(epoch!==pollEpoch)return;
 +  readingAbout=null;
 +  if(data&&data.u_boot){
-@@ -1705,7 +1303,2 @@
+@@ -1705,7 +1342,2 @@
 -    configureActiveLayout(data.layout,Number(data.kernel_pad),Number(data.firmware_max),Boolean(data.firmware_locked),Boolean(data.qwrt_unlocked));
 -    if((initial||(!wasUnlocked&&qwrtUnlocked&&data.layout==="qwrt"))&&
 -       layoutProfiles[data.layout]&&
@@ -1497,7 +1580,7 @@
 -  }catch(error){}
 +  }else data=null;
 +  configureActiveLayout(data);
-@@ -1716,5 +1309,5 @@
+@@ -1716,5 +1348,5 @@
 -  setView(profiles[requested]?requested:"firmware");
 -  loadPartitions();
 -  await refreshAbout(true);
