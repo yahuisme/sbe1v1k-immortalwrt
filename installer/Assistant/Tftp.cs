@@ -31,29 +31,40 @@ internal static class Tftp
     public static bool Ack(ReadOnlySpan<byte> data, int block) =>
         data.Length == 4 && data[0] == 0 && data[1] == 4 && BinaryPrimitives.ReadUInt16BigEndian(data[2..]) == block;
 
-    static async Task Transfer(Link link, IPEndPoint peer, byte[] image, CancellationToken token)
+    // Only a receive deadline yields null. Socket errors and cancellation propagate.
+    static async Task<int?> Exchange(Socket socket, byte[] data, byte[] buffer, CancellationToken token)
     {
-        using var transfer = link.Udp(0);
-        transfer.Connect(peer); // fixed client address and TID
-        byte[] buffer = new byte[2048];
+        await socket.SendAsync(data.AsMemory(), SocketFlags.None, token);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(1200);
+        try { return await socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, timeout.Token); }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    internal static async Task<bool> Transfer(string file, byte[] image, byte[] buffer,
+        Func<byte[], CancellationToken, Task<int?>> exchange, CancellationToken token)
+    {
         for (int block = 1; ; block++)
         {
             var data = Data(image, block);
+            bool last = data.Length < 516, onlyTimeouts = true;
             for (int attempt = 0; ; attempt++)
             {
-                if (attempt >= 6) throw new IOException($"TFTP 第 {block} 块未收到确认。请检查直连和入站规则。");
-                await transfer.SendAsync(data.AsMemory(), SocketFlags.None, token);
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                timeout.CancelAfter(1200);
-                try
+                token.ThrowIfCancellationRequested();
+                if (attempt == 6)
                 {
-                    int n = await transfer.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, timeout.Token);
-                    if (Ack(buffer.AsSpan(0, n), block)) break;
-                    if (n >= 2 && buffer[0] == 0 && buffer[1] == 5) throw new IOException("设备拒绝 TFTP 传输。");
+                    if (file == Images.Second && last && onlyTimeouts) return false;
+                    throw new IOException($"TFTP 第 {block} 块未收到确认。请检查直连和入站规则。");
                 }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                if (await exchange(data, token) is not int n) continue;
+                onlyTimeouts = false;
+                if (Ack(buffer.AsSpan(0, n), block)) break;
+                if (n >= 2 && buffer[0] == 0 && buffer[1] == 5) throw new IOException("设备拒绝 TFTP 传输。");
             }
-            if (data.Length < 516) return;
+            if (last) return true;
         }
     }
 
@@ -67,40 +78,56 @@ internal static class Tftp
         var token = lifetime.Token;
         using var tftp = link.Udp(69);
         using var dhcp = link.Udp(67);
-        var lease = new Dhcp();
+        var session = new Dhcp();
+        var readers = new List<Socket>(2);
         var buffer = new byte[2048];
         EndPoint any = new IPEndPoint(IPAddress.Any, 0);
         log("DHCP / TFTP 已就绪。现在按住 Reset 接通电源，看到首个文件开始发送时松开（限时 5 分钟）。");
         prompt(Cue.Ready);
-        while (!lease.Ready)
-        {
-            var rx = await dhcp.ReceiveMessageFromAsync(buffer.AsMemory(), SocketFlags.None, any, token);
-            var source = (IPEndPoint)rx.RemoteEndPoint;
-            if (rx.PacketInformation.Interface != link.Index || source.Port != 68 || !source.Address.Equals(IPAddress.Any)) continue;
-            if (!rx.PacketInformation.Address.Equals(IPAddress.Broadcast) && !rx.PacketInformation.Address.Equals(Link.Boot)) continue;
-            var reply = lease.Reply(buffer.AsSpan(0, rx.ReceivedBytes));
-            if (reply == null) continue;
-            await link.WaitReady(token);
-            await dhcp.SendToAsync(reply.AsMemory(), SocketFlags.None, new IPEndPoint(IPAddress.Broadcast, 68), token);
-            log(lease.Ready ? "已确认临时租约 " + Link.Peer : "已向直连设备提供地址");
-        }
-        bool sentFirst = false;
         while (true)
         {
-            var rx = await tftp.ReceiveMessageFromAsync(buffer.AsMemory(), SocketFlags.None, any, token);
+            // One reader on the worker thread: no outstanding DHCP receive after the first RRQ.
+            token.ThrowIfCancellationRequested();
+            readers.Clear();
+            readers.Add(tftp);
+            if (!session.Started) readers.Add(dhcp);
+            Socket.Select(readers, null, null, 100_000);
+            if (readers.Count == 0) continue;
+            var socket = readers[0];
+            var rx = await socket.ReceiveMessageFromAsync(buffer.AsMemory(), SocketFlags.None, any, token);
             var client = (IPEndPoint)rx.RemoteEndPoint;
-            if (rx.PacketInformation.Interface != link.Index || !rx.PacketInformation.Address.Equals(Link.Boot) ||
-                !client.Address.Equals(Link.Peer) || client.Port == 0) continue;
-            string? file = ReadRequest(buffer.AsSpan(0, rx.ReceivedBytes));
-            if (file == null || (!sentFirst && file != Images.First)) continue;
+            if (rx.PacketInformation.Interface != link.Index) continue;
+            var destination = rx.PacketInformation.Address;
+            if (socket == dhcp)
+            {
+                if (client.Port != 68 || !client.Address.Equals(IPAddress.Any) ||
+                    (!destination.Equals(IPAddress.Broadcast) && !destination.Equals(Link.Boot))) continue;
+                var reply = session.Reply(buffer.AsSpan(0, rx.ReceivedBytes));
+                if (reply == null) continue;
+                await link.WaitReady(token);
+                await dhcp.SendToAsync(reply.AsMemory(), SocketFlags.None, new IPEndPoint(IPAddress.Broadcast, 68), token);
+                log(session.Ready ? "已发送临时租约确认：" + Link.Peer : "已向直连设备提供地址");
+                continue;
+            }
+            if (!destination.Equals(Link.Boot) || !client.Address.Equals(Link.Peer) || client.Port == 0) continue;
+            bool firstRequest = !session.Started;
+            string? file = session.Request(buffer.AsSpan(0, rx.ReceivedBytes));
+            if (file == null) continue;
             link.Check();
-            if (!sentFirst) log($"收到原厂引导请求：{client.Address} → {Link.Boot}，{file}");
+            if (firstRequest)
+            {
+                dhcp.Dispose();
+                log($"收到原厂引导请求：{client.Address} → {Link.Boot}，{file}");
+            }
             log("正在发送 " + file + (file == Images.First ? "，请松开 Reset。" : "，请再次按住 Reset，等识别到恢复页后松开。"));
             prompt(file == Images.First ? Cue.FirstImage : Cue.SecondImage);
-            await Transfer(link, client, file == Images.First ? first : second, token);
-            log(file + " 已收到末块确认");
+            using var transfer = link.Udp(0);
+            transfer.Connect(client); // fixed client address and TID
+            bool confirmed = await Transfer(file, file == Images.First ? first : second, buffer,
+                (data, ct) => Exchange(transfer, data, buffer, ct), token);
+            token.ThrowIfCancellationRequested();
+            log(file + (confirmed ? " 已收到末块确认" : " 末块确认超时，仅尝试只读识别恢复页。"));
             if (file == Images.Second) return;
-            sentFirst = true;
         }
     }
 }

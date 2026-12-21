@@ -65,6 +65,59 @@ Check(Tftp.ReadRequest(Rrq("../" + Images.Second)) == null &&
 Check(Tftp.Data(new byte[512], 1).Length == 516 &&
     Tftp.Data(new byte[512], 2).AsSpan().SequenceEqual(new byte[] { 0, 3, 0, 2 }), "final empty DATA");
 Check(Tftp.Ack(new byte[] { 0, 4, 1, 0 }, 256) && !Tftp.Ack(new byte[] { 0, 4, 1, 0 }, 255), "exact ACK");
+// Replay the same lease/request gate used by the two listening sockets.
+var session = new Dhcp();
+Check(session.Reply(discover) != null && session.Request(Rrq(Images.First)) == null, "no transfer before ACK");
+Check(session.Reply(request)!.SequenceEqual(ack) && session.Request(Rrq(Images.Second)) == null &&
+    session.Request(Rrq(Images.First)[..^1]) == null && session.Reply(alien) == null &&
+    session.Reply(request)!.SequenceEqual(ack), "lost DHCP ACK: same client until valid first RRQ");
+var restart = discover.ToArray();
+restart[7]++;
+Check(session.Reply(restart)?[242] == 2 && session.Reply(request) == null &&
+    session.Request(Rrq(Images.First)) == null, "new discovery requires matching request");
+var renewed = request.ToArray();
+renewed[7]++;
+Check(session.Reply(renewed)?[242] == 5 && session.Request(Rrq(Images.First)) == Images.First &&
+    session.Reply(renewed) == null && session.Reply(restart) == null &&
+    session.Request(Rrq(Images.Second)) == Images.Second, "DHCP stops at first valid RRQ");
+
+foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "bad", "cancel", "success" })
+{
+    using var cancel = new CancellationTokenSource();
+    string file = fault == "first" ? Images.First : Images.Second;
+    int attempts = 0;
+    var buffer = new byte[2048];
+    Task<int?> Exchange(byte[] data, CancellationToken token)
+    {
+        if (data.Length == 516 && fault != "middle")
+        {
+            new byte[] { 0, 4, 0, 1 }.CopyTo(buffer, 0);
+            return Task.FromResult<int?>(4);
+        }
+        attempts++;
+        if (fault == "cancel" && attempts == 6) cancel.Cancel();
+        if (fault is "bad" or "error" or "success")
+        {
+            new byte[] { 0, (byte)(fault == "error" ? 5 : 4), 0, (byte)(fault == "bad" ? 1 : 2) }.CopyTo(buffer, 0);
+            return Task.FromResult<int?>(4);
+        }
+        return Task.FromResult<int?>(null); // Receive deadline only, not caller cancellation.
+    }
+    try
+    {
+        bool confirmed = await Tftp.Transfer(file, new byte[fault == "empty" ? 512 : 513], buffer, Exchange, cancel.Token);
+        Check(confirmed ? fault == "success" && attempts == 1 : (fault is "last" or "empty") && attempts == 6,
+            "final block outcome: " + fault);
+    }
+    catch (IOException) when (fault is "first" or "middle" or "error" or "bad")
+    {
+        Check(attempts == (fault == "error" ? 1 : 6), "transfer stopped: " + fault);
+    }
+    catch (OperationCanceledException) when (fault == "cancel" && cancel.IsCancellationRequested)
+    {
+        Check(attempts == 6, "cancellation wins over final timeout");
+    }
+}
 // Synthetic fixtures; no adapter, socket, HTTP server or real device needed.
 var rows = new List<object>();
 for (int i = 0; i < 2; i++)
@@ -108,6 +161,48 @@ Check(live.Images.Select(p => p.FileName).SequenceEqual(names), "canonical image
 var sandbox = Directory.CreateTempSubdirectory();
 try
 {
+    Recovery.CheckFolder(sandbox.FullName);
+    Check(!sandbox.EnumerateFileSystemInfos().Any(), "write probe cleaned up");
+    try { Recovery.CheckFolder(sandbox.FullName, long.MaxValue); throw new Exception("accepted insufficient space"); }
+    catch (IOException ex) when (ex.Message.Contains("空间")) { Check(true, "insufficient space"); }
+    var missing = sandbox.CreateSubdirectory("removed");
+    missing.Delete();
+    try { Recovery.CheckFolder(missing.FullName); throw new Exception("recreated missing destination"); }
+    catch (IOException) { Check(!Directory.Exists(missing.FullName), "directory disappeared before boot"); }
+    foreach (string fault in new[] { "old-page", "inventory" })
+    {
+        var device = new FakeDevice(about, json, routes, names, fault);
+        using var client = new HttpClient(device) { BaseAddress = new Uri(Recovery.Home) };
+        bool ready = false;
+        try
+        {
+            await Recovery.Save(client, sandbox.FullName, _ => { }, () => ready = true, (_, _) => { }, CancellationToken.None);
+            throw new Exception("accepted broken recovery");
+        }
+        catch (Recovery.Incompatible) when (fault == "old-page")
+        {
+            Check(!ready && device.Calls == 0, "wrong page: stop before release and inventory");
+        }
+        catch (InvalidDataException ex) when (fault == "inventory" && ex.Message.Contains("HTTP 503"))
+        {
+            Check(ready && device.Calls == 2, "inventory download failed, not a layout mismatch");
+        }
+    }
+    foreach (var (profile, table, calls) in new[] { ("{}", json, 1), (about.Replace("mainline", "large"), json, 1),
+        (about, "[", 2), (about, json.Replace("rsvd_2", "other"), 2) })
+    {
+        var device = new FakeDevice(profile, table, routes, names, "");
+        using var client = new HttpClient(device) { BaseAddress = new Uri(Recovery.Home) };
+        try
+        {
+            await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
+            throw new Exception("accepted incompatible recovery");
+        }
+        catch (Recovery.Incompatible)
+        {
+            Check(device.Calls == calls && !sandbox.EnumerateFileSystemInfos().Any(), "incompatible: no backup requests");
+        }
+    }
     foreach (string fault in new[] { "status", "filename", "encoding", "length", "short", "cancel", "" })
     {
         string folder = sandbox.CreateSubdirectory(fault == "" ? "success" : fault).FullName;
@@ -117,10 +212,13 @@ try
         var progress = new List<(int, int)>();
         try
         {
-            string saved = await Recovery.SaveCritical(client, folder, _ =>
+            bool ready = false;
+            string saved = await Recovery.Save(client, folder, _ =>
             {
                 if (fault == "cancel" && device.Calls >= 3) stop.Cancel();
-            }, stop.Token, (completed, total) => progress.Add((completed, total)));
+                if (fault == "" && Directory.EnumerateDirectories(folder).Any(dir => !dir.EndsWith(".partial"))) stop.Cancel();
+            }, () => ready = true, (completed, total) => progress.Add((completed, total)), stop.Token);
+            Check(ready && stop.IsCancellationRequested && Directory.Exists(saved), "cancellation after publish keeps success");
             Check(progress.SequenceEqual(Enumerable.Range(1, 28).Select(i => (i, 28))), "progress after each saved partition");
             Check(fault == "" && device.Calls == routes.Length && !saved.EndsWith(".partial"), "only expected GETs and atomic publish");
             var sums = File.ReadAllLines(Path.Combine(saved, "SHA256SUMS"));
@@ -151,10 +249,16 @@ sealed class FakeDevice(string about, string json, string[] routes, string[] nam
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
+        if (request.Method == HttpMethod.Get && request.RequestUri?.AbsoluteUri == Recovery.Home && Calls == 0)
+        {
+            string page = fault == "old-page" ? "U-Boot" : "SBE1V1K 恢复中心 U-Boot SBE1V1K_REPARTITION id=\"firmware-actions\" /partitions /about";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(page) });
+        }
         int n = Calls++;
         if (request.Method != HttpMethod.Get || n >= routes.Length ||
             request.RequestUri?.AbsoluteUri != "http://172.16.252.1" + routes[n])
             throw new Exception("Unexpected recovery operation");
+        if (n == 1 && fault == "inventory") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
         if (n < 2) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             { Content = new StringContent(n == 0 ? about : json) });
         int bytes = n < 4 ? 4194304 : checked((int)Layout.Mainline[n - 4].Blocks * 512);

@@ -70,14 +70,33 @@ class Element {
   setAttribute() {}
   appendChild() {}
   focus() {}
-  querySelector() { return null; }
+  removeAttribute() {}
+  getAttribute(name) { return this[name]; }
   addEventListener(key, fn) { this.events[key] = fn; }
   emit(key, event = {}) { return this.events[key].call(this, event); }
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
-  const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m => [m[1], new Element()]));
+  // Track hidden ancestors in the actual page, not just the message's own flag.
+  const elements = new Map(), nav = [], stack = [];
+  for (const [tag, name] of html.split('<body>')[1].split('<script>')[0].matchAll(/<\/?(\w+)[^>]*>/g)) {
+    if (tag.startsWith('</')) { stack.pop(); continue; }
+    const el = new Element();
+    el.parent = stack.at(-1);
+    el.hidden = /\shidden\b/.test(tag);
+    const id = tag.match(/\sid="([^"]+)"/)?.[1];
+    if (id) elements.set(id, el);
+    if (tag.includes('data-view=')) {
+      el['data-view'] = tag.match(/data-view="(\w+)"/)[1];
+      nav.push(el);
+    }
+    if (!['input', 'br'].includes(name)) stack.push(el);
+  }
   const get = id => { assert.ok(elements.has(id), id); return elements.get(id); };
+  function visible(id) {
+    for (let el = get(id); el; el = el.parent) assert.ok(!el.hidden, `${id} hidden by page`);
+    return get(id);
+  }
   const info = {...about, ...overrides};
   const posts = [], reads = [], timers = [];
   class XHR extends Element {
@@ -88,14 +107,22 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
   }
   const status = {};
   const api = {'/about': info, '/partitions': {partitions: rows}, '/status': status};
-  const context = vm.createContext({Blob, document: {getElementById: get, querySelectorAll: () => [],
+  const deadlines = new Map();
+  let now = 0;
+  async function advance(ms) {
+    now += ms;
+    for (const [fn, due] of deadlines) if (due <= now) { deadlines.delete(fn); fn(); }
+    await flush();
+  }
+  const context = vm.createContext({Blob, AbortController, document: {getElementById: get, querySelectorAll: () => nav,
     querySelector: () => new Element(), createElement: () => new Element()},
     location: {hash, replace(value) { this.hash = value; }}, window: new Element(), XMLHttpRequest: XHR,
     FileReader: class extends Element {
       async readAsArrayBuffer(file) { this.result = await file.arrayBuffer(); this.emit('load'); }
     },
     async fetch(url) { reads.push(url); return {ok: !!api[url], json: async () => api[url]}; },
-    setInterval(fn, ms) { timers[ms] = fn; return ms; }, clearInterval() {}, setTimeout() {}});
+    setInterval(fn, ms) { timers[ms] = fn; return ms; }, clearInterval(ms) { delete timers[ms]; },
+    setTimeout(fn, ms) { deadlines.set(fn, now + ms); return fn; }, clearTimeout(fn) { deadlines.delete(fn); }});
   script.runInContext(context, {timeout: 1000});
   await flush();
   assert.ok(reads.includes('/about') && reads.includes('/partitions'));
@@ -105,13 +132,122 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
     await get('file-input').emit('change');
     await flush();
   }
-  return {get, info, posts, reads, select, status, timers, context};
+  return {get, visible, nav, advance, info, posts, reads, select, status, timers, context};
 }
 
 async function main() {
   assert.equal(html.split('<strong>172.16.252.1</strong>').length - 1, 2, 'sidebar and header endpoints');
   assert.ok(!html.includes('192.168.255.'));
   assert.ok(html.includes('id="status-message" role="status"'));
+  const hang = await page();
+  const online = hang.context.fetch;
+  let resolveBody;
+  hang.context.fetch = async () => ({ok: true, json: () => new Promise(resolve => { resolveBody = resolve; })});
+  hang.timers[1000]();
+  await flush();
+  assert.equal(typeof resolveBody, 'function');
+  await hang.advance(10000);
+  assert.match(hang.get('device-layout').textContent, /无法读取/);
+  hang.context.fetch = online;
+  await hang.timers[1000]();
+  resolveBody({...about, firmware_locked: 1});
+  await flush();
+  assert.match(hang.get('device-layout').textContent, /当前布局/);
+  await hang.select(image());
+  hang.get('upload-button').emit('click');
+  let latePrepare;
+  hang.context.fetch = () => new Promise(resolve => { latePrepare = resolve; });
+  hang.posts[0].emit('load');
+  await hang.advance(10000);
+  assert.match(hang.visible('status-message').textContent, /暂时/);
+  hang.context.fetch = online;
+  hang.status.prepared = 1;
+  hang.timers[500]();
+  await flush();
+  assert.equal(hang.posts.length, 2);
+  hang.posts[1].emit('error'); // An interrupted upload response can still be verified by /status.
+  latePrepare({ok: true, json: async () => ({error: 1})});
+  await flush();
+  Object.assign(hang.status, {prepared: 0, ok: 1, reboot: 1});
+  hang.timers[500]();
+  await flush();
+  assert.match(hang.visible('status-message').textContent, /固件写入完成/);
+  assert.equal(hang.posts.length, 2);
+
+  const missed = await page();
+  await missed.select(image());
+  missed.get('upload-button').emit('click');
+  missed.status.prepared = 1;
+  missed.posts[0].emit('load');
+  await flush();
+  const upload = missed.posts[1];
+  await missed.advance(20000);
+  upload.upload.emit('progress', {lengthComputable: true, loaded: 1, total: 2});
+  await missed.advance(20000);
+  Object.assign(missed.status, {prepared: 0, in_progress: 1, phase: 2, done: 20});
+  upload.emit('load');
+  await flush();
+  assert.match(missed.visible('status-message').textContent, /写入/);
+  // A final /status can be lost when the device reboots, even after HTTP 200.
+  let late;
+  missed.context.fetch = () => new Promise(resolve => { late = resolve; });
+  missed.timers[500]();
+  await missed.advance(10000);
+  assert.match(missed.visible('status-message').textContent, /暂时/);
+  missed.context.fetch = async () => { throw Error('offline'); };
+  for (let i = 0; i < 120 && missed.timers[500]; i++) {
+    missed.timers[500]();
+    await missed.advance(500);
+  }
+  const unknown = missed.visible('status-message').textContent;
+  assert.match(unknown, /写入结果未确认.*保持供电.*重复提交/);
+  assert.doesNotMatch(missed.get('view-title').textContent, /完成/);
+  assert.match(missed.visible('view-copy').textContent, /若.*自动重启.*自动获取 IP 和 DNS.*192\.168\.6\.1.*核对/);
+  late({ok: true, json: async () => ({ok: 1, reboot: 1})});
+  upload.emit('error');
+  upload.upload.emit('progress', {lengthComputable: true, loaded: 1, total: 2});
+  missed.posts[0].emit('load');
+  await flush();
+  assert.equal(missed.get('status-message').textContent, unknown);
+  let warned = false;
+  missed.context.window.emit('beforeunload', {preventDefault() { warned = true; }});
+  assert.ok(warned);
+  missed.get('upload-button').emit('click');
+  assert.equal(missed.posts.length, 2);
+
+  const back = await page();
+  await back.select(image(board));
+  const legacy = back.get('image-layout-select');
+  legacy.value = 'mainline'; legacy.emit('change');
+  assert.equal(back.get('upload-button').disabled, false);
+  const install = back.nav.find(button => button['data-view'] === 'layout');
+  install.emit('click');
+  const ack = back.get('confirm-input');
+  ack.checked = true; ack.emit('change');
+  back.visible('return-button').emit('click');
+  assert.equal(back.context.location.hash, '#firmware');
+  assert.equal(ack.checked, false);
+  assert.equal(legacy.value, '');
+  assert.equal(back.context.selectedFile, null);
+  assert.equal(back.visible('upload-button').disabled, true);
+  assert.equal(back.visible('recovery-nav').hidden, false);
+  await back.select(image());
+  assert.equal(back.get('upload-button').disabled, false);
+  install.emit('click');
+  assert.equal(back.get('repartition-button').disabled, true);
+  ack.checked = true; ack.emit('change');
+  back.get('repartition-button').emit('click');
+  back.get('return-button').emit('click');
+  assert.equal(back.get('upload-view').hidden, true);
+  assert.equal(back.posts.length, 1);
+  back.posts[0].emit('load');
+  await flush();
+  await back.advance(60000);
+  assert.match(back.visible('status-message').textContent, /写入结果未确认/);
+  back.get('return-button').emit('click');
+  assert.equal(back.get('upload-view').hidden, true);
+  assert.equal(back.posts.length, 1);
+
   const p = await page();
   const stale = await page({}, partitions(), '#layout');
   const confirm = stale.get('confirm-input');
@@ -124,6 +260,7 @@ async function main() {
   assert.match(p.get('view-copy').textContent, /原厂.*安装 Web U-Boot.*直接.*恢复/);
   await p.select(process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image());
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
+  assert.match(p.visible('status-message').textContent, /格式.*布局.*完整性/);
   assert.equal(p.posts.length, 0);
   p.get('upload-button').emit('click');
   const query = '?format=tar&profile=mainline&board=askey_sbe1v1k&pin=mainline';
@@ -159,8 +296,12 @@ async function main() {
   await lost.select(image());
   const newest = lost.context.selectedFile;
   assert.equal(typeof resume, 'function', 'freeze recovery image before erase');
+  // The stale buffer must not be copied into another snapshot.
+  let staleCopies = 0;
+  lost.context.Blob = class extends Blob { constructor(parts) { super(parts); staleCopies++; } };
   resume(new ArrayBuffer(0));
   await pending;
+  assert.equal(staleCopies, 0);
   assert.equal(lost.context.selectedFile, newest);
   assert.equal(lost.get('upload-button').disabled, false);
   const submit = lost.get('upload-button');
@@ -229,6 +370,13 @@ async function main() {
     assert.equal(r.get('upload-button').disabled, true, JSON.stringify(change));
     assert.equal(r.posts.length, 0);
   }
+  let scans = 0;
+  const counts = partitions();
+  counts.filter = function(...args) { scans++; return Array.prototype.filter.apply(this, args); };
+  const steady = await page({}, counts);
+  const initial = scans;
+  await steady.timers[1000]();
+  assert.equal(scans, initial, 'unchanged partition map should not be rescanned');
   const rows = partitions();
   rows.find(row => row.name === 'rsvd_2').start++;
   const mismatch = await page({}, rows);
@@ -243,7 +391,9 @@ async function main() {
   const m = await page({}, partitions(), '#layout');
   const input = m.get('confirm-input'), apply = m.get('repartition-button');
   assert.match(html, /我已完成备份，确认这是原厂机/);
-  assert.match(m.get('status-message').textContent, /请确认备份已完成/);
+  assert.match(m.visible('status-message').textContent, /请确认备份已完成/);
+  assert.equal(m.get('return-button').hidden, true, 'assistant must stay in first install');
+  m.get('return-button').emit('click');
   assert.equal(m.get('upload-view').hidden, true, 'select firmware only after installing Web U-Boot');
   assert.equal(m.get('firmware-actions').hidden, true);
   assert.equal(input.checked, false);
@@ -281,15 +431,24 @@ async function main() {
   assert.equal(m.context.location.hash, '#layout', 'firmware result cannot complete installation');
   // Lose only the partition read between the two writes. Never reuse the pre-install map.
   const fetch = m.context.fetch;
-  m.context.fetch = async url => url === '/partitions' ? {ok: false} : fetch(url);
+  let lateMap;
+  m.context.fetch = url => url === '/partitions' ? new Promise(resolve => { lateMap = resolve; }) : fetch(url);
   m.status.reboot = 0;
   m.timers[500]();
   await flush();
+  assert.equal(typeof lateMap, 'function');
+  await m.advance(10000);
   assert.equal(m.context.location.hash, '#firmware');
   assert.equal(m.get('choose-button').disabled, true);
   assert.match(m.get('status-message').textContent, /核实.*不要重启/);
   m.get('upload-button').emit('click');
   assert.equal(m.posts.length, 1);
+  lateMap({ok: true, json: async () => ({partitions: partitions()})});
+  await flush();
+  m.context.fetch = async url => url === '/partitions' ? {ok: false} : fetch(url);
+  await m.timers[1000]();
+  assert.equal(m.get('choose-button').disabled, true);
+  assert.match(m.visible('status-message').textContent, /核实.*不要重启/);
   m.context.fetch = fetch;
   const beforeRetry = m.reads.length;
   await Promise.all([m.timers[1000](), m.timers[1000]()]);
@@ -359,7 +518,7 @@ async function main() {
   Object.assign(m.status, {prepared: 0, ok: 1, reboot: 1});
   m.timers[500]();
   await flush();
-  assert.match(m.get('view-copy').textContent, /助手.*完成.*自动获取.*192\.168\.6\.1/);
+  assert.match(m.visible('view-copy').textContent, /自动重启后.*完成.*退出刷机助手.*自动获取.*192\.168\.6\.1/);
   assert.equal(m.get('upload-view').hidden, true);
   assert.match(m.get('view-title').textContent, /写入完成/);
   m.get('upload-button').emit('click');
@@ -376,10 +535,11 @@ async function main() {
   assert.match(fail.get('status-message').textContent, /保持供电.*重复提交/);
   assert.doesNotMatch(fail.get('view-copy').textContent, /自动进入/);
   assert.match(fail.get('status-message').textContent, /中断/);
+  assert.doesNotMatch(html, /串口/);
   assert.match(html, /<strong[^>]*>SBE1V1K 恢复中心<\/strong>/);
   assert.doesNotMatch(html, /data-view="uboot"|<option[^>]+value="(?:qwrt|large)"/);
   for (const text of ['U-Boot', token, '/partitions', '/about', '/backup/all.tar', '擦除', '上传', '写入'])
     assert.ok(html.includes(text), text);
-  console.log('OK: marked and legacy sysupgrade, refusals, live layout/lock, manual migration, backup and Chinese UI');
+  console.log('OK: marked and legacy sysupgrade, refusals, live layout/lock, manual migration, timeout/late events, return, backup and Chinese UI');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

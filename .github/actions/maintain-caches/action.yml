@@ -35,7 +35,7 @@ runs:
           esac || return
           echo "::warning::${kind} cache archive unavailable; skipping its save."
         }
-        pack_cache ccache /ghcache ccarchive unused
+        pack_cache ccache /compiler ccarchive unused
         if [ '${{ env.TC_HIT }}' != true ] && [ '${{ env.TC_POISONED }}' != true ]; then
           pack_cache toolchain "$DK_OPENWRT" tcarchive '${{ env.TC_KEY }}'
         fi

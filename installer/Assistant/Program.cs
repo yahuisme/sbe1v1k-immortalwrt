@@ -14,7 +14,7 @@ internal static class Program
             {
                 Images.Load(AppContext.BaseDirectory);
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                var window = new Wizard();
+                var window = new Wizard((link, _) => link.Index == 0 ? "无效网卡" : null);
                 window.CheckPresentation();
                 window.Close();
                 app.Shutdown();

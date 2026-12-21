@@ -31,17 +31,14 @@ jobs:
     runs-on: ubuntu-24.04-arm
     env:
       GH_TOKEN: ${{ github.token }}
-      SYSTEM: immortalwrt
-      DISTRO_TITLE: ImmortalWrt
-      TC_PREFIX: tc-v3-immortalwrt-
-      CC_PREFIX: cc-v3-immortalwrt.
-      DL_PREFIX: dl-v3-immortalwrt.
-      TB_PREFIX: tb-v1-immortalwrt-
     steps:
     - name: Check out repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         persist-credentials: false
+
+    - name: Load cache namespaces
+      run: python3 scripts/build_profile.py >> "$GITHUB_ENV"
 
     # Rolling caches contain no staging or build stamps.
     - name: Restore compiler cache
@@ -56,7 +53,16 @@ jobs:
       with: {path: dlarchive, key: '${{ env.DL_PREFIX }}${{ github.run_id }}.${{ github.run_attempt }}', restore-keys: '${{ env.DL_PREFIX }}'}
     - name: Extract compiler cache
       id: cc_restore
-      run: mkdir -p ghcache && python3 scripts/cache_recovery.py restore ccache ghcache ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' >> "$GITHUB_OUTPUT"
+      run: |
+        python3 scripts/cache_recovery.py restore ccache compiler ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' >> "$GITHUB_OUTPUT"
+        # Previous archives contain the ccache tree directly. Keep its warm objects.
+        if [ ! -d compiler/ccache ]; then
+          mv compiler old-ccache
+          mkdir compiler
+          mv old-ccache compiler/ccache
+        fi
+        mkdir -p compiler/go-build
+        for dir in compiler/ccache compiler/go-build; do test ! -L "$dir"; done
     - name: Extract download cache
       id: dl_restore
       run: mkdir -p dlcache && python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT"
@@ -65,7 +71,7 @@ jobs:
       env:
         RESTORED_DL_KEY: ${{ steps.dl_restore.outputs.matched-key }}
       run: |
-        mkdir -p build-record openwrt_bin ghcache dlcache tcarchive ccarchive dlarchive tbarchive
+        mkdir -p build-record openwrt_bin dlcache tcarchive ccarchive dlarchive tbarchive
 
         # The runner owns GITHUB_OUTPUT, not the elevated cache helper.
         # shellcheck disable=SC2024
@@ -77,7 +83,7 @@ jobs:
         IMAGE_ID=$(docker image inspect --format "{{.Id}}" "$IMAGE")
         [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
         echo "IMAGE_ID=$IMAGE_ID" >> "$GITHUB_ENV"
-        docker run -d --name DK -v "$PWD/build-record:/build-record" -v "$PWD/user:$DK_USER:ro" -v "$PWD/openwrt_bin:$DK_BIN" -v "$PWD/ghcache:/ghcache" -v "$PWD/scripts:/cache-scripts:ro" -v "$PWD/docker:/builder-context:ro" -v "$PWD/tcarchive:/tcarchive" -v "$PWD/tbarchive:/tbarchive" -v "$PWD/ccarchive:/ccarchive" -v "$PWD/dlarchive:/dlarchive" -v "$PWD/dlcache:/dlcache" "$IMAGE_ID" sleep infinity
+        docker run -d --name DK -v "$PWD/build-record:/build-record" -v "$PWD/user:$DK_USER:ro" -v "$PWD/openwrt_bin:$DK_BIN" -v "$PWD/compiler:/compiler" -v "$PWD/compiler/ccache:/ghcache" -v "$PWD/scripts:/cache-scripts:ro" -v "$PWD/docker:/builder-context:ro" -v "$PWD/tcarchive:/tcarchive" -v "$PWD/tbarchive:/tbarchive" -v "$PWD/ccarchive:/ccarchive" -v "$PWD/dlarchive:/dlarchive" -v "$PWD/dlcache:/dlcache" "$IMAGE_ID" sleep infinity
         BUILDER_FINGERPRINT=$(docker exec -u 0 DK python3 /cache-scripts/builder_fingerprint.py /builder-context)
         [[ "$BUILDER_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
         echo "BUILDER_FINGERPRINT=$BUILDER_FINGERPRINT" >> "$GITHUB_ENV"
@@ -98,14 +104,12 @@ jobs:
           . "$DK_PROFILE/settings.ini"
           [[ $REPO_URL = https://github.com/immortalwrt/immortalwrt && $REPO_BRANCH = master ]] || { echo "::error::Expected official ImmortalWrt master"; exit 1; }
           git config --global tar.umask 0022
-          mkdir -p $DK_OPENWRT
-          cd $DK_OPENWRT
-          if [ ! -d .git ]; then git init; fi
-          git remote set-url origin $REPO_URL 2>&- || git remote add origin $REPO_URL
-          git fetch --no-tags origin "+refs/heads/$REPO_BRANCH:refs/remotes/origin/$REPO_BRANCH"
-          git checkout -f -B "$REPO_BRANCH" --track "origin/$REPO_BRANCH"
-          # Remove ALL builder-preseeded patches, feeds, overlays and ABI files.
-          git clean -ffdx
+          # getver.sh needs all commits, not every historical file body.
+          started=$SECONDS
+          git clone --filter=blob:none --no-tags --single-branch --branch "$REPO_BRANCH" "$REPO_URL" "$DK_OPENWRT"
+          cd "$DK_OPENWRT"
+          printf "Build timing: source=%ss\n" "$((SECONDS - started))"
+          started=$SECONDS
           # Skip the unused video feed before indexing its recursive Qt5 options.
           sed -E "/^[[:space:]]*src-[^[:space:]]+[[:space:]]+video([[:space:]]|$)/d" feeds.conf.default > feeds.conf
           mountpoint $DK_BIN || { echo "::error::not mounted" >&2; exit 1; }
@@ -113,6 +117,7 @@ jobs:
           ln -sT /dlcache dl
           ./scripts/feeds update -a >/dev/null || { echo "::error::feeds update failed"; exit 1; }
           ./scripts/feeds install -a >/dev/null || { echo "::error::feeds install failed"; exit 1; }
+          printf "Build timing: feeds=%ss\n" "$((SECONDS - started))"
           cp $DK_PROFILE/config.diff .config
           echo "CONFIG_CCACHE_DIR=\"/ghcache\"" >> .config
           cp -r "$DK_PROFILE/files/" .
@@ -147,6 +152,7 @@ jobs:
           fi
         '
         KEY=$(docker_exec DK python3 /cache-scripts/cache.py key "$DK_OPENWRT" /tcarchive "$BUILDER_FINGERPRINT")
+        [[ "$KEY" =~ ^[0-9a-f]{64}$ ]]
         echo "key=${{ env.TC_PREFIX }}$KEY" >> "$GITHUB_OUTPUT"
     - name: Restore toolchain cache
       id: tc
@@ -229,13 +235,14 @@ jobs:
 
     - name: Compile firmware
       env:
+        TC_KEY: ${{ steps.inputs.outputs.key }}
         BOOTSTRAP_KEY: ${{ steps.tb_inputs.outputs.key }}
         BOOTSTRAP_RECHECK: ${{ steps.tc_restore.outputs.hit != 'true' }}
         BOOTSTRAP_SAVE: ${{ steps.tb_restore.outputs.poisoned != 'true' && steps.tc_restore.outputs.hit != 'true' && steps.tb_restore.outputs.hit != 'true' }}
       run: |
         # Variables expand inside the container, not on the runner.
         # shellcheck disable=SC2016
-        docker_exec DK env BOOTSTRAP_KEY="${BOOTSTRAP_KEY:-}" BOOTSTRAP_RECHECK="${BOOTSTRAP_RECHECK:-false}" BOOTSTRAP_SAVE="${BOOTSTRAP_SAVE:-false}" bash -e -c '
+        docker_exec DK env TC_KEY="$TC_KEY" BOOTSTRAP_KEY="${BOOTSTRAP_KEY:-}" BOOTSTRAP_RECHECK="${BOOTSTRAP_RECHECK:-false}" BOOTSTRAP_SAVE="${BOOTSTRAP_SAVE:-false}" bash -e -c '
           cd $DK_OPENWRT
           export FORCE_UNSAFE_CONFIGURE=1 CCACHE_MAXSIZE=3G CCACHE_NOHASHDIR=true CCACHE_COMPILERCHECK=content
           CCACHE=staging_dir/host/bin/ccache
@@ -262,8 +269,27 @@ jobs:
           trap "$CCACHE -d /ghcache -sz ||:" EXIT
           started=$SECONDS
           status=0
-          make -j"$workers" || make -j1 V=s || status=$?
+          # Never reuse cgo objects across toolchain/config changes. Go owns eviction within a generation.
+          go_cache=/compiler/go-build
+          if ! grep -Fxq "${TC_KEY:?}" "$go_cache/toolchain" 2>/dev/null; then
+            rm -rf -- "$go_cache"
+            mkdir "$go_cache"
+            echo "$TC_KEY" > "$go_cache/toolchain"
+          fi
+          du -sh "$go_cache" || :
+          # Redirect only the outer quiet submake. Keep native progress on fd 8 and errors on fd 9.
+          timings=$(mktemp)
+          make -j"$workers" GO_BUILD_CACHE_DIR="$go_cache" \
+            --eval="\$(if \$(filter 0,\$(MAKELEVEL)),\$(eval override SILENT := >>$timings 2>/dev/null))" ||
+            make -j1 V=s GO_BUILD_CACHE_DIR="$go_cache" || status=$?
           printf "Build timing: world=%ss status=%s\n" "$((SECONDS - started))" "$status"
+          if grep -E "^time: (package|target|tools|toolchain)/[^#]+compile#[0-9.]+#[0-9.]+#[0-9.]+$" "$timings" > /build-record/timings.txt; then
+            LC_ALL=C sort -t "#" -k4,4nr /build-record/timings.txt | head -20
+          else
+            echo "::warning::Native compile timings unavailable."
+          fi
+          rm -f "$timings"
+          du -sh "$go_cache" || :
           exit "$status"
         '
 
@@ -473,7 +499,7 @@ jobs:
 
         - 上游源码：[ImmortalWrt master](https://github.com/immortalwrt/immortalwrt/tree/master)
         - 构建时间：${build_time}
-        - [首次免拆安装](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/install.md#first)：先下载并校验固件和 Windows x64 离线助手。引导文件已内置，仅适用标准 Mainline。尚未通过实机验收。
+        - [首次免拆安装](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/install.md#first)：先下载并校验固件和 Windows x64 离线助手。引导文件已内置，仅适用标准 Mainline。
         - [日常升级](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/install.md#upgrade)：在 LuCI 上传校验后的 \`squashfs-sysupgrade.bin\`。
 
         [预装应用](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#预装应用) · [默认设置](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#默认设置)

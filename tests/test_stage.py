@@ -155,6 +155,51 @@ class PublishTests(unittest.TestCase):
         sizes = {icon[6 + i * 16] or 256 for i in range(int.from_bytes(icon[4:6], 'little'))}
         self.assertTrue({16, 32, 48, 256} <= sizes)
 
+    def test_assistant_boot_boundaries(self):
+        source = Path('installer/Assistant/Tftp.cs').read_text()
+        boot = source.split('Task BootAsync(')[1]
+        self.assertNotIn('while (!lease.Ready)', boot)
+        self.assertIn('Socket.Select(', boot)
+        self.assertIn('session.Request(', boot)
+        self.assertIn('session.Reply(', boot)
+        self.assertIn('timeout.IsCancellationRequested && !token.IsCancellationRequested', source)
+        self.assertIn('file == Images.Second && last', source)
+        self.assertIn('Tftp.Transfer(', Path('installer/SelfTest/Program.cs').read_text())
+
+    def test_assistant_backup_boundaries(self):
+        source = Path('installer/Assistant/Wizard.xaml.cs').read_text()
+        run = source.split('async void Run(')[1].split('void OpenBackup(')[0]
+        self.assertIn('Recovery.CheckFolder(target)', run.split('Tftp.BootAsync(')[0])
+        committed = run.split('await Recovery.Save(')[1].split('catch (')[0]
+        self.assertNotIn('ThrowIfCancellationRequested', committed)
+        self.assertNotIn('WaitAsync(token)', committed)
+        self.assertIn('catch (Recovery.Incompatible', run)
+        self.assertIn('await Published(link, saved, resume);', committed)
+        self.assertIn('return done.Task;', source)
+        recovery = Path('installer/Assistant/Recovery.cs').read_text()
+        probe = recovery.split('void CheckFolder(')[1].split('Task<string> SaveCritical(')[0]
+        for check in ('DriveType.Fixed', 'AvailableFreeSpace', 'FileMode.CreateNew', 'Flush(', 'Delete('):
+            self.assertIn(check, probe)
+        self.assertIn('CheckFolder(folder', recovery.split('Task<string> SaveCritical(')[1])
+        self.assertIn('Task<string> Save(HttpClient', recovery)
+        self.assertIn('await WaitPage(client, token);', recovery.split('Task<string> Save(HttpClient')[1])
+        self.assertIn('await Recovery.Save(client,', Path('installer/SelfTest/Program.cs').read_text())
+
+    def test_assistant_browser_fallback(self):
+        window = ET.parse('installer/Assistant/Wizard.xaml').getroot()
+        key = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
+        nodes = {e.get(key): e for e in window.iter() if key in e.attrib}
+        self.assertIn('InstallAddress', nodes)
+        self.assertIn(nodes['InstallAddress'], nodes['Session'].iter())
+        self.assertNotIn(nodes['InstallAddress'], nodes['Handoff'].iter())
+        self.assertTrue(nodes['InstallAddress'].tag.endswith('}TextBox'))
+        self.assertEqual(nodes['InstallAddress'].get('IsReadOnly'), 'True')
+        self.assertEqual(nodes['Manual'].get('Visibility'), 'Collapsed')
+        self.assertIn(nodes['InstallAddress'], nodes['Manual'].iter())
+        warnings = ''.join(nodes['Manual'].itertext())
+        for cue in ('尚未写入', '状态不明', '不要刷新', '重复提交'):
+            self.assertIn(cue, warnings)
+
     def test_stock_recovery_network(self):
         # Stock Reset checks the /16 lease and requests the first image at a fixed IP.
         guide = Path('docs/install.md').read_text()
@@ -200,7 +245,16 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Stop.Content = "完成";', handoff)
         self.assertIn('结束助手', wizard)
         self.assertIn('192.168.6.1', wizard)
-        self.assertIn('AvailableFreeSpace', wizard.split('void PickBackup(')[1].split('void Present(')[0])
+        self.assertIn('Recovery.CheckFolder(', wizard.split('void PickBackup(')[1].split('void Present(')[0])
+        self.assertIn('固件写入完成', handoff)
+        self.assertNotIn('「写入完成」', wizard)
+        stop = wizard.split('bool RequestStop()')[1].split('void Finish(')[0]
+        for text in (handoff, stop, guide.split('**写入报错或状态不明？**')[1]):
+            self.assertRegex(text, '写入结果未确认.*固件上传后.*亲眼看到设备自动重启')
+        self.assertIn('退出不代表写入成功', stop)
+        self.assertIn('MessageBoxResult.No', stop)
+        self.assertIn('从未开始写入', stop)
+        self.assertIn('不要刷新或重复提交', stop)
         self.assertIn('仅备份（已在恢复页）', guide)
         self.assertNotRegex(guide + wizard, '另存|仅结束备份|复制到另一块磁盘')
         self.assertIn('自动获取 IP 和 DNS', guide)

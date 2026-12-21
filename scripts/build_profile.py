@@ -18,11 +18,14 @@ def load(profile=None):
         raise ValueError('unsupported build system/device')
     if not re.fullmatch(r'[a-z0-9_]+/[a-z0-9_]+', data['target']):
         raise ValueError('invalid target')
-    if not data['images'] or len(set(data['images'])) != len(data['images']):
-        raise ValueError('missing or duplicate release images')
-    for name in data['images']:
-        if Path(name).name != name or not name.startswith(data['system'] + '-'):
-            raise ValueError('invalid release image name')
-    if set(data['cache_prefix']) != {'tc', 'cc', 'dl'} or any(not v for v in data['cache_prefix'].values()):
+    prefixes = data['cache_prefix']
+    if (set(prefixes) != {'tb', 'tc', 'cc', 'dl'} or len(set(prefixes.values())) != len(prefixes)
+            or any(not re.fullmatch(kind + r'-v[0-9]+-immortalwrt[.-]', prefix)
+                   for kind, prefix in prefixes.items())):
         raise ValueError('incomplete cache namespaces')
     return data
+
+
+if __name__ == '__main__':
+    for kind, prefix in load(Path(__file__).resolve().parents[1] / 'user/default')['cache_prefix'].items():
+        print(f'{kind.upper()}_PREFIX={prefix}')

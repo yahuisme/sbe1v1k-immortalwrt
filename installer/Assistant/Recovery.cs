@@ -12,6 +12,7 @@ internal static class Recovery
 {
     const string Address = "172.16.252.1";
     public const string Home = "http://" + Address + "/";
+    internal sealed class Incompatible(string message, Exception? cause = null) : Exception(message, cause) { }
 
     public static bool IsPage(string html) =>
         html.Contains("SBE1V1K 恢复中心", StringComparison.Ordinal) &&
@@ -20,7 +21,7 @@ internal static class Recovery
         html.Contains("id=\"firmware-actions\"", StringComparison.Ordinal) &&
         html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
 
-    public static void CheckProfile(string json)
+    public static string CheckProfile(string json)
     {
         using var doc = JsonDocument.Parse(json);
         var data = doc.RootElement;
@@ -30,6 +31,7 @@ internal static class Recovery
             data.GetProperty("uboot_part").GetString() != "0#rsvd_2" ||
             data.GetProperty("firmware_locked").GetInt32() != 0)
             throw new InvalidDataException("不是受支持的 Mainline 恢复环境，停止安装。");
+        return json;
     }
 
     static HttpClient Client(Link link) => new(new SocketsHttpHandler
@@ -54,6 +56,7 @@ internal static class Recovery
     static async Task<string> Read(HttpClient client, string path, CancellationToken token)
     {
         using var response = await client.GetAsync(path, token);
+        if (response.StatusCode == HttpStatusCode.NotFound) throw new Incompatible($"恢复页缺少 {path}。");
         if (response.StatusCode != HttpStatusCode.OK) throw new InvalidDataException($"{path} HTTP {(int)response.StatusCode}");
         return await response.Content.ReadAsStringAsync(token);
     }
@@ -67,7 +70,7 @@ internal static class Recovery
             try
             {
                 string html = await Read(client, "/", probe.Token);
-                if (!IsPage(html)) throw new InvalidDataException("未识别到 SBE1V1K 中文恢复页，已停止。");
+                if (!IsPage(html)) throw new Incompatible("未识别到 SBE1V1K 中文恢复页。");
                 return;
             }
             catch (HttpRequestException) { }
@@ -79,11 +82,17 @@ internal static class Recovery
     public static async Task<string> Save(Link link, string folder, Action<string> log, Action pageReady,
         Action<int, int> progress, CancellationToken token)
     {
-        log("正在识别 " + Home);
         using var client = Client(link);
+        return await Save(client, folder, log, pageReady, progress, token);
+    }
+
+    internal static async Task<string> Save(HttpClient client, string folder, Action<string> log, Action pageReady,
+        Action<int, int> progress, CancellationToken token)
+    {
+        log("正在识别 " + Home);
         await WaitPage(client, token);
         pageReady();
-        log("已识别中文恢复页，请松开 Reset。");
+        log("已识别中文恢复页。");
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(TimeSpan.FromMinutes(15));
         string saved = await SaveCritical(client, folder, log, lifetime.Token, progress);
@@ -91,17 +100,50 @@ internal static class Recovery
         return saved;
     }
 
+    internal static void CheckFolder(string folder, long required = 256L << 20)
+    {
+        if (!Path.IsPathFullyQualified(folder) || folder[1] != ':')
+            throw new IOException("请选择现有的本地固定磁盘目录。");
+        var drive = new DriveInfo(folder);
+        if (drive.DriveType != DriveType.Fixed) throw new IOException("请选择本地固定磁盘。");
+        if (!Directory.Exists(folder)) throw new IOException("目录不存在或无法访问。");
+        // DriveInfo reports the drive root, not a mounted volume or a redirected directory.
+        for (var dir = new DirectoryInfo(folder); dir != null; dir = dir.Parent)
+            if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("请选择非链接、不同步的本地目录。");
+        if (drive.AvailableFreeSpace < required)
+            throw new IOException($"磁盘空间不足，请预留至少 {Math.Ceiling(required / 1048576d)} MiB。");
+
+        string probe = Path.Combine(folder, $".sbe1v1k-{Guid.NewGuid():N}.tmp");
+        var file = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (file)
+            {
+                file.WriteByte(1);
+                file.Flush(flushToDisk: true);
+            }
+        }
+        finally { File.Delete(probe); }
+    }
+
     internal static async Task<string> SaveCritical(HttpClient client, string folder, Action<string> log,
         CancellationToken token, Action<int, int>? progress = null)
     {
-        string about = await Read(client, "/about", token);
-        CheckProfile(about);
+        static T Validate<T>(string data, Func<string, T> parse)
+        {
+            try { return parse(data); }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException or InvalidOperationException
+                or KeyNotFoundException or FormatException)
+            {
+                throw new Incompatible("恢复环境或分区表未通过 Mainline 校验。", ex);
+            }
+        }
+        string about = Validate(await Read(client, "/about", token), CheckProfile);
         string json = await Read(client, "/partitions", token);
-        var layout = Layout.Parse(json);
-        var drive = new DriveInfo(folder);
-        long required = layout.TotalBytes + (64L << 20);
-        if (drive.DriveType != DriveType.Fixed || drive.AvailableFreeSpace < required)
-            throw new IOException($"请在本地固定磁盘预留至少 {Math.Ceiling(required / 1048576d)} MiB。");
+        var layout = Validate(json, Layout.Parse);
+        token.ThrowIfCancellationRequested();
+        CheckFolder(folder, Math.Max(256L << 20, layout.TotalBytes + (64L << 20)));
 
         string final = Path.Combine(folder, $"SBE1V1K-Critical-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
         string temp = Directory.CreateDirectory(final + ".partial").FullName;

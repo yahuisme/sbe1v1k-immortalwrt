@@ -249,7 +249,7 @@
       </DockPanel>
      </Border>
      <TextBlock Style="{StaticResource Note}">只备份关键分区，不能完整恢复原厂系统。</TextBlock>
-     <TextBlock Style="{StaticResource Note}">首次引导前请断电。按提示操作两次 Reset，助手只备份，不刷写。</TextBlock>
+     <TextBlock x:Name="BootHint" Style="{StaticResource Note}">首次引导前请断电。按提示操作两次 Reset，助手只备份，不刷写。</TextBlock>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
      <Button x:Name="Resume" Click="Run" Style="{StaticResource Plain}" IsEnabled="False">仅备份（已在恢复页）</Button>
     </StackPanel>
@@ -271,7 +271,7 @@
        </Style>
       </ProgressBar.Style>
      </ProgressBar>
-     <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="13"/>
+     <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="14" AutomationProperties.LiveSetting="Polite"/>
      <StackPanel x:Name="Handoff" Visibility="Collapsed">
       <Border x:Name="InstallHint" Background="{StaticResource Soft}" CornerRadius="14" Padding="16" Margin="0,16,0,0">
        <StackPanel>
@@ -281,6 +281,12 @@
       </Border>
       <Button x:Name="Open" Click="OpenPage" Style="{StaticResource Primary}" Visibility="Collapsed" IsEnabled="False">继续首次安装</Button>
       <Button x:Name="ShowBackup" Style="{StaticResource Plain}" Click="OpenBackup" Margin="0,8,0,0">打开备份文件夹</Button>
+     </StackPanel>
+     <StackPanel x:Name="Manual" Visibility="Collapsed" Margin="0,16,0,0">
+      <TextBlock Style="{StaticResource Note}">页面未打开且确认尚未写入时，才可复制此地址打开：</TextBlock>
+      <TextBox x:Name="InstallAddress" IsReadOnly="True" TextAlignment="Center" FontSize="17" Margin="0,4,0,8"
+               Foreground="{StaticResource Accent}" AutomationProperties.Name="首次安装地址"/>
+      <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">写入中或状态不明时，保持供电和连接，不要刷新、重启或重复提交。</TextBlock>
      </StackPanel>
      <Button x:Name="Stop" Click="Finish" Margin="0,8,0,0" Style="{StaticResource Plain}" IsEnabled="False">停止</Button>
     </StackPanel>

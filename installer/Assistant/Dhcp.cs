@@ -7,10 +7,21 @@ internal sealed class Dhcp
 {
     byte[]? mac, xid;
     public bool Ready { get; private set; }
+    public bool Started { get; private set; }
+
+    // Called only for datagrams from the leased address on the selected interface.
+    public string? Request(ReadOnlySpan<byte> packet)
+    {
+        if (!Ready) return null;
+        string? file = Tftp.ReadRequest(packet);
+        if (!Started && file != Images.First) return null;
+        Started = true;
+        return file;
+    }
 
     public byte[]? Reply(ReadOnlySpan<byte> p)
     {
-        if (p.Length is < 244 or > 1472 || p[0] != 1 || p[1] != 1 || p[2] != 6 || p[3] != 0 ||
+        if (Started || p.Length is < 244 or > 1472 || p[0] != 1 || p[1] != 1 || p[2] != 6 || p[3] != 0 ||
             p[12..28].IndexOfAnyExcept((byte)0) >= 0 || (p[28] & 1) != 0 ||
             p[28..34].IndexOfAnyExcept((byte)0) < 0 || (mac != null && !p[28..34].SequenceEqual(mac)) ||
             !p[236..240].SequenceEqual(new byte[] { 99, 130, 83, 99 })) return null;
@@ -48,6 +59,7 @@ internal sealed class Dhcp
         if (!end || type == 0) return null;
         if (type == 1)
         {
+            Ready = false;
             mac = p[28..34].ToArray();
             xid = p[4..8].ToArray();
         }
