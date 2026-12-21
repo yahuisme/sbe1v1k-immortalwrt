@@ -277,10 +277,24 @@ async function main() {
   m.posts[0].emit('load');
   await flush();
   assert.equal(m.context.location.hash, '#layout', 'firmware result cannot complete installation');
+  // Lose only the partition read between the two writes. Never reuse the pre-install map.
+  const fetch = m.context.fetch;
+  m.context.fetch = async url => url === '/partitions' ? {ok: false} : fetch(url);
   m.status.reboot = 0;
   m.timers[500]();
   await flush();
-  await m.timers[1000]();
+  assert.equal(m.context.location.hash, '#firmware');
+  assert.equal(m.get('choose-button').disabled, true);
+  assert.match(m.get('status-message').textContent, /核实.*不要重启/);
+  m.get('upload-button').emit('click');
+  assert.equal(m.posts.length, 1);
+  m.context.fetch = fetch;
+  const beforeRetry = m.reads.length;
+  await Promise.all([m.timers[1000](), m.timers[1000]()]);
+  assert.deepEqual(m.reads.slice(beforeRetry), ['/partitions', '/about'], 'retry only missing checks, once');
+  assert.equal(m.get('choose-button').disabled, false);
+  assert.equal(m.get('upload-button').disabled, true);
+  assert.equal(m.posts.length, 1, 'read recovery must not repeat or start a write');
   assert.match(m.get('status-message').textContent, /Web U-Boot 已安装.*不要重启/);
   m.info.firmware_locked = 1;
   const reads = m.reads.length;

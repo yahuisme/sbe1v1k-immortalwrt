@@ -1368,7 +1368,7 @@
 +function finishFirmware(){
 +  document.getElementById("view-title").textContent="固件写入完成";
 +  document.getElementById("view-copy").textContent="设备自动重启后，"+
-+    (firstInstall?"在助手中点「完成」，":"")+"将电脑改为自动获取 IP 和 DNS，再访问 http://192.168.6.1/。";
++    (firstInstall?"如助手仍在运行，点「完成」。然后":"")+"将电脑改为自动获取 IP 和 DNS，再访问 http://192.168.6.1/。";
 +  setState("已完成","success","写入完成，等待设备自动重启。请保持供电，不要手动重启。");
 +}
 +
@@ -1418,7 +1418,7 @@
 -        setBusy(false);
 -        return;
 -      }
-@@ -1464,12 +1133,9 @@
+@@ -1464,12 +1133,8 @@
 -      if(data.reboot)startCountdown(3);
 -      else{
 -        if(activeView==="layout"){
@@ -1436,11 +1436,10 @@
 +        firmwareLocked=true;
 +        partitionsLoaded=false;
 +        setState("核对中","working","正在重新核对分区和写入锁，请勿重启。");
-+        await loadPartitions();
 +        await refreshAbout();
 +        profiles.firmware.eyebrow="首次安装 · 第 2 步，共 2 步";
 +        profiles.firmware.copy="Web U-Boot 已安装。刷完固件前请勿断电或手动重启。";
-@@ -1477,10 +1143,6 @@
+@@ -1477,10 +1142,6 @@
 -      }
 -    }else if(data.error){
 -      if(restoreInProgress)failRestore("Failed","Partition restore failed. Review the serial console before retrying.");
@@ -1457,7 +1456,7 @@
 +      }else finishFirmware();
 +    }else if(data.ok||!uploadStarted){
 +      setState("等待设备","working","正在等待本次操作的确认，请勿断电、刷新或重复提交。");
-@@ -1488 +1150,6 @@
+@@ -1488 +1149,6 @@
 -  }catch(error){}
 +  }catch(error){
 +    if(epoch===pollEpoch&&pollOutcome===0)
@@ -1465,31 +1464,31 @@
 +  }finally{
 +    readingStatus=false;
 +  }
-@@ -1495 +1162 @@
+@@ -1495 +1161 @@
 -  setTimeout(function(){pollStatus(epoch)},100);
 +  pollStatus(epoch);
-@@ -1499 +1166 @@
+@@ -1499 +1165 @@
 -  if(uploadStarted||pollOutcome!==0)return;
 +  if(!busy||!canUpload()||uploadStarted||pollOutcome!==0)return;
-@@ -1504 +1171 @@
+@@ -1504 +1170 @@
 -    if(!event.lengthComputable||event.total<=0)return;
 +    if(pollOutcome!==0||!event.lengthComputable||event.total<=0)return;
-@@ -1508 +1175 @@
+@@ -1508 +1174 @@
 -    if(!complete)setState("Streaming","working","Writing upload data directly to eMMC.");
 +    if(!complete)setState("传输中","working","正在上传固件，请勿断电或拔线。");
-@@ -1510,0 +1178 @@
+@@ -1510,0 +1177 @@
 +    if(pollOutcome!==0)return;
-@@ -1512,5 +1180 @@
+@@ -1512,5 +1179 @@
 -      operationFailed=true;
 -      pollOutcome=-1;
 -      stopPolling();
 -      setState("Rejected","error","The server rejected the operation. Review the serial console.");
 -      setBusy(false);
 +      failOperation("已拒绝","设备拒绝写入，请查看串口日志。");
-@@ -1520 +1184 @@
+@@ -1520 +1183 @@
 -    setState("Finalizing","working","Upload complete. Waiting for the recovery status.");
 +    setState("等待结果","working","上传完成，等待设备确认写入结果。");
-@@ -1524,5 +1188,2 @@
+@@ -1524,5 +1187,2 @@
 -    operationFailed=true;
 -    pollOutcome=-1;
 -    stopPolling();
@@ -1497,10 +1496,10 @@
 -    setBusy(false);
 +    if(pollOutcome!==0)return;
 +    failOperation("连接异常","上传中断，设备可能无法启动。");
-@@ -1530 +1191 @@
+@@ -1530 +1190 @@
 -  xhr.open("POST","/upload/"+activeView+"?format="+selectedUploadFormat+selectedProfileQuery(),true);
 +  xhr.open("POST","/upload/firmware?format=tar"+selectedProfileQuery(),true);
-@@ -1536,8 +1197 @@
+@@ -1536,8 +1196 @@
 -  if(!selectedFile||fileError()||activeView==="layout")return;
 -  selectedUploadFormat=activeView==="firmware"&&selectedFileFormat==="tar"?"tar":"raw";
 -  selectedUploadProfile=selectedUploadFormat==="tar"?effectiveTarLayout():"";
@@ -1510,44 +1509,44 @@
 -    return;
 -  }
 +  if(busy||!canUpload())return;
-@@ -1545 +1199 @@
+@@ -1545 +1198 @@
 -  resetProgress("Preparing destructive upload.");
 +  resetProgress("正在准备刷入固件。");
-@@ -1548 +1202 @@
+@@ -1548 +1201 @@
 -  setState("Preparing","working","Requesting a complete target erase before upload.");
 +  setState("准备中","working","正在请求擦除目标分区，请勿断电。");
-@@ -1553,5 +1207 @@
+@@ -1553,5 +1206 @@
 -      operationFailed=true;
 -      pollOutcome=-1;
 -      stopPolling();
 -      setState("Rejected","error","The server rejected the erase request. Review the serial console.");
 -      setBusy(false);
 +      failOperation("已拒绝","设备拒绝擦除，请查看串口日志。");
-@@ -1560 +1210 @@
+@@ -1560 +1209 @@
 -    setState("Erasing","working","Target partitions are being erased. Do not disconnect power.");
 +    setState("擦除中","working","正在擦除目标分区，请勿断电。");
-@@ -1562 +1211,0 @@
+@@ -1562 +1210,0 @@
 -    pollStatus(pollEpoch);
-@@ -1565,5 +1214 @@
+@@ -1565,5 +1213 @@
 -    operationFailed=true;
 -    pollOutcome=-1;
 -    stopPolling();
 -    setState("Network error","error","The erase request was interrupted before streaming began.");
 -    setBusy(false);
 +    failOperation("连接异常","擦除请求中断。");
-@@ -1571 +1216 @@
+@@ -1571 +1215 @@
 -  xhr.open("POST","/action/prepare/"+activeView+"?format="+selectedUploadFormat+selectedProfileQuery(),true);
 +  xhr.open("POST","/action/prepare/firmware?format=tar"+selectedProfileQuery(),true);
-@@ -1577 +1222 @@
+@@ -1577 +1221 @@
 -  if(repartitionButton.disabled||busy)return;
 +  if(!canMigrate())return;
-@@ -1579 +1224 @@
+@@ -1579 +1223 @@
 -  resetProgress("Submitting factory migration request.");
 +  resetProgress("正在提交引导安装请求。");
-@@ -1582 +1227 @@
+@@ -1582 +1226 @@
 -  setState("Preparing","working","Verifying the factory eMMC layout.");
 +  setState("准备中","working","正在核对原厂 eMMC 布局。");
-@@ -1586,6 +1231,2 @@
+@@ -1586,6 +1230,2 @@
 -    if(xhr.status<200||xhr.status>=300){
 -      operationFailed=true;
 -      pollOutcome=-1;
@@ -1556,57 +1555,57 @@
 -      setBusy(false);
 +    if(requestRejected(xhr)){
 +      failOperation("已拒绝","设备拒绝安装引导，请查看串口日志。");
-@@ -1594,2 +1235,2 @@
+@@ -1594,2 +1234,2 @@
 -    setState("Finalizing","working","Migration request complete. Waiting for status.");
 -    pollStatus(pollEpoch);
 +    setState("等待结果","working","引导安装请求已提交，等待设备确认。");
 +    startPolling();
-@@ -1598,5 +1239 @@
+@@ -1598,5 +1238 @@
 -    operationFailed=true;
 -    pollOutcome=-1;
 -    stopPolling();
 -    setState("Network error","error","Migration request was interrupted. Review the serial console.");
 -    setBusy(false);
 +    failOperation("连接异常","引导安装请求中断，请查看串口日志。");
-@@ -1604 +1241 @@
+@@ -1604 +1240 @@
 -  xhr.open("POST","/action/repartition?layout="+layoutSelect.value,true);
 +  xhr.open("POST","/action/repartition?layout=mainline",true);
-@@ -1607 +1243,0 @@
+@@ -1607 +1242,0 @@
 -  startPolling();
-@@ -1619,2 +1255,2 @@
+@@ -1619,2 +1254,2 @@
 -  setState("Downloading","working","The raw partition stream has started. Keep this recovery page open.");
 -  backupHelp.textContent="Streaming "+(part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name)+" to the browser.";
 +  setState("已请求","working","已请求下载分区，请保持页面打开。");
 +  backupHelp.textContent="已请求下载 "+(part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name)+"，请在浏览器中确认下载完成后再继续。";
-@@ -1632,2 +1268,2 @@
+@@ -1632,2 +1267,2 @@
 -  setState("Downloading","working","The full eMMC partition archive has started.");
 -  backupHelp.textContent="Streaming boot0, boot1 and all GPT partitions to one tar archive.";
 +  setState("已请求","working","已请求下载全部分区。");
 +  backupHelp.textContent="已请求全部分区的 tar 归档，请在浏览器中确认下载完成后再继续。";
-@@ -1643,2 +1279,2 @@
+@@ -1643,2 +1278,2 @@
 -chooseButton.addEventListener("click",function(){if(!busy)fileInput.click()});
 -fileInput.addEventListener("change",function(){selectedFile=this.files[0]||null;inspectSelectedFile()});
 +chooseButton.addEventListener("click",function(){if(canSelectFile())fileInput.click()});
 +fileInput.addEventListener("change",function(){return inspectSelectedFile(this.files[0]||null)});
-@@ -1645,0 +1282 @@
+@@ -1645,0 +1281 @@
 +  if(busy||!imageLayoutIsAmbiguous())return;
-@@ -1652 +1289 @@
+@@ -1652 +1288 @@
 -  if(!busy&&activeView!=="layout"&&activeView!=="backup")filePicker.classList.add("dragover");
 +  if(canSelectFile())filePicker.classList.add("dragover");
-@@ -1658 +1295 @@
+@@ -1658 +1294 @@
 -  if(busy||activeView==="layout"||activeView==="backup")return;
 +  if(!canSelectFile())return;
-@@ -1660 +1297 @@
+@@ -1660 +1296 @@
 -  if(files&&files[0]){selectedFile=files[0];inspectSelectedFile()}
 +  if(files&&files[0])inspectSelectedFile(files[0]);
-@@ -1663 +1300 @@
+@@ -1663 +1299 @@
 -confirmInput.addEventListener("input",validateConfirmation);
 +confirmInput.addEventListener("change",validateConfirmation);
-@@ -1665,2 +1302 @@
+@@ -1665,2 +1301 @@
 -layoutSelect.addEventListener("change",updateLayoutSelection);
 -partitionSelect.addEventListener("change",function(){clearRestoreFile();updateBackupSelection()});
 +partitionSelect.addEventListener("change",updateBackupSelection);
-@@ -1669,17 +1304,0 @@
+@@ -1669,17 +1303,0 @@
 -restoreChooseButton.addEventListener("click",function(){if(!busy)restoreFileInput.click()});
 -restoreFileInput.addEventListener("change",function(){restoreFile=this.files[0]||null;restoreConfirmInput.value="";updateRestoreControls()});
 -restoreConfirmInput.addEventListener("input",updateRestoreControls);
@@ -1624,11 +1623,11 @@
 -  var files=event.dataTransfer&&event.dataTransfer.files;
 -  if(files&&files[0]){restoreFile=files[0];restoreFileInput.value="";restoreConfirmInput.value="";updateRestoreControls()}
 -});
-@@ -1687 +1306,2 @@
+@@ -1687 +1305,2 @@
 -  if(!busy)return;
 +  if(!busy&&!migrated)return;
 +  if(uploadStarted&&pollOutcome===1)return;
-@@ -1696,2 +1316,6 @@
+@@ -1696,2 +1315,6 @@
 -var aboutInitialized=false;
 -async function refreshAbout(initial){
 +var readingAbout=null;
@@ -1637,7 +1636,10 @@
 +  if(readingAbout===epoch)return;
 +  readingAbout=epoch;
 +  var data=null;
-@@ -1700,3 +1324,5 @@
+@@ -1698,0 +1322,2 @@
++    // Retry missing reads, never a write or a mismatched partition map.
++    if(!partitionsLoaded)await loadPartitions();
+@@ -1700,3 +1325,5 @@
 -    var data=await response.json();
 -    if(!data||!data.u_boot)return;
 -    var wasUnlocked=qwrtUnlocked;
@@ -1646,7 +1648,7 @@
 +  if(epoch!==pollEpoch)return;
 +  readingAbout=null;
 +  if(data&&data.u_boot){
-@@ -1705,7 +1331,2 @@
+@@ -1705,7 +1332,2 @@
 -    configureActiveLayout(data.layout,Number(data.kernel_pad),Number(data.firmware_max),Boolean(data.firmware_locked),Boolean(data.qwrt_unlocked));
 -    if((initial||(!wasUnlocked&&qwrtUnlocked&&data.layout==="qwrt"))&&
 -       layoutProfiles[data.layout]&&
@@ -1656,7 +1658,7 @@
 -  }catch(error){}
 +  }else data=null;
 +  configureActiveLayout(data);
-@@ -1716,5 +1337,5 @@
+@@ -1716,5 +1338,4 @@
 -  setView(profiles[requested]?requested:"firmware");
 -  loadPartitions();
 -  await refreshAbout(true);
@@ -1664,6 +1666,5 @@
 -  setInterval(function(){if(!busy)refreshAbout(false)},1000);
 +  showMainline();
 +  setView(Object.prototype.hasOwnProperty.call(profiles,requested)?requested:"firmware");
-+  await loadPartitions();
 +  await refreshAbout();
 +  setInterval(function(){if(!busy)return refreshAbout()},1000);
