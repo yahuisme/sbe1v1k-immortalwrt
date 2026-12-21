@@ -75,6 +75,9 @@ payload = Path('u-boot.bin').read_bytes()
 html = (src / 'index.html').read_bytes()
 # Verify the compiled network settings independently of the HTML address.
 code = payload.replace(html, b'')
+for marker in (b'Reset: hold during green blink (5s)', b'bootdelay=3\0',
+               b'button_cmd_0_name=reset\0', b'button_cmd_0=http_recovery\0'):
+    expect(marker in code, 'Reset window: ' + marker.decode())
 for address in (b'172.16.252.1', b'255.255.0.0', b'172.16.252.252', b'172.16.255.255'):
     expect(address + b'\0' in code, 'recovery network: ' + address.decode())
 expect('SBE1V1K 恢复中心'.encode() in html and b'172.16.252.1' in html and html in payload, 'recovery page')

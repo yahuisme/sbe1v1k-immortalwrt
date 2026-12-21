@@ -167,6 +167,16 @@ class PublishTests(unittest.TestCase):
                            ('DHCP_CLIENT_IPADDR', '172.16.252.252'), ('DHCP_BROADCAST_IPADDR', '172.16.255.255')]:
             self.assertIn(['#define', 'RECOVERY_' + key, f'"{value}"'], [line.split() for line in additions])
 
+    def test_recovery_cues(self):
+        guide = Path('docs/install.md').read_text()
+        self.assertIn('暂时关闭 Wi-Fi、VPN 和虚拟网卡，手动设置有线网卡的 IPv4：', guide)
+        self.assertNotIn('ncpa.cpl', guide)
+        first, recovery = guide.split('## 网页恢复 · Web U-Boot')
+        self.assertIn('立即再次按住 Reset', first)
+        self.assertNotIn('二阶段', recovery)
+        for cue in ('不要按住 Reset 上电', '绿灯', '5 秒', '彩色', '松开 Reset', '旧版', '不会更新'):
+            self.assertIn(cue, recovery)
+
     def test_staging(self):
         payload = {name: b'payload:' + name.encode() for name in boot_bundle.FILES}
         with tempfile.TemporaryDirectory() as tmp:

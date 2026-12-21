@@ -17,6 +17,75 @@
 -#define RECOVERY_DHCP_BROADCAST_IPADDR   "192.168.255.255"
 +#define RECOVERY_DHCP_CLIENT_IPADDR      "172.16.252.252"
 +#define RECOVERY_DHCP_BROADCAST_IPADDR   "172.16.255.255"
+@@ -850 +850,44 @@
++/* The board maps PWM 1 to green. Leave the fan (PWM 3) alone. */
++bool sbe1v1k_reset_pressed(struct udevice *btn)
++{
++	struct recovery_status_led_ctrl leds;
++	struct recovery_status_pwm_led *green = NULL;
++	ulong start, elapsed;
++	ulong phase = ~0UL;
++	int i;
++	bool pressed = false;
++
++	if (!recovery_board_is_sbe1v1k())
++		return button_get_state(btn) == BUTTON_ON;
++
++	if (!recovery_status_led_init(&leds)) {
++		for (i = 0; i < leds.pwm_count; i++) {
++			if (leds.pwm_leds[i].channel == 1)
++				green = &leds.pwm_leds[i];
++		}
++	}
++
++	puts("Reset: hold during green blink (5s) for HTTP recovery\n");
++	start = get_timer(0);
++	while ((elapsed = get_timer(start)) < 5000) {
++		recovery_watchdog_poll();
++		if (green && phase != elapsed / 250) {
++			phase = elapsed / 250;
++			pwm_set_config(green->pwm, green->channel, green->period_ns,
++				       phase % 2 ? 0 : green->period_ns / 2);
++		}
++		/* Also accept a hold begun during the assistant's TFTP transfer. */
++		if (button_get_state(btn) == BUTTON_ON) {
++			mdelay(60);
++			if (button_get_state(btn) == BUTTON_ON) {
++				pressed = true;
++				break;
++			}
++		}
++		mdelay(10);
++	}
++	recovery_status_led_release(&leds);
++	return pressed;
++}
++
+ static u32 recovery_status_led_breath_fp(ulong elapsed)
+--- a/common/button_cmd.c
++++ b/common/button_cmd.c
+@@ -11 +11,4 @@
+-#include <stdio.h>
++#include <stdio.h>
++#include <linux/string.h>
++
++bool sbe1v1k_reset_pressed(struct udevice *btn);
+@@ -50 +53,4 @@
+-	cmd->pressed = button_get_state(btn) == BUTTON_ON;
++	if (!strcmp(cmd->btn_name, "reset"))
++		cmd->pressed = sbe1v1k_reset_pressed(btn);
++	else
++		cmd->pressed = button_get_state(btn) == BUTTON_ON;
+--- a/board/qualcomm/sbe1v1k-chainloader/sbe1v1k-chainloader.env
++++ b/board/qualcomm/sbe1v1k-chainloader/sbe1v1k-chainloader.env
+@@ -4 +4 @@
+-bootdelay=8
++bootdelay=3
+--- a/configs/sbe1v1k_chainloader_defconfig
++++ b/configs/sbe1v1k_chainloader_defconfig
+@@ -25 +25 @@
+-CONFIG_BOOTDELAY=8
++CONFIG_BOOTDELAY=3
 --- a/lib/lwip/httpd/htdocs/index.html
 +++ b/lib/lwip/httpd/htdocs/index.html
 @@ -2 +2 @@
