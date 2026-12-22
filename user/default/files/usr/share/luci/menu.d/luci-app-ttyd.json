@@ -1,7 +1,7 @@
 {
 	"admin/services/ttyd": {
 		"title": "Terminal",
-		"order": 89,
+		"order": 11,
 		"action": {
 			"type": "firstchild"
 		},

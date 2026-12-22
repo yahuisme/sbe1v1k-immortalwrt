@@ -25,7 +25,7 @@ class Integration(unittest.TestCase):
         self.assertIn('CONFIG_PACKAGE_sing-box=n', profile)
         self.assertNotIn('airoha', '\n'.join(profile))
         menu = json.loads((PROFILE / 'files/usr/share/luci/menu.d/luci-app-ttyd.json').read_text())
-        self.assertEqual(menu['admin/services/ttyd']['order'], 89)
+        self.assertEqual(menu['admin/services/ttyd']['order'], 11)
         self.assertEqual(menu['admin/services/ttyd/ttyd']['action']['path'], 'ttyd/term')
         flow = (ROOT / '.github/workflows/SBE1V1K.yaml').read_text()
         sequence = ['feeds install -a', '/cache-scripts/packages.sh', '/cache-scripts/drivers.py',
