@@ -3,6 +3,7 @@
 # Adapted from yahuisme/mx4200-immortalwrt scripts/packages.sh.
 set -euo pipefail
 
+curl_patch=$(realpath "$(dirname "$0")/curl-variant-deps.patch")
 cd "$1"
 test -d package
 url=https://github.com/yahuisme/packages.git
@@ -17,7 +18,11 @@ recipes=(luci-app-homeproxy sing-box-tiny luci-app-sbe1v1k-fancontrol luci-app-w
 for name in "${recipes[@]}"; do
     test -s "$stage/packages/$name/Makefile" || { echo "ERROR: missing $name/Makefile" >&2; exit 1; }
 done
-# The official sing-box recipe defines both providers. Keep the backing feeds intact.
+# As on W1700K, don't build the fixed GnuTLS dependencies for OpenSSL curl.
+if ! git apply --reverse --check --quiet "$curl_patch"; then
+    git apply "$curl_patch"
+fi
+# Remove only the links for the recipes replaced below.
 if [[ -e package/sing-box || -L package/sing-box ]]; then
     echo "Unexpected package/sing-box recipe" >&2
     exit 1

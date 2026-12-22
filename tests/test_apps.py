@@ -58,6 +58,19 @@ class Integration(unittest.TestCase):
             feed = root / 'feed'
             official = root / 'package/feeds/official'
             official.mkdir(parents=True)
+            curl = root / 'feeds/packages/net/curl/Makefile'
+            curl.parent.mkdir(parents=True)
+            original = '''define Package/libcurl-gnutls
+  $(call Package/curl/Default)
+  SECTION:=libs
+  CATEGORY:=Libraries
+  DEPENDS:=+libgnutls +libidn2 +zlib
+  TITLE+= library (GnuTLS)
+  ABI_VERSION:=$(PKG_ABI_VERSION)
+  VARIANT:=gnutls
+endef
+'''
+            curl.write_text(original)
             for name in (*RECIPES, 'sing-box', 'ttyd'):
                 (official / name).symlink_to(root / 'original' / name)
             for name in (*RECIPES, 'luci-app-airoha-npu'):
@@ -89,6 +102,8 @@ class Integration(unittest.TestCase):
                 stale.parent.mkdir(parents=True, exist_ok=True)
                 stale.touch()
                 install(True)
+                gated = ' '.join('+PACKAGE_libcurl-gnutls:' + dep for dep in ('libgnutls', 'libidn2', 'zlib'))
+                self.assertEqual(curl.read_text(), original.replace('+libgnutls +libidn2 +zlib', gated))
                 self.assertFalse(stale.exists())
                 self.assertEqual(record.read_text().strip().split('\t')[-1], git('rev-parse', 'HEAD'))
                 self.assertEqual(list(official.iterdir()), [official / 'ttyd'])
@@ -96,6 +111,11 @@ class Integration(unittest.TestCase):
                 for name in RECIPES:
                     self.assertEqual((root / 'package' / name / 'Makefile').read_bytes(),
                                      (feed / name / 'Makefile').read_bytes())
+            changed = original.replace('+zlib', '+other')
+            curl.write_text(changed)
+            install(False)
+            self.assertEqual(curl.read_text(), changed)
+            curl.write_text(original)
             (feed / RECIPES[0] / 'Makefile').write_text('bad')
             (feed / RECIPES[-1] / 'Makefile').unlink()
             git('commit', '-qam', 'incomplete')

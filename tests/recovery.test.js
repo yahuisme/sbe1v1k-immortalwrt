@@ -260,7 +260,8 @@ async function main() {
   assert.match(p.get('view-copy').textContent, /原厂.*安装 Web U-Boot.*直接.*恢复/);
   await p.select(process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image());
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
-  assert.match(p.visible('status-message').textContent, /格式.*布局.*完整性/);
+  assert.match(p.visible('warning-copy').textContent, /未验证.*完整性.*SHA-256/);
+  assert.ok(html.indexOf('id="warning-copy"') < html.indexOf('id="upload-button"'));
   assert.equal(p.posts.length, 0);
   p.get('upload-button').emit('click');
   const query = '?format=tar&profile=mainline&board=askey_sbe1v1k&pin=mainline';
@@ -369,6 +370,43 @@ async function main() {
     r.get('upload-button').emit('click');
     assert.equal(r.get('upload-button').disabled, true, JSON.stringify(change));
     assert.equal(r.posts.length, 0);
+  }
+  for (const first of [false, true]) {
+    const device = partitions();
+    const r = await page({}, device, first ? '#layout' : '#firmware');
+    if (first) {
+      r.get('confirm-input').checked = true;
+      r.get('confirm-input').emit('change');
+      r.get('repartition-button').emit('click');
+      Object.assign(r.status, {ok: 1, reboot: 0});
+      r.posts[0].emit('load');
+      await flush();
+    }
+    await r.select(image());
+    assert.match(r.visible('warning-copy').textContent, /未验证.*完整性.*SHA-256/);
+    const flash = r.get('upload-button');
+    assert.equal(flash.disabled, false);
+    const online = r.context.fetch;
+    const disconnect = async () => {
+      r.context.fetch = async url => url === '/about' ? {ok: false} : online(url);
+      await r.timers[1000]();
+      assert.equal(flash.disabled, true);
+      r.context.fetch = online;
+    };
+    await disconnect();
+    assert.equal(r.get('backup-all-button').disabled, true, 'stale backup list');
+    const before = r.reads.length;
+    device.find(row => row.name === 'rsvd_2').start++;
+    await r.timers[1000]();
+    assert.equal(flash.disabled, true, 'changed map after reconnect, first=' + first);
+    assert.deepEqual(r.reads.slice(before), ['/partitions', '/about']);
+    assert.match(r.get('device-layout').textContent, /分区表/);
+    await disconnect();
+    device.find(row => row.name === 'rsvd_2').start--;
+    await r.timers[1000]();
+    assert.equal(flash.disabled, true, 'confirmed mismatch must stay locked');
+    flash.emit('click');
+    assert.equal(r.posts.length, Number(first));
   }
   let scans = 0;
   const counts = partitions();

@@ -68,6 +68,10 @@ public partial class Wizard : Window
         if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Stale confirmation");
         Confirmed.IsChecked = true;
         SetFolder(AppContext.BaseDirectory);
+        SelectFolder("relative");
+        if (Output.Text.Length != 0 || EmptyPath.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled ||
+            !Notice.Text.Contains("目录不可用")) throw new InvalidOperationException("Stale backup destination");
+        SetFolder(AppContext.BaseDirectory);
         BeginSession(false);
         ReturnToSetup(valid, "下载失败", true, true);
         LayoutPage();
@@ -89,11 +93,12 @@ public partial class Wizard : Window
         if (Connection.Visibility != Visibility.Visible || Notice.Text.Contains("仅备份") || !Notice.Text.Contains("已停止"))
             throw new InvalidOperationException("Unsafe retry");
         BeginSession(false);
-        foreach (var cue in Enum.GetValues<Tftp.Cue>())
+        foreach (var (cue, expected) in new[] { (Tftp.Cue.Ready, "按住 Reset，接通电源"),
+                     (Tftp.Cue.FirstImage, "松开 Reset"), (Tftp.Cue.SecondImage, "立即再次按住 Reset") })
         {
             Prompt(cue);
             LayoutPage();
-            if (!Status.Text.Contains("Reset") || Open.IsEnabled) throw new InvalidOperationException("Missing Reset cue");
+            if (Status.Text != expected || Open.IsEnabled) throw new InvalidOperationException("Wrong Reset cue");
         }
         WaitingForPage(false);
         if (Status.Text != "立即再次按住 Reset" || !ProgressLabel.Text.Contains("链路"))
@@ -263,21 +268,30 @@ public partial class Wizard : Window
     void PickBackup(object sender, RoutedEventArgs e)
     {
         var picker = new OpenFolderDialog();
-        if (picker.ShowDialog(this) != true) return;
+        if (picker.ShowDialog(this) == true) SelectFolder(picker.FolderName);
+    }
+
+    void SelectFolder(string folder)
+    {
         try
         {
-            Recovery.CheckFolder(picker.FolderName);
-            SetFolder(picker.FolderName);
+            Recovery.CheckFolder(folder);
+            SetFolder(folder);
             Notify("");
         }
-        catch (Exception ex) { Notify("目录不可用：" + ex.Message); }
+        catch (Exception ex)
+        {
+            SetFolder("");
+            Notify("目录不可用，请重新选择：" + ex.Message);
+        }
     }
 
     void SetFolder(string folder)
     {
         Output.Text = folder;
-        EmptyPath.Visibility = Visibility.Collapsed;
-        Start.IsEnabled = Resume.IsEnabled = true;
+        bool selected = folder.Length != 0;
+        EmptyPath.Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
+        Start.IsEnabled = Resume.IsEnabled = selected;
     }
 
     void PreferBackup(bool retry)
@@ -450,6 +464,7 @@ public partial class Wizard : Window
         }
         catch (Exception ex)
         {
+            if (checkingFolder) SetFolder("");
             retry = checkingFolder || (atPage && ex is IOException or InvalidDataException
                 or UnauthorizedAccessException or System.Net.Http.HttpRequestException);
             message = (checkingFolder ? "目录不可用，请重新选择：" : "未完成：") + ex.Message;

@@ -6,7 +6,7 @@
 
 [下载固件](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [首次免拆安装](docs/install.md#first) · [日常升级](docs/install.md#upgrade) · [网页恢复](docs/install.md#recovery)
 
-首次安装使用同一版本的固件和刷机助手。日常升级和网页恢复只需固件。下载后可用 `SHA256SUMS` 核对文件完整性。
+首次安装使用同一版本的固件和刷机助手。日常升级和网页恢复只需固件。解压或刷入前，请用同一版本的 `SHA256SUMS` 核对下载文件。
 
 | 文件 | 用途 |
 | --- | --- |

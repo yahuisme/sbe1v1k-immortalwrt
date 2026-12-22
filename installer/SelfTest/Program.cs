@@ -81,7 +81,7 @@ Check(session.Reply(renewed)?[242] == 5 && session.Request(Rrq(Images.First)) ==
     session.Reply(renewed) == null && session.Reply(restart) == null &&
     session.Request(Rrq(Images.Second)) == Images.Second, "DHCP stops at first valid RRQ");
 
-foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "bad", "cancel", "success" })
+foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "bad", "cancel", "retry", "success" })
 {
     using var cancel = new CancellationTokenSource();
     string file = fault == "first" ? Images.First : Images.Second;
@@ -96,7 +96,8 @@ foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "b
         }
         attempts++;
         if (fault == "cancel" && attempts == 6) cancel.Cancel();
-        if (fault is "bad" or "error" or "success")
+        if (fault == "retry" && attempts == 1) return Task.FromResult<int?>(null);
+        if (fault is "bad" or "error" or "success" or "retry")
         {
             new byte[] { 0, (byte)(fault == "error" ? 5 : 4), 0, (byte)(fault == "bad" ? 1 : 2) }.CopyTo(buffer, 0);
             return Task.FromResult<int?>(4);
@@ -106,7 +107,8 @@ foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "b
     try
     {
         bool confirmed = await Tftp.Transfer(file, new byte[fault == "empty" ? 512 : 513], buffer, Exchange, cancel.Token);
-        Check(confirmed ? fault == "success" && attempts == 1 : (fault is "last" or "empty") && attempts == 6,
+        Check(confirmed ? (fault, attempts) is ("success", 1) or ("retry", 2)
+                        : (fault is "last" or "empty") && attempts == 6,
             "final block outcome: " + fault);
     }
     catch (IOException) when (fault is "first" or "middle" or "error" or "bad")

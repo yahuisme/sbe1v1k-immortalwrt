@@ -170,6 +170,9 @@ class PublishTests(unittest.TestCase):
         source = Path('installer/Assistant/Wizard.xaml.cs').read_text()
         run = source.split('async void Run(')[1].split('void OpenBackup(')[0]
         self.assertIn('Recovery.CheckFolder(target)', run.split('Tftp.BootAsync(')[0])
+        selection = source.split('void PickBackup(')[1].split('void PreferBackup(')[0]
+        self.assertIn('SetFolder("")', selection.split('catch (Exception ex)')[1])
+        self.assertIn('if (checkingFolder) SetFolder("");', run)
         committed = run.split('await Recovery.Save(')[1].split('catch (')[0]
         self.assertNotIn('ThrowIfCancellationRequested', committed)
         self.assertNotIn('WaitAsync(token)', committed)
