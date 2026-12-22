@@ -102,15 +102,21 @@ class PublishTests(unittest.TestCase):
         self.assertIn('$env:GITHUB_WORKSPACE/output', runs[prepare + 1])
         self.assertIn('CreateFromDirectory', runs[prepare + 2])
 
+    @staticmethod
+    def wizard_nodes():
+        # Only inspect the checked-in XAML, never a user-supplied file.
+        window = ET.parse('installer/Assistant/Wizard.xaml').getroot()
+        key = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
+        return window, {e.get(key): e for e in window.iter() if key in e.attrib}
+
     def test_single_file_wizard(self):
         assistant = Path('installer/Assistant')
         project = ET.parse(assistant / 'Assistant.csproj')
         for prop in ('PublishSingleFile', 'IncludeNativeLibrariesForSelfExtract'):
             self.assertEqual(project.findtext('PropertyGroup/' + prop), 'true')
         self.assertNotEqual(project.findtext('PropertyGroup/PublishTrimmed'), 'true')
-        window = ET.parse(assistant / 'Wizard.xaml').getroot()
+        window, names = self.wizard_nodes()
         self.assertEqual(window.get('Title'), 'SBE1V1K 刷机助手')
-        names = {e.get('{http://schemas.microsoft.com/winfx/2006/xaml}Name'): e for e in window.iter()}
         for name, handler in [('Start', 'Run'), ('Resume', 'Run'), ('Open', 'OpenPage'), ('Stop', 'Finish')]:
             self.assertEqual(names[name].get('Click'), handler)
         for name in ('Open', 'Stop'):
@@ -119,9 +125,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(window.get('Closing'), 'OnClosing')
 
     def test_guided_setup(self):
-        window = ET.parse('installer/Assistant/Wizard.xaml').getroot()
-        name = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
-        nodes = {e.get(name): e for e in window.iter() if name in e.attrib}
+        _, nodes = self.wizard_nodes()
         self.assertIn('Connection', list(nodes))
         for panel, controls in [('Connection', ('Adapters', 'Confirmed', 'Next')),
                                 ('Destination', ('Output', 'Start', 'Resume', 'Back')),
@@ -139,9 +143,7 @@ class PublishTests(unittest.TestCase):
 
     def test_setup_polish(self):
         assistant = Path('installer/Assistant')
-        wizard = ET.parse(assistant / 'Wizard.xaml').getroot()
-        name = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
-        nodes = {e.get(name): e for e in wizard.iter() if name in e.attrib}
+        _, nodes = self.wizard_nodes()
         self.assertIn('NetworkHint', list(nodes))
         self.assertIn(nodes['NetworkHint'], nodes['Connection'].iter())
         actions = list(nodes['Handoff'])
@@ -164,7 +166,20 @@ class PublishTests(unittest.TestCase):
         self.assertIn('session.Reply(', boot)
         self.assertIn('timeout.IsCancellationRequested && !token.IsCancellationRequested', source)
         self.assertIn('file == Images.Second && last', source)
-        self.assertIn('Tftp.Transfer(', Path('installer/SelfTest/Program.cs').read_text())
+        checks = Path('installer/SelfTest/Program.cs').read_text()
+        self.assertIn('Tftp.Transfer(', checks)
+        self.assertIn('Tftp.ReadRequest(packet) != nextFile', Path('installer/Assistant/Dhcp.cs').read_text())
+
+    def test_assistant_profile(self):
+        source = Path('installer/Assistant/Recovery.cs').read_text()
+        profile = source.split('string CheckProfile(')[1].split('static HttpClient')[0]
+        checks = Path('installer/SelfTest/Program.cs').read_text()
+        about = json.loads(checks.split('const string about = """')[1].split('"""')[0])
+        self.assertEqual(about['firmware_max'], 129 << 20)
+        self.assertTrue(about['u_boot'].strip())
+        for key in ('u_boot', 'layout', 'kernel_pad', 'rootarg', 'uboot_part', 'firmware_locked', 'firmware_max'):
+            self.assertIn(key, about)
+            self.assertIn(f'"{key}"', profile)
 
     def test_assistant_backup_boundaries(self):
         source = Path('installer/Assistant/Wizard.xaml.cs').read_text()
@@ -180,18 +195,21 @@ class PublishTests(unittest.TestCase):
         self.assertIn('await Published(link, saved, resume);', committed)
         self.assertIn('return done.Task;', source)
         recovery = Path('installer/Assistant/Recovery.cs').read_text()
-        probe = recovery.split('void CheckFolder(')[1].split('Task<string> SaveCritical(')[0]
+        probe = recovery.split('DriveInfo CheckLocation(')[1].split('Task<Backup> SaveCritical(')[0]
         for check in ('DriveType.Fixed', 'AvailableFreeSpace', 'FileMode.CreateNew', 'Flush(', 'Delete('):
             self.assertIn(check, probe)
-        self.assertIn('CheckFolder(folder', recovery.split('Task<string> SaveCritical(')[1])
-        self.assertIn('Task<string> Save(HttpClient', recovery)
-        self.assertIn('await WaitPage(client, token);', recovery.split('Task<string> Save(HttpClient')[1])
+        publish = recovery.split('Task<Backup> SaveCritical(')[1]
+        self.assertIn('CheckFolder(folder', publish)
+        self.assertLess(publish.index('VerifyAsync(token)'), publish.index('Directory.Move('))
+        self.assertIn('Task<Backup> Save(HttpClient', recovery)
+        self.assertIn('await WaitPage(client, token);', recovery.split('Task<Backup> Save(HttpClient')[1])
         self.assertIn('await Recovery.Save(client,', Path('installer/SelfTest/Program.cs').read_text())
+        handoff = source.split('Task<bool> PrepareHandoff(')[1].split('void BrowserHandoff(')[0]
+        self.assertLess(handoff.index('VerifyAsync('), handoff.index('BrowserHandoff();'))
+        self.assertIn('if (await PrepareHandoff())', source)
 
     def test_assistant_browser_fallback(self):
-        window = ET.parse('installer/Assistant/Wizard.xaml').getroot()
-        key = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
-        nodes = {e.get(key): e for e in window.iter() if key in e.attrib}
+        _, nodes = self.wizard_nodes()
         self.assertIn('InstallAddress', nodes)
         self.assertIn(nodes['InstallAddress'], nodes['Session'].iter())
         self.assertNotIn(nodes['InstallAddress'], nodes['Handoff'].iter())
@@ -200,14 +218,13 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(nodes['Manual'].get('Visibility'), 'Collapsed')
         self.assertIn(nodes['InstallAddress'], nodes['Manual'].iter())
         warnings = ''.join(nodes['Manual'].itertext())
-        for cue in ('尚未写入', '状态不明', '不要刷新', '重复提交'):
+        for cue in ('尚未写入', '状态不明', '不要刷新', '重复提交', '不要改网'):
             self.assertIn(cue, warnings)
 
     def test_stock_recovery_network(self):
         # Stock Reset checks the /16 lease and requests the first image at a fixed IP.
         guide = Path('docs/install.md').read_text()
-        # Parse only the checked-in XAML, never a user-supplied file.
-        wizard = ET.parse('installer/Assistant/Wizard.xaml')
+        wizard, _ = self.wizard_nodes()
         fields = [node.text for node in wizard.iter() if node.tag.endswith('}TextBlock')]
         for label, value in [('电脑 IPv4', '172.16.252.252'), ('子网掩码', '255.255.0.0')]:
             self.assertEqual(fields[fields.index(label) + 1], value)
@@ -231,11 +248,12 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Open.IsEnabled = false;', wizard.split('void OpenPage(')[1].split('bool RequestStop')[0])
         guide = Path('docs/install.md').read_text().split('## 首次免拆安装')[1].split('## 日常升级')[0]
         self.assertNotIn('SBE1V1K_REPARTITION', guide)
-        self.assertNotIn('先检查固件', page)
+        steps = ['选择布局', '预检固件', '安装 Web U-Boot', '复核', '上传同一份固件']
+        self.assertEqual(sorted(steps, key=page.index), steps)
         self.assertNotIn('打开备份文件夹', guide)
         order = ['### 04　安装 Web U-Boot', '备份已完成', '继续首次安装', '默认（mainline）', '大分区（large）',
-                 '我已完成备份，确认这是原厂机',
-                 'Web U-Boot 已安装', '### 05　刷入固件', '选择固件', '已识别双布局固件',
+                 '选择固件', '已识别双布局固件', '我已完成备份，确认这是原厂机',
+                 'Web U-Boot 已安装', '### 05　刷入固件',
                  '上传并刷入固件', '写入完成']
         self.assertEqual(sorted(order, key=guide.index), order)
 
@@ -248,7 +266,8 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Stop.Visibility = Visibility.Visible;', handoff)
         self.assertIn('Stop.Content = "完成";', handoff)
         self.assertIn('结束助手', wizard)
-        self.assertIn('192.168.6.1', wizard)
+        for cue in ('临时改为自动获取 IP 和 DNS（DHCP）', '192.168.6.1', '恢复原网络设置', '不要改网'):
+            self.assertIn(cue, wizard)
         self.assertIn('Recovery.CheckFolder(', wizard.split('void PickBackup(')[1].split('void Present(')[0])
         self.assertIn('固件写入完成', handoff)
         self.assertNotIn('「写入完成」', wizard)

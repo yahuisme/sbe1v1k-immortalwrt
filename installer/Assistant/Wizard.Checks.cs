@@ -1,0 +1,140 @@
+using System.Windows;
+
+namespace Assistant;
+
+public partial class Wizard
+{
+    // Exercise the published window without opening a socket or a folder picker.
+    internal async Task CheckPresentation()
+    {
+        void LayoutPage()
+        {
+            Measure(new Size(MinWidth, MinHeight));
+            Arrange(new Rect(0, 0, MinWidth, MinHeight));
+        }
+
+        LayoutPage();
+        if (Next.IsEnabled || Records.IsExpanded || Destination.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("Unexpected initial state");
+        var valid = new Link("offline", 1, new string('W', 200));
+        var invalid = new Link("invalid", 0, "Other");
+        ListAdapters([valid, valid with { Index = 2 }]);
+        if (Adapters.SelectedIndex != -1) throw new InvalidOperationException("Ambiguous adapter selected");
+        ListAdapters([invalid, valid]);
+        if (Adapters.SelectedIndex != 1 || !Confirmed.IsEnabled || Confirmed.IsChecked == true || Next.IsEnabled)
+            throw new InvalidOperationException("Expected manual confirmation for only eligible adapter");
+        Adapters.SelectedIndex = 0;
+        if (Confirmed.IsEnabled || Next.IsEnabled || NetworkHint.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Unknown adapter accepted");
+        Adapters.SelectedIndex = 1;
+        Confirmed.IsChecked = true;
+        if (!Next.IsEnabled) throw new InvalidOperationException("Missing next action");
+        Adapters.SelectedIndex = -1;
+        if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Changed adapter");
+        Adapters.SelectedIndex = 1;
+        Confirmed.IsChecked = true;
+        ChooseDestination();
+        LayoutPage();
+        if (Destination.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled)
+            throw new InvalidOperationException("Expected a directory choice");
+        GoBack(Back, new RoutedEventArgs());
+        if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Stale confirmation");
+        Confirmed.IsChecked = true;
+        SetFolder(AppContext.BaseDirectory);
+        SelectFolder("relative");
+        if (Output.Text.Length != 0 || EmptyPath.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled ||
+            !Notice.Text.Contains("目录不可用")) throw new InvalidOperationException("Stale backup destination");
+        SetFolder(AppContext.BaseDirectory);
+        BeginSession(false);
+        ReturnToSetup(valid, "下载失败", true, true);
+        LayoutPage();
+        if (Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory || !Connected ||
+            !Resume.IsEnabled || Resume.Style != FindResource("Primary") || Start.Visibility != Visibility.Collapsed ||
+            !Notice.Text.Contains("仅备份（已在恢复页）") || !Notice.Text.Contains(Restore))
+            throw new InvalidOperationException("Missing backup retry or network instructions");
+        ReturnToSetup(valid, "目录不可用", true, false);
+        if (Destination.Visibility != Visibility.Visible || !Connected || Output.Text != AppContext.BaseDirectory ||
+            Start.Visibility != Visibility.Visible || Resume.Style != FindResource("Plain"))
+            throw new InvalidOperationException("Pre-boot directory failure lost settings");
+        Adapters.SelectedIndex = 0;
+        NetworkResult(null);
+        Confirmed.IsChecked = true;
+        ReturnToSetup(invalid, "下载失败", true, true);
+        if (Connection.Visibility != Visibility.Visible || Confirmed.IsChecked == true || Next.IsEnabled || Confirmed.IsEnabled)
+            throw new InvalidOperationException("Isolation not rechecked");
+        Adapters.SelectedIndex = 1;
+        ReturnToSetup(valid, "不兼容，已停止。", false, false);
+        if (Connection.Visibility != Visibility.Visible || Notice.Text.Contains("仅备份") || !Notice.Text.Contains("已停止"))
+            throw new InvalidOperationException("Unsafe retry");
+        BeginSession(false);
+        foreach (var (cue, expected) in new[] { (Tftp.Cue.Ready, "按住 Reset，接通电源"),
+                     (Tftp.Cue.FirstImage, "松开 Reset"), (Tftp.Cue.SecondImage, "立即再次按住 Reset") })
+        {
+            Prompt(cue);
+            LayoutPage();
+            if (Status.Text != expected || Open.IsEnabled) throw new InvalidOperationException("Wrong Reset cue");
+        }
+        WaitingForPage(false);
+        if (Status.Text != "立即再次按住 Reset" || !ProgressLabel.Text.Contains("链路"))
+            throw new InvalidOperationException("Lost hold cue");
+        WaitingForPage(true);
+        if (Status.Text != "立即再次按住 Reset" || !ProgressLabel.Text.Contains("识别"))
+            throw new InvalidOperationException("Early release");
+        PageReady(false);
+        if (Status.Text != "松开 Reset，正在备份" || ProgressLabel.Text != "")
+            throw new InvalidOperationException("Missing release");
+        BackupProgress(1, 28);
+        LayoutPage();
+        if (Activity.IsIndeterminate || Activity.Value != 1 || Activity.Maximum != 28)
+            throw new InvalidOperationException("Missing partition progress");
+        BackupProgress(28, 28);
+        if (Open.IsEnabled || !Activity.IsIndeterminate) throw new InvalidOperationException("Unverified backup");
+        if (Steps.Value != 3 || Handoff.Visibility != Visibility.Collapsed || backup != null)
+            throw new InvalidOperationException("Early handoff");
+        if (Manual.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Early install link");
+        // Use a real pinned file for the UI gate; the full backup is exercised in SelfTest.
+        var saved = new Recovery.Backup(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"),
+            [(Images.First, BootPins.FirstSize, BootPins.FirstSha)]);
+        var pending = Published(valid, saved, false);
+        LayoutPage();
+        if (Steps.Value != 4 || Handoff.Visibility != Visibility.Visible || backup != saved)
+            throw new InvalidOperationException("Missing backup folder");
+        if (!Open.IsEnabled || Open.Visibility != Visibility.Visible || InstallHint.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Missing recovery action");
+        if (Stop.Visibility != Visibility.Collapsed || Status.Text != "备份已完成")
+            throw new InvalidOperationException("Unexpected backup exit");
+        foreach (var invalidBackup in new[] { saved with { Manifest = [] },
+            saved with { Manifest = [(Images.First, BootPins.FirstSize, "wrong digest")] } })
+        {
+            backup = invalidBackup;
+            if (await PrepareHandoff() || browserOpened || !Open.IsEnabled || !Notice.Text.Contains("请勿刷写") ||
+                Manual.Visibility != Visibility.Collapsed || InstallAddress.Text.Length != 0)
+                throw new InvalidOperationException("Changed backup allowed installation");
+        }
+        backup = saved;
+        if (!await PrepareHandoff() || await PrepareHandoff() || pending.IsCompleted)
+            throw new InvalidOperationException("Expected a single handoff");
+        LayoutPage();
+        if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || Handoff.Visibility != Visibility.Collapsed ||
+            Stop.Visibility != Visibility.Visible || !Stop.IsEnabled || !Equals(Stop.Content, "完成") ||
+            !Cue.Text.Contains("192.168.6.1") || !Cue.Text.Contains("固件写入完成") ||
+            Session.Visibility != Visibility.Visible || Manual.Visibility != Visibility.Visible ||
+            InstallAddress.Visibility != Visibility.Visible || !InstallAddress.IsReadOnly ||
+            InstallAddress.Text != "http://172.16.252.1/#layout")
+            throw new InvalidOperationException("Missing browser instructions");
+        done = null;
+        BeginSession(true);
+        using var stop = active = new CancellationTokenSource();
+        closeAfterStop = RequestStop(); // Cancellation raced with publication on the worker.
+        var hold = Published(valid, saved, true);
+        LayoutPage();
+        if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || InstallHint.Visibility != Visibility.Collapsed ||
+            closeAfterStop || hold.IsCompleted || backup != saved || Manual.Visibility != Visibility.Collapsed ||
+            Handoff.Visibility != Visibility.Visible || Stop.Visibility != Visibility.Visible ||
+            !Stop.IsEnabled || !Equals(Stop.Content, "完成") || browserOpened || !Cue.Text.Contains(Restore) ||
+            await PrepareHandoff())
+            throw new InvalidOperationException("Unexpected install action");
+        if (!RequestStop() || !hold.IsCompletedSuccessfully) throw new InvalidOperationException("Cannot finish backup");
+        active = null;
+    }
+}

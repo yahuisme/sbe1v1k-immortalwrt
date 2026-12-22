@@ -12,15 +12,12 @@ import subprocess
 import sys
 import time
 
-try:
+if __package__:
     from .build_profile import load
-except ImportError:
-    try:
-        from scripts.build_profile import load
-    except ImportError:
-        from build_profile import load
+else:
+    from build_profile import load
 
-PROFILE = load(Path(__file__).resolve().parents[1] / 'user/default')
+PROFILE = load()
 SLOTS = {PROFILE['cache_prefix'][kind]: limit for kind, limit in
          [('tc', 2_000_000_000), ('tb', 1_000_000_000), ('cc', 3_000_000_000), ('dl', 4_000_000_000)]}
 PREFIXES = sorted(SLOTS, key=len, reverse=True)

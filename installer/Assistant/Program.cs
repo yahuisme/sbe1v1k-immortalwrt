@@ -14,11 +14,18 @@ internal static class Program
             {
                 Images.Load(AppContext.BaseDirectory);
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                var window = new Wizard((link, _) => link.Index == 0 ? "无效网卡" : null);
-                window.CheckPresentation();
-                window.Close();
-                app.Shutdown();
-                return 0;
+                app.Startup += async (_, _) =>
+                {
+                    try
+                    {
+                        var window = new Wizard((link, _) => link.Index == 0 ? "无效网卡" : null);
+                        await window.CheckPresentation();
+                        window.Close();
+                        app.Shutdown(0);
+                    }
+                    catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
+                };
+                return app.Run();
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         }

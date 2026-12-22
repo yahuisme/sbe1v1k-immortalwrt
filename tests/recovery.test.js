@@ -154,6 +154,7 @@ async function checkLarge() {
     const rows = partitions(), p = await page({}, rows, '#layout');
     const select = p.visible('layout-select'), check = p.get('confirm-input');
     assert.equal(select.value, 'mainline');
+    await p.select(process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image());
     check.checked = true; check.emit('change');
     select.value = 'large'; select.emit('change');
     assert.equal(check.checked, false);
@@ -174,9 +175,7 @@ async function checkLarge() {
       continue;
     }
     assert.match(p.visible('device-layout').textContent, /large/);
-    await p.select(image(board + pin));
-    assert.equal(p.get('upload-button').disabled, true);
-    await p.select(process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image());
+    assert.equal(p.get('choose-button').disabled, true);
     assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
     p.get('upload-button').emit('click');
     assert.equal(p.posts[1].url, '/action/prepare/firmware' + largeQuery);
@@ -202,10 +201,7 @@ async function checkLarge() {
   assert.equal(recovery.get('upload-button').disabled, false);
   recovery.context.setView('layout');
   assert.equal(recovery.get('confirm-input').disabled, true);
-  const old = await page();
-  await old.select(image(board + pin));
-  old.get('upload-button').emit('click');
-  assert.match(old.posts[0].url, /&pin=mainline$/);
+
 }
 
 async function main() {
@@ -290,18 +286,16 @@ async function main() {
   assert.equal(missed.posts.length, 2);
 
   const back = await page();
-  await back.select(image(board));
-  const legacy = back.get('image-layout-select');
-  legacy.value = 'mainline'; legacy.emit('change');
+  await back.select(image());
   assert.equal(back.get('upload-button').disabled, false);
   const install = back.nav.find(button => button['data-view'] === 'layout');
   install.emit('click');
+  await back.select(image());
   const ack = back.get('confirm-input');
   ack.checked = true; ack.emit('change');
   back.visible('return-button').emit('click');
   assert.equal(back.context.location.hash, '#firmware');
   assert.equal(ack.checked, false);
-  assert.equal(legacy.value, '');
   assert.equal(back.context.selectedFile, null);
   assert.equal(back.visible('upload-button').disabled, true);
   assert.equal(back.visible('recovery-nav').hidden, false);
@@ -309,6 +303,7 @@ async function main() {
   assert.equal(back.get('upload-button').disabled, false);
   install.emit('click');
   assert.equal(back.get('repartition-button').disabled, true);
+  await back.select(image());
   ack.checked = true; ack.emit('change');
   back.get('repartition-button').emit('click');
   back.get('return-button').emit('click');
@@ -324,6 +319,7 @@ async function main() {
 
   const p = await page();
   const stale = await page({}, partitions(), '#layout');
+  await stale.select(image());
   const confirm = stale.get('confirm-input');
   confirm.checked = true; confirm.emit('change');
   stale.context.fetch = async () => { throw Error('offline'); };
@@ -395,40 +391,25 @@ async function main() {
   assert.equal(lost.posts.length, 1);
 
   const q = await page();
-  for (const value of ['large', 'qwrt', 'other', '', 'Mainline', 'mainline ', 'mainline\n' + pin]) {
-    await q.select(image(board + 'SBE1V1K_LAYOUT=' + value + '\n'));
-    assert.equal(q.get('upload-button').disabled, true, `accepted layout: ${value}`);
-    assert.equal(q.get('image-layout-choice').hidden, true);
-    q.get('upload-button').emit('click');
-  }
-  for (const bad of [image(pin), image('BOARD=askey,sbe1v1k\n' + pin), image(board + board),
-    image('BOARD=spectrum_sbe1v1k\n'), image(board, 'junk'), image(board, undefined, 'junk'),
+  for (const bad of [image(board), image(board + pin), image(board + dual + pin), image().slice(512),
+    image(board + dual.trim()), image(board + dual + '\n'), image('BOARD=spectrum_sbe1v1k\n' + dual),
     image().slice(0, 2048), new Blob([Buffer.from('d00dfeed', 'hex')]), new Blob([])]) {
     await q.select(bad);
     assert.equal(q.get('upload-button').disabled, true);
-    assert.equal(q.get('image-layout-choice').hidden, true);
     q.get('upload-button').emit('click');
   }
-  for (const bad of [image(board + pin, 'hsqs'), image(board + pin, squashfs(0)),
-    image(board + pin, squashfs(97)), image(board + pin, squashfs(96, 3)),
-    image(board + pin, undefined, fit(0)), image(board + pin, undefined, fit(41))]) {
+  for (const bad of [image(board + dual, 'hsqs'), image(board + dual, squashfs(0)),
+    image(board + dual, squashfs(97)), image(board + dual, squashfs(96, 3)),
+    image(board + dual, undefined, fit(0)), image(board + dual, undefined, fit(41))]) {
     await q.select(bad);
     assert.equal(q.get('upload-button').disabled, true, 'invalid FIT/SquashFS header before erase');
     assert.match(q.get('file-help').textContent, /内核|根文件系统/);
     q.get('upload-button').emit('click');
   }
-  await q.select(image(board));
-  assert.equal(q.get('image-layout-choice').hidden, false);
-  assert.equal(q.get('upload-button').disabled, true);
-  const choice = q.get('image-layout-select');
-  choice.value = 'mainline'; choice.emit('change');
-  assert.equal(q.get('upload-button').disabled, false);
-  await q.select(image(board));
-  assert.equal(q.get('upload-button').disabled, true);
   assert.equal(q.posts.length, 0);
-  choice.value = 'mainline'; choice.emit('change');
+  await q.select(image());
   q.get('upload-button').emit('click');
-  assert.equal(q.posts[0].url, '/action/prepare/firmware' + query.split('&pin')[0]);
+  assert.equal(q.posts[0].url, '/action/prepare/firmware' + query);
   q.status.error = 1;
   q.posts[0].emit('load');
   await flush();
@@ -448,6 +429,7 @@ async function main() {
   for (const first of [false, true]) {
     const device = partitions();
     const r = await page({}, device, first ? '#layout' : '#firmware');
+    await r.select(image());
     if (first) {
       r.get('confirm-input').checked = true;
       r.get('confirm-input').emit('change');
@@ -456,7 +438,6 @@ async function main() {
       r.posts[0].emit('load');
       await flush();
     }
-    await r.select(image());
     assert.match(r.visible('warning-copy').textContent, /未验证.*完整性.*SHA-256/);
     const flash = r.get('upload-button');
     assert.equal(flash.disabled, false);
@@ -503,17 +484,27 @@ async function main() {
   const m = await page({}, partitions(), '#layout');
   const input = m.get('confirm-input'), apply = m.get('repartition-button');
   assert.match(html, /我已完成备份，确认这是原厂机/);
-  assert.match(m.visible('status-message').textContent, /请确认备份已完成/);
+  assert.match(m.visible('status-message').textContent, /选择.*固件/);
   assert.equal(m.get('return-button').hidden, true, 'assistant must stay in first install');
   m.get('return-button').emit('click');
-  assert.equal(m.get('upload-view').hidden, true, 'select firmware only after installing Web U-Boot');
+  m.visible('choose-button');
   assert.equal(m.get('firmware-actions').hidden, true);
-  assert.equal(input.checked, false);
-  assert.equal(input.disabled, false);
-  assert.equal(apply.disabled, true);
-  apply.emit('click');
+  for (const bad of [null, image(board), image(board + pin), image(board + dual, 'junk'), image().slice(512)]) {
+    if (bad) await m.select(bad);
+    assert.equal(input.disabled, true);
+    input.checked = true; input.emit('change'); apply.emit('click');
+    assert.equal(m.posts.length, 0, 'missing or invalid file must block installation');
+  }
   await m.select(image());
-  assert.equal(m.context.selectedFile, null, 'hidden chooser cannot preselect a file');
+  input.checked = true; input.emit('change');
+  assert.equal(apply.disabled, false);
+  const candidate = process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image();
+  const checking = m.select(candidate);
+  assert.equal(input.checked, false, 'replacing the image invalidates confirmation');
+  assert.equal(apply.disabled, true);
+  await checking;
+  assert.equal(apply.disabled, true);
+  const snapshot = m.context.selectedFile;
   m.context.setView('firmware');
   m.get('upload-button').emit('click');
   assert.equal(m.posts.length, 0, 'cannot skip bootloader in first install');
@@ -565,8 +556,8 @@ async function main() {
   const beforeRetry = m.reads.length;
   await Promise.all([m.timers[1000](), m.timers[1000]()]);
   assert.deepEqual(m.reads.slice(beforeRetry), ['/partitions', '/about'], 'retry only missing checks, once');
-  assert.equal(m.get('choose-button').disabled, false);
-  assert.equal(m.get('upload-button').disabled, true);
+  assert.equal(m.get('choose-button').disabled, true);
+  assert.equal(m.get('upload-button').disabled, false);
   assert.equal(m.posts.length, 1, 'read recovery must not repeat or start a write');
   assert.match(m.get('status-message').textContent, /Web U-Boot 已安装.*不要重启/);
   m.info.firmware_locked = 1;
@@ -585,22 +576,10 @@ async function main() {
   assert.equal(m.get('firmware-actions').hidden, false);
   assert.equal(m.get('layout-view').hidden, true);
   assert.equal(m.get('upload-view').hidden, false);
-  assert.equal(m.get('choose-button').disabled, false);
-  assert.equal(m.get('upload-button').disabled, true);
-  m.get('upload-button').emit('click');
+  assert.equal(m.get('choose-button').disabled, true);
+  await m.select(image(board));
+  assert.equal(m.context.selectedFile, snapshot, 'install must retain the preflight snapshot');
   assert.equal(m.posts.length, 1);
-  for (const bad of [image(board), image(pin), image(board + pin, 'junk'), image(board + pin, undefined, 'junk')]) {
-    await m.select(bad);
-    assert.equal(m.get('image-layout-choice').hidden, true);
-    assert.equal(m.get('upload-button').disabled, true);
-    m.get('upload-button').emit('click');
-    assert.equal(m.posts.length, 1, 'invalid file must not erase or reinstall');
-  }
-  const candidate = process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image();
-  const checking = m.select(candidate);
-  assert.equal(m.get('upload-button').disabled, true);
-  await checking;
-  assert.equal(m.posts.length, 1, 'inspection must not start the write');
   assert.equal(m.get('upload-button').disabled, false);
   m.info.firmware_locked = 1;
   await m.timers[1000]();
@@ -637,6 +616,7 @@ async function main() {
   assert.equal(m.posts.length, 3);
 
   const fail = await page({}, partitions(), '#layout');
+  await fail.select(image());
   fail.get('confirm-input').checked = true;
   fail.get('confirm-input').emit('change');
   fail.get('repartition-button').emit('click');
@@ -652,6 +632,6 @@ async function main() {
   assert.doesNotMatch(html, /data-view="uboot"|<option[^>]+value="qwrt"/);
   for (const text of ['U-Boot', token, '/partitions', '/about', '/backup/all.tar', '擦除', '上传', '写入'])
     assert.ok(html.includes(text), text);
-  console.log('OK: mainline + large, marked and legacy sysupgrade, refusals, live layout/lock, manual migration, timeout/late events, return, backup and Chinese UI');
+  console.log('OK: mainline + large, dual image preflight, refusals, live layout/lock, manual migration, timeout/late events, return, backup and Chinese UI');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

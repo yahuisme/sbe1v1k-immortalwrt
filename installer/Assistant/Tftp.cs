@@ -110,11 +110,10 @@ internal static class Tftp
                 continue;
             }
             if (!destination.Equals(Link.Boot) || !client.Address.Equals(Link.Peer) || client.Port == 0) continue;
-            bool firstRequest = !session.Started;
             string? file = session.Request(buffer.AsSpan(0, rx.ReceivedBytes));
             if (file == null) continue;
             link.Check();
-            if (firstRequest)
+            if (file == Images.First)
             {
                 dhcp.Dispose();
                 log($"收到原厂引导请求：{client.Address} → {Link.Boot}，{file}");

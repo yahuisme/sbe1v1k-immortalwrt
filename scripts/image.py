@@ -52,21 +52,21 @@ def check_metadata(data):
 def inspect_archive(stream, dest=None):
     files = {}
     with tarfile.open(fileobj=stream, mode='r:') as tar:
-        for entry in tar:
-            if entry.name == PREFIX and entry.isdir():
-                continue
-            parent, _, part = entry.name.rpartition('/')
-            if (parent != PREFIX or part not in ('CONTROL', 'kernel', 'root')
-                    or part in files or not entry.isfile() or entry.issparse()):
-                raise ValueError(f'Unexpected member: {entry.name}')
+        entries = iter(tar)
+        directory = next(entries, None)
+        if not directory or directory.name != PREFIX or not directory.isdir() or directory.size:
+            raise ValueError('Missing sysupgrade directory')
+        for part in ('CONTROL', 'kernel', 'root'):
+            entry = next(entries, None)
+            if (not entry or entry.name != f'{PREFIX}/{part}' or not entry.isfile() or entry.issparse()):
+                raise ValueError(f'Expected sysupgrade member: {part}')
             files[part] = entry
-        if set(files) != {'CONTROL', 'kernel', 'root'}:
-            raise ValueError('Incomplete sysupgrade')
+        if next(entries, None):
+            raise ValueError('Unexpected trailing member')
         sizes = files['kernel'].size, files['root'].size
         check_sizes(*sizes)
         expected = f'BOARD={PROFILE}\nSBE1V1K_LAYOUTS=mainline,large\n'.encode()
-        if (list(files) != ['CONTROL', 'kernel', 'root'] or
-                tar.extractfile(files['CONTROL']).read(256) != expected):
+        if tar.extractfile(files['CONTROL']).read(256) != expected:
             raise ValueError('Wrong CONTROL board, layout or member order')
         for part, magic in [('kernel', b'\xd0\x0d\xfe\xed'), ('root', b'hsqs')]:
             with tar.extractfile(files[part]) as src:

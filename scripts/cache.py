@@ -11,24 +11,15 @@ import subprocess
 import sys
 import tarfile
 
-try:
+if __package__:
     from . import cache_config, toolchain_archive
-except ImportError:
-    try:
-        from scripts import cache_config, toolchain_archive
-    except ImportError:
-        import cache_config
-        import toolchain_archive
-
-try:
     from .build_profile import load
-except ImportError:
-    try:
-        from scripts.build_profile import load
-    except ImportError:
-        from build_profile import load
+else:
+    import cache_config
+    import toolchain_archive
+    from build_profile import load
 
-BOARD, SUBTARGET = load(Path(__file__).resolve().parents[1] / 'user/default')["target"].split("/")
+BOARD, SUBTARGET = load()["target"].split("/")
 EPOCH = 946684800
 INPUTS = ('tools', 'toolchain', 'include', 'scripts', 'config', 'target/linux/generic', 'target/linux/' + BOARD,
           'rules.mk', 'Makefile', 'Config.in', '.config')

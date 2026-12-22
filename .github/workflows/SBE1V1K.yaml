@@ -37,6 +37,9 @@ jobs:
       with:
         persist-credentials: false
 
+    - name: Check firmware contracts
+      run: PYTHONPATH=tests python3 -m unittest test_image test_layout test_go_host
+
     - name: Load cache namespaces
       run: python3 scripts/build_profile.py >> "$GITHUB_ENV"
 
@@ -115,7 +118,9 @@ jobs:
           mountpoint $DK_BIN || { echo "::error::not mounted" >&2; exit 1; }
           ln -sT "$DK_BIN" bin
           ln -sT /dlcache dl
-          ./scripts/feeds update -a >/dev/null || { echo "::error::feeds update failed"; exit 1; }
+          # Parallelize native per-feed metadata scans, not feed initialization.
+          MAKEFLAGS=-j"$(nproc)" ./scripts/feeds update -a >/dev/null || { echo "::error::feeds update failed"; exit 1; }
+          for feed in packages luci routing telephony; do test -s "feeds/$feed.index"; done
           ./scripts/feeds install -a >/dev/null || { echo "::error::feeds install failed"; exit 1; }
           printf "Build timing: feeds=%ss\n" "$((SECONDS - started))"
           cp $DK_PROFILE/config.diff .config
@@ -126,6 +131,7 @@ jobs:
           python3 /cache-scripts/drivers.py "$DK_USER/sbe1v1k-patches"
           python3 /cache-scripts/external_packages.py prepare .
           python3 /cache-scripts/pin_layout.py
+          python3 /cache-scripts/go_host.py prepare
           # Log actual source/feed revisions after customization; fail on broken Git access.
           revision=$(git rev-parse --verify HEAD)
           printf "Source %s/%s: %s\n" "$REPO_URL" "$REPO_BRANCH" "$revision"
@@ -501,6 +507,7 @@ jobs:
         - 构建时间：${build_time}
         - [首次免拆安装](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/install.md#first)：先下载并校验固件和 Windows x64 离线助手。首装可选默认（mainline）或大分区（large），共用同一份固件。
         - [日常升级](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/install.md#upgrade)：在 LuCI 上传校验后的 \`squashfs-sysupgrade.bin\`。
+        - [网页恢复](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/install.md#recovery)：沿用当前布局，清空系统和配置。
 
         [预装应用](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#预装应用) · [默认设置](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#默认设置)
         EOF

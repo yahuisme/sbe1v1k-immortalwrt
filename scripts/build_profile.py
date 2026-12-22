@@ -6,12 +6,10 @@ from pathlib import Path
 import re
 
 
-def load(profile=None):
-    # Runner helpers use the checked-out profile, even when DK_PROFILE names
-    # a container-only mount. In /cache-scripts that checkout is absent, so
-    # container helpers use the explicitly mounted DK_PROFILE instead.
-    profile = Path(profile or os.environ.get('DK_PROFILE') or Path(__file__).resolve().parents[1] / 'user/default')
-    if not (profile / 'build.json').is_file() and os.environ.get('DK_PROFILE'):
+def load():
+    # A runner also exports DK_PROFILE, but that path only exists in the builder.
+    profile = Path(__file__).resolve().parents[1] / 'user/default'
+    if not (profile / 'build.json').is_file():
         profile = Path(os.environ['DK_PROFILE'])
     data = json.loads((profile / 'build.json').read_text())
     if (data['system'], data['device']) != ('immortalwrt', 'SBE1V1K'):
@@ -27,5 +25,5 @@ def load(profile=None):
 
 
 if __name__ == '__main__':
-    for kind, prefix in load(Path(__file__).resolve().parents[1] / 'user/default')['cache_prefix'].items():
+    for kind, prefix in load()['cache_prefix'].items():
         print(f'{kind.upper()}_PREFIX={prefix}')

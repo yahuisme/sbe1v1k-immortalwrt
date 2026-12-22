@@ -7,15 +7,16 @@ internal sealed class Dhcp
 {
     byte[]? mac, xid;
     public bool Ready { get; private set; }
-    public bool Started { get; private set; }
+    string? nextFile = Images.First;
+    public bool Started => nextFile != Images.First;
 
     // Called only for datagrams from the leased address on the selected interface.
     public string? Request(ReadOnlySpan<byte> packet)
     {
-        if (!Ready) return null;
-        string? file = Tftp.ReadRequest(packet);
-        if (!Started && file != Images.First) return null;
-        Started = true;
+        // BootAsync reads again only after a successful transfer. Ignore queued duplicate RRQs.
+        if (!Ready || nextFile == null || Tftp.ReadRequest(packet) != nextFile) return null;
+        string file = nextFile;
+        nextFile = file == Images.First ? Images.Second : null;
         return file;
     }
 

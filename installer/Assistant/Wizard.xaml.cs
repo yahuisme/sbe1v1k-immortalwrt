@@ -13,7 +13,7 @@ public partial class Wizard : Window
     CancellationTokenSource? active;
     TaskCompletionSource<bool>? done;
     Link? current;
-    string? backupPath;
+    Recovery.Backup? backup;
     bool closeAfterStop;
     bool browserOpened;
 
@@ -29,124 +29,6 @@ public partial class Wizard : Window
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         Step(1, "连接");
         if (check == null) Refresh(this, new RoutedEventArgs());
-    }
-
-    // Exercise the published window without opening a socket or a folder picker.
-    internal void CheckPresentation()
-    {
-        void LayoutPage()
-        {
-            Measure(new Size(MinWidth, MinHeight));
-            Arrange(new Rect(0, 0, MinWidth, MinHeight));
-        }
-
-        LayoutPage();
-        if (Next.IsEnabled || Records.IsExpanded || Destination.Visibility != Visibility.Collapsed)
-            throw new InvalidOperationException("Unexpected initial state");
-        var valid = new Link("offline", 1, new string('W', 200));
-        var invalid = new Link("invalid", 0, "Other");
-        ListAdapters([valid, valid with { Index = 2 }]);
-        if (Adapters.SelectedIndex != -1) throw new InvalidOperationException("Ambiguous adapter selected");
-        ListAdapters([invalid, valid]);
-        if (Adapters.SelectedIndex != 1 || !Confirmed.IsEnabled || Confirmed.IsChecked == true || Next.IsEnabled)
-            throw new InvalidOperationException("Expected manual confirmation for only eligible adapter");
-        Adapters.SelectedIndex = 0;
-        if (Confirmed.IsEnabled || Next.IsEnabled || NetworkHint.Visibility != Visibility.Visible)
-            throw new InvalidOperationException("Unknown adapter accepted");
-        Adapters.SelectedIndex = 1;
-        Confirmed.IsChecked = true;
-        if (!Next.IsEnabled) throw new InvalidOperationException("Missing next action");
-        Adapters.SelectedIndex = -1;
-        if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Changed adapter");
-        Adapters.SelectedIndex = 1;
-        Confirmed.IsChecked = true;
-        ChooseDestination();
-        LayoutPage();
-        if (Destination.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled)
-            throw new InvalidOperationException("Expected a directory choice");
-        GoBack(Back, new RoutedEventArgs());
-        if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Stale confirmation");
-        Confirmed.IsChecked = true;
-        SetFolder(AppContext.BaseDirectory);
-        SelectFolder("relative");
-        if (Output.Text.Length != 0 || EmptyPath.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled ||
-            !Notice.Text.Contains("目录不可用")) throw new InvalidOperationException("Stale backup destination");
-        SetFolder(AppContext.BaseDirectory);
-        BeginSession(false);
-        ReturnToSetup(valid, "下载失败", true, true);
-        LayoutPage();
-        if (Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory || !Connected ||
-            !Resume.IsEnabled || Resume.Style != FindResource("Primary") || Start.Visibility != Visibility.Collapsed ||
-            !Notice.Text.Contains("仅备份（已在恢复页）")) throw new InvalidOperationException("Missing backup retry");
-        ReturnToSetup(valid, "目录不可用", true, false);
-        if (Destination.Visibility != Visibility.Visible || !Connected || Output.Text != AppContext.BaseDirectory ||
-            Start.Visibility != Visibility.Visible || Resume.Style != FindResource("Plain"))
-            throw new InvalidOperationException("Pre-boot directory failure lost settings");
-        Adapters.SelectedIndex = 0;
-        NetworkResult(null);
-        Confirmed.IsChecked = true;
-        ReturnToSetup(invalid, "下载失败", true, true);
-        if (Connection.Visibility != Visibility.Visible || Confirmed.IsChecked == true || Next.IsEnabled || Confirmed.IsEnabled)
-            throw new InvalidOperationException("Isolation not rechecked");
-        Adapters.SelectedIndex = 1;
-        ReturnToSetup(valid, "不兼容，已停止。", false, false);
-        if (Connection.Visibility != Visibility.Visible || Notice.Text.Contains("仅备份") || !Notice.Text.Contains("已停止"))
-            throw new InvalidOperationException("Unsafe retry");
-        BeginSession(false);
-        foreach (var (cue, expected) in new[] { (Tftp.Cue.Ready, "按住 Reset，接通电源"),
-                     (Tftp.Cue.FirstImage, "松开 Reset"), (Tftp.Cue.SecondImage, "立即再次按住 Reset") })
-        {
-            Prompt(cue);
-            LayoutPage();
-            if (Status.Text != expected || Open.IsEnabled) throw new InvalidOperationException("Wrong Reset cue");
-        }
-        WaitingForPage(false);
-        if (Status.Text != "立即再次按住 Reset" || !ProgressLabel.Text.Contains("链路"))
-            throw new InvalidOperationException("Lost hold cue");
-        WaitingForPage(true);
-        if (Status.Text != "立即再次按住 Reset" || !ProgressLabel.Text.Contains("识别"))
-            throw new InvalidOperationException("Early release");
-        PageReady(false);
-        if (Status.Text != "松开 Reset，正在备份" || ProgressLabel.Text != "")
-            throw new InvalidOperationException("Missing release");
-        BackupProgress(1, 28);
-        LayoutPage();
-        if (Activity.IsIndeterminate || Activity.Value != 1 || Activity.Maximum != 28)
-            throw new InvalidOperationException("Missing partition progress");
-        BackupProgress(28, 28);
-        if (Open.IsEnabled || !Activity.IsIndeterminate) throw new InvalidOperationException("Unverified backup");
-        if (Steps.Value != 3 || Handoff.Visibility != Visibility.Collapsed || backupPath != null)
-            throw new InvalidOperationException("Early handoff");
-        if (Manual.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Early install link");
-        Verified(AppContext.BaseDirectory, false);
-        LayoutPage();
-        if (Steps.Value != 4 || Handoff.Visibility != Visibility.Visible || backupPath != AppContext.BaseDirectory)
-            throw new InvalidOperationException("Missing backup folder");
-        if (!Open.IsEnabled || Open.Visibility != Visibility.Visible || InstallHint.Visibility != Visibility.Visible)
-            throw new InvalidOperationException("Missing recovery action");
-        if (Stop.Visibility != Visibility.Collapsed || Status.Text != "备份已完成")
-            throw new InvalidOperationException("Unexpected backup exit");
-        BrowserHandoff();
-        LayoutPage();
-        if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || Handoff.Visibility != Visibility.Collapsed ||
-            Stop.Visibility != Visibility.Visible || !Stop.IsEnabled || !Equals(Stop.Content, "完成") ||
-            !Cue.Text.Contains("192.168.6.1") || !Cue.Text.Contains("固件写入完成") ||
-            Session.Visibility != Visibility.Visible || Manual.Visibility != Visibility.Visible ||
-            InstallAddress.Visibility != Visibility.Visible || !InstallAddress.IsReadOnly ||
-            InstallAddress.Text != "http://172.16.252.1/#layout")
-            throw new InvalidOperationException("Missing browser instructions");
-        BeginSession(true);
-        using var stop = active = new CancellationTokenSource();
-        closeAfterStop = RequestStop(); // Cancellation raced with publication on the worker.
-        var hold = Published(valid, AppContext.BaseDirectory, true);
-        LayoutPage();
-        if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || InstallHint.Visibility != Visibility.Collapsed ||
-            closeAfterStop || hold.IsCompleted || backupPath != AppContext.BaseDirectory || Manual.Visibility != Visibility.Collapsed ||
-            Handoff.Visibility != Visibility.Visible || Stop.Visibility != Visibility.Visible ||
-            !Stop.IsEnabled || !Equals(Stop.Content, "完成") || browserOpened)
-            throw new InvalidOperationException("Unexpected install action");
-        if (!RequestStop() || !hold.IsCompletedSuccessfully) throw new InvalidOperationException("Cannot finish backup");
-        active = null;
     }
 
     void Log(string text) => Dispatcher.Invoke(() =>
@@ -354,7 +236,7 @@ public partial class Wizard : Window
         browserOpened = false;
         Manual.Visibility = Visibility.Collapsed;
         InstallAddress.Clear();
-        backupPath = null;
+        backup = null;
         Open.IsEnabled = false;
         Records.IsExpanded = false;
         Navigate(Session);
@@ -369,11 +251,14 @@ public partial class Wizard : Window
         else Present(Power, "正在准备引导", "路由器先不要通电。");
     }
 
-    void Verified(string folder, bool backupOnly)
+    const string Restore = "确认从未写入且不再继续时，退出助手后断开直连，恢复原网络设置。写入中或状态不明时，保持供电和连接，不要改网。";
+
+    void Verified(Recovery.Backup saved, bool backupOnly)
     {
-        backupPath = folder;
+        backup = saved;
         Step(4, backupOnly ? "备份完成" : "首次安装");
-        Present(Check, "备份已完成", "关键分区已保存到所选文件夹，核验通过。");
+        Present(Check, "备份已完成", "关键分区已保存并核验。" + (backupOnly ? "\n" + Restore :
+            "不继续安装且尚未写入时，退出后断开直连，恢复原网络设置。"));
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
@@ -385,7 +270,7 @@ public partial class Wizard : Window
     }
 
     // Directory.Move has committed. A stop/close racing the worker cannot undo that result.
-    Task Published(Link link, string saved, bool resume)
+    Task Published(Link link, Recovery.Backup saved, bool resume)
     {
         closeAfterStop = false;
         Stop.IsEnabled = true;
@@ -407,7 +292,7 @@ public partial class Wizard : Window
             Navigate(Connection);
         }
         if (retry && atPage) message += " 请勿刷写。若仍在恢复页且尚未写入，排除问题后点「仅备份（已在恢复页）」从头备份，无需重新引导。";
-        Notify(message);
+        Notify(message + "\n" + Restore);
     }
 
     async void Run(object sender, RoutedEventArgs e)
@@ -427,7 +312,7 @@ public partial class Wizard : Window
         bool checkingFolder = true, atPage = resume, retry = false;
         try
         {
-            string saved = await Task.Run(async () =>
+            var saved = await Task.Run(async () =>
             {
                 Recovery.CheckFolder(target);
                 checkingFolder = false;
@@ -473,39 +358,70 @@ public partial class Wizard : Window
         {
             active = null;
             current = null;
-            backupPath = null;
+            backup = null;
             done = null;
             Open.IsEnabled = Stop.IsEnabled = false;
             Activity.IsIndeterminate = false;
-            if (closeAfterStop) Close();
-            else ReturnToSetup(link, (atPage || checkingFolder ? "" : "请松开 Reset。") + message, retry, atPage);
+            if (!atPage && !checkingFolder && message.Length != 0) message = "请松开 Reset。" + message;
+            if (closeAfterStop)
+            {
+                if (message.Length != 0) MessageBox.Show(this, message + "\n" + Restore, "结束助手");
+                Close();
+            }
+            else ReturnToSetup(link, message, retry, atPage);
         }
     }
 
     void OpenBackup(object sender, RoutedEventArgs e)
     {
-        if (done == null || done.Task.IsCompleted || backupPath == null) return;
+        if (done == null || done.Task.IsCompleted || backup == null) return;
         try
         {
-            if (!Directory.Exists(backupPath)) throw new IOException("找不到备份文件夹。请先核对备份，不要刷写。");
-            Process.Start(new ProcessStartInfo(backupPath) { UseShellExecute = true });
+            if (!Directory.Exists(backup.Folder)) throw new IOException("找不到备份文件夹。请先核对备份，不要刷写。");
+            Process.Start(new ProcessStartInfo(backup.Folder) { UseShellExecute = true });
         }
         catch (Exception ex) { Notify(ex.Message); }
     }
 
     const string InstallUrl = Recovery.Home + "#layout";
 
-    void OpenPage(object sender, RoutedEventArgs e)
+    async void OpenPage(object sender, RoutedEventArgs e)
     {
-        if (!Open.IsEnabled || current == null || done == null || done.Task.IsCompleted) return;
         try
         {
-            current.Check();
-            if (!Directory.Exists(backupPath)) throw new IOException("找不到备份文件夹，请先核对备份。");
-            BrowserHandoff();
-            Process.Start(new ProcessStartInfo(InstallUrl) { UseShellExecute = true });
+            if (await PrepareHandoff()) Process.Start(new ProcessStartInfo(InstallUrl) { UseShellExecute = true });
         }
         catch (Exception ex) { Notify("未打开安装页：" + ex.Message); }
+    }
+
+    async Task<bool> PrepareHandoff()
+    {
+        if (!Open.IsEnabled || current == null || backup == null || done == null || done.Task.IsCompleted) return false;
+        var saved = backup;
+        var link = current;
+        var session = done;
+        Open.IsEnabled = false;
+        ProgressLabel.Text = "正在复核备份…";
+        try
+        {
+            await Task.Run(() => saved.VerifyAsync());
+            if (session != done || session.Task.IsCompleted) return false;
+            if (networkError(link, false) is string error) throw new IOException(error);
+            BrowserHandoff();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (session == done && !session.Task.IsCompleted)
+            {
+                Open.IsEnabled = true;
+                Status.Text = "暂不能安装";
+                Cue.Text = "请核对备份和网卡后重试。";
+                Notify("未通过复核，请勿刷写。" + ex.Message + "\n" + Restore);
+            }
+            return false;
+        }
+        finally { ProgressLabel.Text = ""; }
     }
 
     void BrowserHandoff()
@@ -520,7 +436,7 @@ public partial class Wizard : Window
         Present("M24,48 H72 M52,28 L72,48 52,68", "请在浏览器中继续",
             "网页显示「固件写入完成」且设备自动重启后，点「完成」。\n" +
             "若显示「写入结果未确认」，仅在固件上传后亲眼看到设备自动重启时退出。\n" +
-            "退出后改为自动获取 IP 和 DNS，访问 http://192.168.6.1/ 核对系统版本。");
+            "仅在上述两种情况下，退出后临时改为自动获取 IP 和 DNS（DHCP）。首次登录 http://192.168.6.1/ 核对版本，结束直连后恢复原网络设置。");
         Stop.Visibility = Visibility.Visible;
         Stop.Content = "完成";
     }
@@ -531,8 +447,8 @@ public partial class Wizard : Window
             "请确认符合以下任一情况：\n" +
             "• 网页显示「固件写入完成」且设备已自动重启。\n" +
             "• 网页显示「写入结果未确认」，但在固件上传后亲眼看到设备自动重启。\n" +
-            "• 从未开始写入。\n\n" +
-            "写入中或不确定时选「否」，保持供电和连接，不要刷新或重复提交。\n" +
+            "• 从未开始写入。不再继续时，退出后断开直连，恢复原网络设置。\n\n" +
+            "写入中或不确定时选「否」，保持供电和连接，不要改网，不要刷新或重复提交。\n" +
             "退出不代表写入成功。确认退出助手？", "结束助手",
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
         Stop.IsEnabled = Open.IsEnabled = false;

@@ -6,6 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Assistant/*.cs" Exclude="../Assistant/*.xaml.cs;../Assistant/Program.cs" />
+    <Compile Include="../Assistant/*.cs" Exclude="../Assistant/Wizard*.cs;../Assistant/Program.cs" />
   </ItemGroup>
 </Project>

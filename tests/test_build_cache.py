@@ -87,6 +87,9 @@ class BuildCache(unittest.TestCase):
         self.assertNotIn('--depth', source)
         compile_step = self.steps['Compile firmware']
         self.assertIn('GO_BUILD_CACHE_DIR=', compile_step)
+        self.assertIn('python3 /cache-scripts/go_host.py prepare', source)
+        self.assertIn('MAKEFLAGS=-j', source)
+        self.assertIn('test_layout', self.steps['Check firmware contracts'])
         self.assertIn('timings', compile_step)
 
     def test_compiler_cache_roundtrip(self):

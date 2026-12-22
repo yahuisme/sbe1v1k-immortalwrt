@@ -77,9 +77,18 @@ Check(session.Reply(restart)?[242] == 2 && session.Reply(request) == null &&
     session.Request(Rrq(Images.First)) == null, "new discovery requires matching request");
 var renewed = request.ToArray();
 renewed[7]++;
-Check(session.Reply(renewed)?[242] == 5 && session.Request(Rrq(Images.First)) == Images.First &&
-    session.Reply(renewed) == null && session.Reply(restart) == null &&
-    session.Request(Rrq(Images.Second)) == Images.Second, "DHCP stops at first valid RRQ");
+Check(session.Reply(renewed)?[242] == 5, "lease renewed");
+var sent = new List<string>();
+foreach (string name in new[] { Images.Second, Images.First, Images.First, Images.First, Images.Second, Images.First, Images.Second })
+{
+    if (session.Request(Rrq(name)) is not string file) continue;
+    sent.Add(file); // BootAsync prompts once, then finishes this transfer before reading queued RRQs.
+    var reply = new byte[] { 0, 4, 0, 1 };
+    Check(await Tftp.Transfer(file, [1], reply, (_, _) => Task.FromResult<int?>(4), CancellationToken.None),
+        "confirmed transfer: " + file);
+    Check(session.Started && session.Reply(renewed) == null && session.Reply(restart) == null, "DHCP stays closed");
+}
+Check(sent.SequenceEqual(new[] { Images.First, Images.Second }), "late first RRQ cannot repeat a Reset cue");
 
 foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "bad", "cancel", "retry", "success" })
 {
@@ -148,13 +157,10 @@ Reject(() => Layout.Parse(json.Replace("\"start\":110626,", "\"start\":110627,")
 Reject(() => Layout.Parse(json.Replace("\"number\":26,", "\"number\":25,")), "duplicate partition");
 Reject(() => Layout.Parse(json.Replace("\"block_size\":512", "\"block_size\":4096")), "wrong block size");
 Reject(() => Layout.Parse(json.Replace("\"size\":4194304", "\"size\":0")), "wrong boot size");
-const string about = """{"layout":"mainline","kernel_pad":7340032,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
-Recovery.CheckProfile(about);
-Reject(() => Recovery.CheckProfile(about.Replace("mainline", "large")), "wrong profile");
-Reject(() => Recovery.CheckProfile(about.Replace("locked\":0", "locked\":1")), "locked profile");
-const string oldPage = "<html>SBE1V1K 恢复中心 U-Boot SBE1V1K_REPARTITION /partitions /about</html>";
-Check(Recovery.IsPage(oldPage.Replace("<html>", "<html><div id=\"firmware-actions\"></div>")) &&
-    !Recovery.IsPage(oldPage) && !Recovery.IsPage("<html>U-Boot</html>"), "recovery page markers");
+const string about = """{"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
+Recovery.CheckProfile(about.Replace("135266304", "134217728"));
+Check(Recovery.IsPage(FakeDevice.Page) && !Recovery.IsPage(FakeDevice.Page.Replace("firmware-actions", "missing")) &&
+    !Recovery.IsPage("<html>U-Boot</html>"), "recovery page markers");
 string[] routes = ["/about", "/partitions", "/backup/boot0.bin", "/backup/boot1.bin",
     .. Enumerable.Range(1, 26).Select(i => $"/backup/partition-{i}.bin")];
 string[] names = ["emmc-boot0.img", "emmc-boot1.img",
@@ -190,8 +196,15 @@ try
             Check(ready && device.Calls == 2, "inventory download failed, not a layout mismatch");
         }
     }
-    foreach (var (profile, table, calls) in new[] { ("{}", json, 1), (about.Replace("mainline", "large"), json, 1),
-        (about, "[", 2), (about, json.Replace("rsvd_2", "other"), 2) })
+    string[] invalidProfiles = ["{}", about.Replace("mainline", "large"), about.Replace("locked\":0", "locked\":1"),
+        about.Replace("7340032", "33554432"), about.Replace("/dev/mmcblk0p27", "PARTLABEL=rootfs"),
+        about.Replace("0#rsvd_2", "0#chainloader"), about.Replace("firmware_locked", "missing"),
+        about.Replace("u_boot", "missing"), about.Replace("U-Boot test", " "), about.Replace("\"U-Boot test\"", "true"),
+        about.Replace("firmware_max", "missing"), about.Replace("135266304", "0"), about.Replace("135266304", "-1"),
+        about.Replace("135266304", "1.5"),
+        about.Replace("135266304", "135266305"), about.Replace("135266304", "\"135266304\"")];
+    foreach (var (profile, table, calls) in invalidProfiles.Select(value => (value, json, 1))
+        .Append((about, "[", 2)).Append((about, json.Replace("rsvd_2", "other"), 2)))
     {
         var device = new FakeDevice(profile, table, routes, names, "");
         using var client = new HttpClient(device) { BaseAddress = new Uri(Recovery.Home) };
@@ -215,11 +228,12 @@ try
         try
         {
             bool ready = false;
-            string saved = await Recovery.Save(client, folder, _ =>
+            var backup = await Recovery.Save(client, folder, _ =>
             {
                 if (fault == "cancel" && device.Calls >= 3) stop.Cancel();
                 if (fault == "" && Directory.EnumerateDirectories(folder).Any(dir => !dir.EndsWith(".partial"))) stop.Cancel();
             }, () => ready = true, (completed, total) => progress.Add((completed, total)), stop.Token);
+            string saved = backup.Folder;
             Check(ready && stop.IsCancellationRequested && Directory.Exists(saved), "cancellation after publish keeps success");
             Check(progress.SequenceEqual(Enumerable.Range(1, 28).Select(i => (i, 28))), "progress after each saved partition");
             Check(fault == "" && device.Calls == routes.Length && !saved.EndsWith(".partial"), "only expected GETs and atomic publish");
@@ -231,7 +245,28 @@ try
                 string digest = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
                 if (!sums.Contains($"{digest}  {file}")) throw new Exception("bad saved checksum: " + file);
             }
-            Check(true, "recomputed all saved hashes");
+            await backup.VerifyAsync();
+            Check(true, "published backup verifies");
+            foreach (string file in new[] { "about.json", "partitions.json", names[0], names[^1], "SHA256SUMS" })
+            {
+                string path = Path.Combine(saved, file);
+                byte[] data = File.ReadAllBytes(path);
+                if (file == names[0]) File.Delete(path);
+                else if (file == "partitions.json") File.WriteAllBytes(path, data[..^1]);
+                else
+                {
+                    data[0] ^= 1;
+                    File.WriteAllBytes(path, data);
+                    data[0] ^= 1;
+                }
+                try { await backup.VerifyAsync(); throw new Exception("accepted changed backup: " + file); }
+                catch (Exception ex) when (ex is InvalidDataException or FileNotFoundException)
+                {
+                    Check(ex.Message.Contains(file), "handoff blocked: " + file);
+                }
+                File.WriteAllBytes(path, data);
+            }
+            await backup.VerifyAsync();
         }
         catch (InvalidDataException) when (fault != "" && fault != "cancel") { }
         catch (OperationCanceledException) when (fault == "cancel" && stop.IsCancellationRequested) { }
@@ -247,13 +282,14 @@ Console.WriteLine($"{count} offline checks passed");
 
 sealed class FakeDevice(string about, string json, string[] routes, string[] names, string fault) : HttpMessageHandler
 {
+    public const string Page = """SBE1V1K 恢复中心 U-Boot SBE1V1K_REPARTITION id="layout-options" id="firmware-actions" /partitions /about""";
     public int Calls { get; private set; }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         if (request.Method == HttpMethod.Get && request.RequestUri?.AbsoluteUri == Recovery.Home && Calls == 0)
         {
-            string page = fault == "old-page" ? "U-Boot" : "SBE1V1K 恢复中心 U-Boot SBE1V1K_REPARTITION id=\"firmware-actions\" /partitions /about";
+            string page = fault == "old-page" ? Page.Replace("layout-options", "missing") : Page;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(page) });
         }
         int n = Calls++;

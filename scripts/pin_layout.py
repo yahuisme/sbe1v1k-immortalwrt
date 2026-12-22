@@ -21,7 +21,8 @@ def configure_upgrade(script):
     helper = Path(__file__).with_name('sbe1v1k-upgrade.sh').read_text()
     check = 'platform_check_image() {\n\tcase "$(board_name)" in\n'
     write = '\taskey,sbe1v1k)\n\t\tCI_KERNPART="0:HLOS"\n\t\tCI_ROOTPART="rootfs"\n\t\tCI_DATAPART="rootfs_data"\n'
-    if (text.count(check) != 1 or text.count(write + '\t\temmc_do_upgrade "$1"') != 1
+    write += '\t\temmc_do_upgrade "$1"'
+    if (text.count(check) != 1 or text.count(write) != 1
             or 'sbe1v1k_targets' in text):
         raise ValueError('Review upstream SBE1V1K platform upgrade')
     preflight = '''	askey,sbe1v1k)
@@ -32,7 +33,12 @@ def configure_upgrade(script):
 		;;
 '''
     # Stage 2 runs in a new shell. Never rely on the preflight environment.
-    guard = '\taskey,sbe1v1k)\n\t\tsbe1v1k_targets "$1" || { unset UPGRADE_BACKUP; return 1; }\n'
+    guard = '''	askey,sbe1v1k)
+		sbe1v1k_upgrade "$1" || {
+			echo "SBE1V1K upgrade failed; check Web U-Boot recovery" >&2
+			exit 1
+		}
+		unset UPGRADE_BACKUP'''
     script.write_text(text.replace(check, helper + '\n' + check + preflight).replace(write, guard))
 
 

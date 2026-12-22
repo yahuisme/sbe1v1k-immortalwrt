@@ -18,6 +18,7 @@ internal static class Recovery
         html.Contains("SBE1V1K 恢复中心", StringComparison.Ordinal) &&
         html.Contains("U-Boot", StringComparison.OrdinalIgnoreCase) &&
         html.Contains("SBE1V1K_REPARTITION", StringComparison.Ordinal) &&
+        html.Contains("id=\"layout-options\"", StringComparison.Ordinal) &&
         html.Contains("id=\"firmware-actions\"", StringComparison.Ordinal) &&
         html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
 
@@ -25,7 +26,10 @@ internal static class Recovery
     {
         using var doc = JsonDocument.Parse(json);
         var data = doc.RootElement;
-        if (data.GetProperty("layout").GetString() != "mainline" ||
+        // First install starts on the stock map. The web page chooses the target layout later.
+        long max = data.GetProperty("firmware_max").GetInt64();
+        if (string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()) || max <= 0 || max > (129L << 20) ||
+            data.GetProperty("layout").GetString() != "mainline" ||
             data.GetProperty("kernel_pad").GetInt64() != (7L << 20) ||
             data.GetProperty("rootarg").GetString() != "/dev/mmcblk0p27" ||
             data.GetProperty("uboot_part").GetString() != "0#rsvd_2" ||
@@ -79,14 +83,14 @@ internal static class Recovery
         }
     }
 
-    public static async Task<string> Save(Link link, string folder, Action<string> log, Action pageReady,
+    public static async Task<Backup> Save(Link link, string folder, Action<string> log, Action pageReady,
         Action<int, int> progress, CancellationToken token)
     {
         using var client = Client(link);
         return await Save(client, folder, log, pageReady, progress, token);
     }
 
-    internal static async Task<string> Save(HttpClient client, string folder, Action<string> log, Action pageReady,
+    internal static async Task<Backup> Save(HttpClient client, string folder, Action<string> log, Action pageReady,
         Action<int, int> progress, CancellationToken token)
     {
         log("正在识别 " + Home);
@@ -95,12 +99,12 @@ internal static class Recovery
         log("已识别中文恢复页。");
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(TimeSpan.FromMinutes(15));
-        string saved = await SaveCritical(client, folder, log, lifetime.Token, progress);
-        log("关键分区备份已保存：" + saved);
+        var saved = await SaveCritical(client, folder, log, lifetime.Token, progress);
+        log("关键分区备份已保存：" + saved.Folder);
         return saved;
     }
 
-    internal static void CheckFolder(string folder, long required = 256L << 20)
+    static DriveInfo CheckLocation(string folder)
     {
         if (!Path.IsPathFullyQualified(folder) || folder[1] != ':')
             throw new IOException("请选择现有的本地固定磁盘目录。");
@@ -111,6 +115,12 @@ internal static class Recovery
         for (var dir = new DirectoryInfo(folder); dir != null; dir = dir.Parent)
             if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException("请选择非链接、不同步的本地目录。");
+        return drive;
+    }
+
+    internal static void CheckFolder(string folder, long required = 256L << 20)
+    {
+        var drive = CheckLocation(folder);
         if (drive.AvailableFreeSpace < required)
             throw new IOException($"磁盘空间不足，请预留至少 {Math.Ceiling(required / 1048576d)} MiB。");
 
@@ -127,7 +137,28 @@ internal static class Recovery
         finally { File.Delete(probe); }
     }
 
-    internal static async Task<string> SaveCritical(HttpClient client, string folder, Action<string> log,
+    // Never trust filenames or checksums read back from an editable SHA256SUMS.
+    internal sealed record Backup(string Folder, IReadOnlyList<(string FileName, long Size, string Digest)> Manifest)
+    {
+        public async Task VerifyAsync(CancellationToken token = default)
+        {
+            if (Manifest.Count == 0) throw new InvalidDataException("备份清单为空。");
+            CheckLocation(Folder);
+            foreach (var (name, size, digest) in Manifest)
+            {
+                token.ThrowIfCancellationRequested();
+                string path = Path.Combine(Folder, name);
+                if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException("备份文件不能是链接：" + name);
+                using var input = File.OpenRead(path);
+                if (input.Length != size || Convert.ToHexString(await SHA256.HashDataAsync(input, token))
+                    .ToLowerInvariant() != digest)
+                    throw new InvalidDataException("备份长度或摘要不符：" + name);
+            }
+        }
+    }
+
+    internal static async Task<Backup> SaveCritical(HttpClient client, string folder, Action<string> log,
         CancellationToken token, Action<int, int>? progress = null)
     {
         static T Validate<T>(string data, Func<string, T> parse)
@@ -147,15 +178,16 @@ internal static class Recovery
 
         string final = Path.Combine(folder, $"SBE1V1K-Critical-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
         string temp = Directory.CreateDirectory(final + ".partial").FullName;
-        var sums = new List<(string FileName, string Digest)>();
-        log($"备份 {layout.Images.Count} 个关键分区（{layout.TotalBytes / 1048576d:0.##} MiB）。未完成目录：{temp}");
-        foreach (var (name, text) in new[] { ("about.json", about), ("partitions.json", json) })
+        var sums = new List<(string FileName, long Size, string Digest)>();
+        async Task SaveText(string name, string text)
         {
             byte[] data = Encoding.UTF8.GetBytes(text);
-            string path = Path.Combine(temp, name);
-            await File.WriteAllBytesAsync(path, data, token);
-            sums.Add((name, Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant()));
+            await File.WriteAllBytesAsync(Path.Combine(temp, name), data, token);
+            sums.Add((name, data.Length, Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant()));
         }
+        log($"备份 {layout.Images.Count} 个关键分区（{layout.TotalBytes / 1048576d:0.##} MiB）。未完成目录：{temp}");
+        await SaveText("about.json", about);
+        await SaveText("partitions.json", json);
 
         // YYH serves a single backup stream at a time. Close it before the next GET.
         int index = 0;
@@ -168,22 +200,17 @@ internal static class Recovery
                 FileAccess.Write, FileShare.None, 131072, true);
             string digest = await Download(client, file, item, token);
             file.Flush(flushToDisk: true);
-            sums.Add((item.FileName, digest));
+            sums.Add((item.FileName, item.Size, digest));
             progress?.Invoke(index, layout.Images.Count);
         }
 
         log("正在回读全部关键分区和清单，核对 SHA-256…");
-        foreach (var (name, expected) in sums)
-        {
-            using var input = File.OpenRead(Path.Combine(temp, name));
-            string actual = Convert.ToHexString(await SHA256.HashDataAsync(input, token)).ToLowerInvariant();
-            if (actual != expected) throw new InvalidDataException("落盘前后摘要不一致：" + name);
-        }
-        await File.WriteAllLinesAsync(Path.Combine(temp, "SHA256SUMS"),
-            sums.Select(row => $"{row.Digest}  {row.FileName}"), token);
+        await SaveText("SHA256SUMS", string.Concat(sums.Select(row => $"{row.Digest}  {row.FileName}{Environment.NewLine}")));
+        var backup = new Backup(temp, sums.AsReadOnly());
+        await backup.VerifyAsync(token);
         token.ThrowIfCancellationRequested();
         Directory.Move(temp, final);
-        return final;
+        return backup with { Folder = final };
     }
 
     static async Task<string> Download(HttpClient client, Stream file, BackupImage item, CancellationToken token)

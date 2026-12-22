@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import tempfile
@@ -49,12 +50,35 @@ platform_do_upgrade() {
             configure_upgrade(script)
             with self.assertRaises(ValueError):
                 configure_upgrade(script)
-            script.write_text(script.read_text().replace('/sys/class/block/', './') + '''
+            # Exercise the generated platform handler in a disposable filesystem.
+            # Reboot and the generic writer must never be reached after failure.
+            script.write_text(script.read_text().replace('/sys/class/block/', './')
+                              .replace('/dev/mmcblk0p', './p').replace('[ -b ', '[ -f ') + '''
 board_name() { echo askey,sbe1v1k; }
-emmc_do_upgrade() { echo "$EMMC_KERN_DEV $EMMC_ROOT_DEV $EMMC_DATA_DEV"; }
-UPGRADE_BACKUP=config
-"$1" "$2"
+emmc_do_upgrade() { echo unexpected generic writer; return 1; }
+dd() {
+    case "$1" in of=*) ;; *) command dd "$@"; return;; esac
+    echo "$*" >>trace
+    case "$*" in
+        *"of=$fault "*)
+            case "$mode" in
+                fail) return 1;;
+                second) if [ "$(grep -Fc "of=$fault " trace)" = 2 ]; then return 1; fi;;
+                short) head -c 2 >"$fault"; cat >/dev/null; return 0;;
+            esac;;
+    esac
+    command dd "$@"
+}
+if [ "$1" = check ]; then platform_check_image image.tar; exit $?; fi
+platform_do_upgrade image.tar
+if [ -n "$UPGRADE_BACKUP" ]; then echo unexpected config copy; fi
+echo 'Upgrade completed'
 ''')
+            (root / 'config').write_bytes(b'backup')
+            for index in (25, 27, 28, 29, 30):
+                (root / f'p{index}').touch()
+            shell = ['busybox', 'ash'] if shutil.which('busybox') else ['bash']
+
             def part(index, name, start, size):
                 folder = root / f'mmcblk0p{index}'
                 folder.mkdir(exist_ok=True)
@@ -62,18 +86,49 @@ UPGRADE_BACKUP=config
                 (folder / 'start').write_text(f'{start}\n')
                 (folder / 'size').write_text(f'{size}\n')
 
-            def check(expected=None, marker='SBE1V1K_LAYOUTS=mainline,large', kernel=16):
+            def check(expected=None, marker='SBE1V1K_LAYOUTS=mainline,large', kernel=16, bad=''):
                 control = root / 'sysupgrade-askey_sbe1v1k/CONTROL'
                 control.parent.mkdir(exist_ok=True)
                 control.write_text(f'BOARD=askey_sbe1v1k\n{marker}\n')
-                (control.parent / 'kernel').write_bytes(bytes(kernel))
-                (control.parent / 'root').write_bytes(b'hsqs')
+                payload = b'\xd0\x0d\xfe\xed' + bytes(kernel - 4)
+                (control.parent / 'kernel').write_bytes(b'junk' if bad == 'kernel' else payload)
+                (control.parent / 'root').write_bytes(b'junk' if bad == 'root' else b'hsqs')
                 subprocess.run(['tar', '--sort=name', '-cf', 'image.tar', control.parent.name], cwd=root, check=True)
-                for action in ('platform_check_image', 'platform_do_upgrade'):
-                    result = subprocess.run(['sh', script, action, 'image.tar'], cwd=root, capture_output=True, text=True)
-                    self.assertEqual(result.returncode == 0, bool(expected), result.stderr)
-                    targets = expected if expected and action == 'platform_do_upgrade' else ()
-                    self.assertEqual(result.stdout.strip(), ' '.join(f'/dev/mmcblk0p{i}' for i in targets))
+                def invoke(action, fault='', mode='', backup='config'):
+                    return subprocess.run([*shell, script, action], cwd=root, capture_output=True, text=True,
+                                          env=dict(os.environ, fault=fault, mode=mode, UPGRADE_BACKUP=backup))
+
+                result = invoke('check')
+                self.assertEqual(result.returncode == 0, bool(expected), result.stderr)
+                trace = root / 'trace'
+                trace.write_text('')
+                result = invoke('write')
+                if not expected:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn('Upgrade completed', result.stdout)
+                    self.assertEqual(trace.read_text(), '')
+                    return
+                k, r, d = (f'./p{i}' for i in expected)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), 'Upgrade completed')
+                self.assertEqual((root / k).read_bytes()[:kernel], payload)
+                self.assertEqual((root / r).read_bytes()[:4], b'hsqs')
+                self.assertEqual((root / d).read_bytes()[:6], b'backup')
+                self.assertEqual(invoke('write', backup='').returncode, 0)
+                self.assertEqual((root / d).read_bytes()[:4096], bytes(4096))
+                for fault, mode in ((k, 'fail'), (k, 'second'), (r, 'fail'), (r, 'short'), (d, 'fail')):
+                    with self.subTest(targets=expected, fault=fault, mode=mode):
+                        trace.write_text('')
+                        result = invoke('write', fault, mode)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertNotIn('Upgrade completed', result.stdout)
+                        self.assertIn('of=' + fault, trace.read_text())
+                        if mode == 'second':
+                            self.assertEqual(trace.read_text().count('of=' + k + ' '), 2)
+                            self.assertNotIn('of=' + d, trace.read_text())
+                        if fault == r:
+                            self.assertEqual(trace.read_text().count('of=' + k + ' '), 1)
+                            self.assertNotIn('of=' + d, trace.read_text())
 
             part(25, '0:HLOS', 81954, 14336)
             part(26, '0:HLOS_1', 96290, 14336)
@@ -81,8 +136,10 @@ UPGRADE_BACKUP=config
             part(29, 'rootfs_data', 610338, 1048576)
             part(40, 'rsvd_2', 5201954, 65536)
             check((25, 27, 29))
-            check((25, 27, 29), marker='SBE1V1K_LAYOUT=mainline')
-            check((25, 27, 29), marker='')
+            check(bad='kernel')
+            check(bad='root')
+            check(marker='SBE1V1K_LAYOUT=mainline')
+            check(marker='')
             for marker in ('SBE1V1K_LAYOUT=large', 'SBE1V1K_LAYOUT=qwrt',
                            'SBE1V1K_LAYOUTS=mainline,large\nSBE1V1K_LAYOUT=mainline'):
                 with self.subTest(marker=marker):
