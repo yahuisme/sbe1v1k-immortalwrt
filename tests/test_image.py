@@ -4,8 +4,19 @@ import unittest
 from scripts.image import inspect_archive, check_metadata, check_sizes
 
 
+# Header-only samples shared by the build gate and the device upgrade tests.
+FIT = bytes.fromhex('d00dfeed00000028') + bytes(32)
+ROOTFS = b'hsqs' + bytes(24) + b'\x04' + bytes(11) + (96).to_bytes(8, 'little') + bytes(48)
+INVALID = [dict(kernel=b'junk' + FIT[4:]), dict(kernel=FIT[:16]),
+           dict(kernel=FIT[:4] + bytes(36)), dict(kernel=FIT[:7] + b')' + FIT[8:]),
+           dict(root=b'junk' + ROOTFS[4:]), dict(root=ROOTFS[:4]),
+           dict(root=ROOTFS[:28] + b'\x03' + ROOTFS[29:])]
+INVALID += [dict(root=ROOTFS[:40] + n.to_bytes(8, 'little') + ROOTFS[48:])
+            for n in (0, 1, 97, (1 << 32) + 96)]
+
+
 class Image(unittest.TestCase):
-    def archive(self, board='askey_sbe1v1k', layout='mainline,large', extra=None, dirs=1, kernel=b'\xd0\x0d\xfe\xed', root=b'hsqs'):
+    def archive(self, board='askey_sbe1v1k', layout='mainline,large', extra=None, dirs=1, kernel=FIT, root=ROOTFS):
         out = io.BytesIO()
         with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as tar:
             for _ in range(dirs):
@@ -21,16 +32,16 @@ class Image(unittest.TestCase):
         return out
 
     def test_mainline(self):
-        self.assertEqual(inspect_archive(self.archive()), (4, 4))
+        self.assertEqual(inspect_archive(self.archive()), (40, 96))
         check_sizes(7 << 20, 122 << 20)
-        for k, r in [(0, 1), (1, 0), ((7 << 20)+1, 1), (1, (122 << 20)+1)]:
+        for k, r in [(39, 96), (40, 95), ((7 << 20)+1, 96), (40, (122 << 20)+1)]:
             with self.assertRaises(ValueError):
                 check_sizes(k, r)
 
     def test_invalid(self):
         for kwargs in [dict(dirs=0), dict(dirs=2), dict(board='other'), dict(layout='large'), dict(layout='mainline'), dict(layout=''),
                        dict(layout='mainline\nSBE1V1K_LAYOUT=mainline'), dict(extra=('kernel', b'bad')),
-                       dict(extra=('../root', b'bad')), dict(root=b'bad'), dict(kernel=b'bad')]:
+                       dict(extra=('../root', b'bad')), *INVALID]:
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 inspect_archive(self.archive(**kwargs))
 

@@ -19,8 +19,7 @@ else:
 
 PROFILE = load()
 SLOTS = {PROFILE['cache_prefix'][kind]: limit for kind, limit in
-         [('tc', 2_000_000_000), ('tb', 1_000_000_000), ('cc', 3_000_000_000), ('dl', 4_000_000_000)]}
-PREFIXES = sorted(SLOTS, key=len, reverse=True)
+         [('tc', 2_000_000_000), ('cc', 3_000_000_000), ('dl', 4_000_000_000)]}
 BUDGET = 10_000_000_000
 HEADROOM = 64 * 1024 * 1024
 
@@ -78,11 +77,7 @@ def inv():
 
 
 def owner(key):
-    # Retired toolchain keys share the standard prefix; charge as legacy,
-    # never restore/save/prune them as standard generations.
-    if any(key.startswith(prefix) for prefix in PROFILE.get('retired_cache_prefix', [])):
-        return None
-    return next((p for p in PREFIXES if key.startswith(p)), None)
+    return next((p for p in SLOTS if key.startswith(p)), None)
 
 
 def warn(message):

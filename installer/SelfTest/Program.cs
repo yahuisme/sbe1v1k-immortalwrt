@@ -84,39 +84,52 @@ foreach (string name in new[] { Images.Second, Images.First, Images.First, Image
     if (session.Request(Rrq(name)) is not string file) continue;
     sent.Add(file); // BootAsync prompts once, then finishes this transfer before reading queued RRQs.
     var reply = new byte[] { 0, 4, 0, 1 };
-    Check(await Tftp.Transfer(file, [1], reply, (_, _) => Task.FromResult<int?>(4), CancellationToken.None),
+    Check(await Tftp.Transfer(file, [1], reply, (data, _) => ValueTask.FromResult(data.Length),
+            _ => ValueTask.FromResult<int?>(4), CancellationToken.None),
         "confirmed transfer: " + file);
     Check(session.Started && session.Reply(renewed) == null && session.Reply(restart) == null, "DHCP stays closed");
 }
 Check(sent.SequenceEqual(new[] { Images.First, Images.Second }), "late first RRQ cannot repeat a Reset cue");
 
-foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "bad", "cancel", "retry", "success" })
+foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "bad", "stale", "cancel", "retry", "success" })
 {
     using var cancel = new CancellationTokenSource();
     string file = fault == "first" ? Images.First : Images.Second;
-    int attempts = 0;
+    int attempts = 0, reads = 0;
+    bool firstBlock = false;
     var buffer = new byte[2048];
-    Task<int?> Exchange(byte[] data, CancellationToken token)
+    CancellationToken deadline = default;
+    ValueTask<int> Send(byte[] data, CancellationToken token)
     {
-        if (data.Length == 516 && fault != "middle")
+        firstBlock = data.Length == 516 && fault != "middle";
+        if (!firstBlock) attempts++;
+        reads = 0;
+        return ValueTask.FromResult(data.Length);
+    }
+    ValueTask<int?> Receive(CancellationToken token)
+    {
+        if (++reads == 1) deadline = token;
+        Check(token == deadline && token.CanBeCanceled, "fixed receive deadline");
+        if (firstBlock)
         {
             new byte[] { 0, 4, 0, 1 }.CopyTo(buffer, 0);
-            return Task.FromResult<int?>(4);
+            return ValueTask.FromResult<int?>(4);
         }
-        attempts++;
         if (fault == "cancel" && attempts == 6) cancel.Cancel();
-        if (fault == "retry" && attempts == 1) return Task.FromResult<int?>(null);
-        if (fault is "bad" or "error" or "success" or "retry")
+        if (fault == "retry" && attempts == 1 || fault == "bad" && reads > 1)
+            return ValueTask.FromResult<int?>(null);
+        if (fault is "bad" or "stale" or "error" or "success" or "retry")
         {
-            new byte[] { 0, (byte)(fault == "error" ? 5 : 4), 0, (byte)(fault == "bad" ? 1 : 2) }.CopyTo(buffer, 0);
-            return Task.FromResult<int?>(4);
+            bool duplicate = fault == "bad" || fault == "stale" && reads <= 7;
+            new byte[] { 0, (byte)(fault == "error" ? 5 : 4), 0, (byte)(duplicate ? 1 : 2) }.CopyTo(buffer, 0);
+            return ValueTask.FromResult<int?>(4);
         }
-        return Task.FromResult<int?>(null); // Receive deadline only, not caller cancellation.
+        return ValueTask.FromResult<int?>(null);
     }
     try
     {
-        bool confirmed = await Tftp.Transfer(file, new byte[fault == "empty" ? 512 : 513], buffer, Exchange, cancel.Token);
-        Check(confirmed ? (fault, attempts) is ("success", 1) or ("retry", 2)
+        bool confirmed = await Tftp.Transfer(file, new byte[fault == "empty" ? 512 : 513], buffer, Send, Receive, cancel.Token);
+        Check(confirmed ? (fault, attempts) is ("success", 1) or ("retry", 2) or ("stale", 1)
                         : (fault is "last" or "empty") && attempts == 6,
             "final block outcome: " + fault);
     }

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -18,6 +19,7 @@ public partial class Wizard : Window
     bool browserOpened;
 
     readonly Func<Link, bool, string?> networkError;
+    NetworkInterface[]? refreshing;
 
     public Wizard() : this(null) { }
 
@@ -74,10 +76,12 @@ public partial class Wizard : Window
         Notify("");
         try
         {
-            ListAdapters(Link.List().ToArray());
+            refreshing = NetworkInterface.GetAllNetworkInterfaces();
+            ListAdapters(Link.List(refreshing).ToArray());
             if (Adapters.Items.Count == 0) Notify("未找到有线网卡。请接入网卡后刷新。");
         }
         catch (Exception ex) { Notify(ex.Message); }
+        finally { refreshing = null; }
     }
 
     void ListAdapters(Link[] links)
@@ -99,9 +103,9 @@ public partial class Wizard : Window
         }
     }
 
-    static string? Inspect(Link link, bool allowDown)
+    string? Inspect(Link link, bool allowDown)
     {
-        try { link.Check(allowDown); return null; }
+        try { link.Check(allowDown, refreshing); return null; }
         catch (Exception ex) { return ex.Message; }
     }
 

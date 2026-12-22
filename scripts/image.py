@@ -1,6 +1,5 @@
 """Gate the actual sysupgrade, not just its filename or build directory."""
 import json
-import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,16 +18,27 @@ REQUIRED = {pkg for app in APPS for pkg in (f'luci-app-{app}', f'luci-i18n-{app}
     'sing-box-tiny', 'ip-full', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun', 'curl',
 }
 
+CONFIG = {f'PACKAGE_{name}' for name in REQUIRED} | {
+    f'TARGET_qualcommbe_ipq95xx_DEVICE_{PROFILE}', 'JSON_OVERVIEW_IMAGE_INFO', 'USE_APK',
+    'PACKAGE_luci', 'LUCI_LANG_zh_Hans', 'CCACHE',
+}
+
 
 def check_config(text):
     values = {}
     for line in text.splitlines():
-        m = re.fullmatch(r'(?:# )?CONFIG_PACKAGE_([^ =]+)(?:=(.*)| is not set)', line)
-        if m:
-            values.setdefault(m[1], []).append(m[2] or 'n')
-    invalid = sorted(name for name in REQUIRED if values.get(name) != ['y'])
-    if invalid or values.get('sing-box', ['n']) != ['n']:
-        raise ValueError(f'Invalid built-in selection: {invalid}, full sing-box: {values.get("sing-box")}')
+        if line.startswith('CONFIG_') and '=' in line:
+            name, value = line[7:].split('=', 1)
+            values.setdefault(name, []).append(value)
+        elif line.startswith('# CONFIG_') and line.endswith(' is not set'):
+            name = line.removeprefix('# CONFIG_').removesuffix(' is not set')
+            values.setdefault(name, []).append('n')
+    invalid = sorted(name for name in CONFIG if values.get(name) != ['y'])
+    full = values.get('PACKAGE_sing-box', ['n'])
+    if invalid or full != ['n']:
+        raise ValueError(f'Invalid built-in selection: {invalid}, full sing-box: {full}')
+    if 'y' in values.get('USE_LLVM_HOST', []):
+        raise ValueError('Host LLVM selected but unavailable in the builder; review include/bpf.mk')
 
 
 def check_packages(installed):
@@ -38,7 +48,7 @@ def check_packages(installed):
 
 
 def check_sizes(kernel, root):
-    if not (0 < kernel <= 7 << 20 and 0 < root <= 122 << 20):
+    if not (40 <= kernel <= 7 << 20 and 96 <= root <= 122 << 20):
         raise ValueError(f'Outside Mainline partition limits: {kernel=}, {root=}')
 
 
@@ -68,13 +78,20 @@ def inspect_archive(stream, dest=None):
         expected = f'BOARD={PROFILE}\nSBE1V1K_LAYOUTS=mainline,large\n'.encode()
         if tar.extractfile(files['CONTROL']).read(256) != expected:
             raise ValueError('Wrong CONTROL board, layout or member order')
-        for part, magic in [('kernel', b'\xd0\x0d\xfe\xed'), ('root', b'hsqs')]:
+        for part in ('kernel', 'root'):
             with tar.extractfile(files[part]) as src:
-                if src.read(4) != magic:
-                    raise ValueError(f'Invalid {part} format')
+                header = src.read(40 if part == 'kernel' else 96)
+                if part == 'kernel':
+                    valid = (header[:4] == b'\xd0\x0d\xfe\xed' and
+                             40 <= int.from_bytes(header[4:8], 'big') <= files[part].size)
+                else:
+                    valid = (header[:4] == b'hsqs' and header[28:30] == b'\x04\x00' and
+                             96 <= int.from_bytes(header[40:48], 'little') <= files[part].size)
+                if not valid:
+                    raise ValueError(f'Invalid {part} format or length')
                 if dest is not None:
                     with (dest / part).open('xb') as out:
-                        out.write(magic)
+                        out.write(header)
                         shutil.copyfileobj(src, out)
         return sizes
 

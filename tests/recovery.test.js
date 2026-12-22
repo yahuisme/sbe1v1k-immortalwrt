@@ -116,7 +116,8 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
     await flush();
   }
   const context = vm.createContext({Blob, AbortController, document: {getElementById: get, querySelectorAll: () => nav,
-    querySelector: () => new Element(), createElement: () => new Element()},
+    querySelector: selector => selector === '.file-picker' ? new Element() :
+      nav.find(el => selector === `[data-view="${el['data-view']}"]`), createElement: () => new Element()},
     location: {hash, replace(value) { this.hash = value; }}, window: new Element(), XMLHttpRequest: XHR,
     FileReader: class extends Element {
       async readAsArrayBuffer(file) { this.result = await file.arrayBuffer(); this.emit('load'); }
@@ -170,8 +171,10 @@ async function checkLarge() {
     Object.assign(p.status, {ok: 1, reboot: 0});
     p.posts[0].emit('load'); await flush();
     if (move !== 'success') {
-      assert.equal(p.get('choose-button').disabled, true);
-      assert.equal(p.posts.length, 1);
+      assert.equal(p.get('upload-button').disabled, true, move);
+      assert.equal(p.visible('state').textContent, '核对失败', move);
+      p.get('upload-button').emit('click');
+      assert.equal(p.posts.length, 1, move);
       continue;
     }
     assert.match(p.visible('device-layout').textContent, /large/);
@@ -192,7 +195,18 @@ async function checkLarge() {
   const mixed = await page(largeInfo, largeRows().concat(partitions().filter(p => p.number === 40)));
   await mixed.select(image());
   assert.equal(mixed.get('upload-button').disabled, true, 'unexpected large GPT tail');
+  const direct = await page(largeInfo, largeRows(), '#layout');
+  assert.equal(direct.get('repartition-button').disabled, true);
+  direct.visible('return-button').emit('click');
+  assert.equal(direct.context.location.hash, '#firmware');
+  direct.visible('recovery-nav');
+  assert.equal(direct.posts.length, 0);
+  const locked = await page({...largeInfo, firmware_locked: 1}, largeRows(), '#layout');
+  assert.equal(locked.get('return-button').hidden, true);
+  locked.get('return-button').emit('click');
+  assert.equal(locked.context.location.hash, '#layout');
   const recovery = await page(largeInfo, largeRows());
+  assert.equal(recovery.nav.find(el => el['data-view'] === 'layout').hidden, true);
   for (const control of [board, board + pin, board + dual + pin, board + dual + dual]) {
     await recovery.select(image(control));
     assert.equal(recovery.get('upload-button').disabled, true);
@@ -399,7 +413,8 @@ async function main() {
     q.get('upload-button').emit('click');
   }
   for (const bad of [image(board + dual, 'hsqs'), image(board + dual, squashfs(0)),
-    image(board + dual, squashfs(97)), image(board + dual, squashfs(96, 3)),
+    image(board + dual, squashfs(1)), image(board + dual, squashfs(97)),
+    image(board + dual, squashfs(2 ** 32 + 96)), image(board + dual, squashfs(96, 3)),
     image(board + dual, undefined, fit(0)), image(board + dual, undefined, fit(41))]) {
     await q.select(bad);
     assert.equal(q.get('upload-button').disabled, true, 'invalid FIT/SquashFS header before erase');

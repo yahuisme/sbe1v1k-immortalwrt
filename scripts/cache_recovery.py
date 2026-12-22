@@ -11,11 +11,10 @@ import gzip
 import zlib
 from contextlib import redirect_stdout
 
-try:
-    from . import cache as toolchain, bootstrap_cache as bootstrap
-except ImportError:
+if __package__:
+    from . import cache as toolchain
+else:
     import cache as toolchain
-    import bootstrap_cache as bootstrap
 
 
 def clear(path):
@@ -33,8 +32,6 @@ def clear_restored(kind, root):
     if kind == 'toolchain':
         for name in ('build_dir', 'staging_dir'):
             clear(root / name)
-    elif kind == 'bootstrap':
-        bootstrap.clear_host(root)
     else:
         clear(root)
         root.mkdir(parents=True, exist_ok=True)
@@ -53,15 +50,15 @@ def extract_rolling(candidate, root):
 
 
 def restore(kind, root, archive, expected, restored, outcome):
-    exact = kind in ('toolchain', 'bootstrap')
+    exact = kind == 'toolchain'
     candidate = archive / (kind + '.tar.gz')
     clear_restored(kind, root)
     hit = False
     try:
         if outcome == 'success' and restored and (not exact or restored == expected):
-            if kind == 'toolchain':
+            if exact:
                 candidate = toolchain.toolchain_archive.candidate(archive)
-            elif not exact:
+            else:
                 current = archive / (kind + '.tar.zst')
                 if current.exists() or current.is_symlink():
                     if candidate.exists() or candidate.is_symlink():
@@ -73,10 +70,9 @@ def restore(kind, root, archive, expected, restored, outcome):
                 keyfile = archive / 'key'
                 if keyfile.is_symlink() or not keyfile.is_file():
                     raise ValueError('missing/linked exact cache metadata')
-                restorer = toolchain if kind == 'toolchain' else bootstrap
                 try:
                     with redirect_stdout(sys.stderr):
-                        restored_ok = restorer.restore(root, archive, expected)
+                        restored_ok = toolchain.restore(root, archive, expected)
                 except FileNotFoundError as exc:
                     # Missing archive inputs are recoverable, not cleanup failures.
                     if exc.filename not in (str(candidate), str(keyfile)):
@@ -84,8 +80,7 @@ def restore(kind, root, archive, expected, restored, outcome):
                     raise ValueError(f'exact cache input disappeared: {exc.filename}') from exc
                 if not restored_ok:
                     raise ValueError(f'{kind} archive disappeared before restore')
-                if kind == 'toolchain':
-                    toolchain.validate_artifacts(root)
+                toolchain.validate_artifacts(root)
             else:
                 extract_rolling(candidate, root)
             hit = True
@@ -104,12 +99,11 @@ def restore(kind, root, archive, expected, restored, outcome):
     print('poisoned=' + str(exact and not hit and bool(restored or outcome != 'success')).lower())
 
 
-
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='mode', required=True)
     unpack = commands.add_parser('restore')
-    unpack.add_argument('kind', choices=['ccache', 'dl', 'toolchain', 'bootstrap'])
+    unpack.add_argument('kind', choices=['ccache', 'dl', 'toolchain'])
     unpack.add_argument('root', type=Path)
     unpack.add_argument('archive', type=Path)
     unpack.add_argument('expected')

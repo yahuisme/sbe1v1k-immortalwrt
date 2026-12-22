@@ -783,11 +783,11 @@
 +        if(fit.getUint32(0)!==0xd00dfeed||total<40||total>entry.size)
 +          throw new Error("内核 FIT 格式或长度异常。");
 +      }else{
-+        if(entry.size<48||entry.size>122*MiB)throw new Error("根文件系统不完整或超过 122 MiB。");
++        if(entry.size<96||entry.size>122*MiB)throw new Error("根文件系统不完整或超过 122 MiB。");
 +        var root=new DataView((await read(48)).buffer);
 +        var used=root.getUint32(40,true);
 +        if(root.getUint32(0,true)!==0x73717368||root.getUint16(28,true)!==4||
-+           !used||used>entry.size||root.getUint32(44,true)!==0)
++           used<96||used>entry.size||root.getUint32(44,true)!==0)
 +          throw new Error("根文件系统 SquashFS 格式或长度异常。");
 @@ -829 +774,0 @@
 -      off+=512+Math.ceil(size/512)*512;
@@ -1142,7 +1142,7 @@
 +  if(activeView==="layout")return validateConfirmation();
 +  if(busy||activeView!=="firmware")return;
 +  if(migrated)document.getElementById("view-copy").textContent=firmwareLocked?
-+    "Web U-Boot 已安装。设备状态未核实，请保持供电，不要重启或重复安装。":profiles.firmware.copy;
++    "分区或写入锁尚未核实，请保持供电，不要重启或重复安装。":profiles.firmware.copy;
 +  if(migrated&&firmwareLocked)setState("核对失败","error","未能核实设备状态，请保持供电，不要重启或重复安装。");
 +  else if(error)setState("未通过","error",error);
 +  else if(selectedFileFormat==="pending")setState("检查中","idle","正在核对固件格式和布局。");
@@ -1153,7 +1153,7 @@
 +function canMigrate(){
 +  return activeView==="layout"&&!busy&&!migrated&&fileReady()&&activeLayout==="mainline"&&
 +    (layoutSelect.value==="mainline"||layoutSelect.value==="large")&&confirmInput.checked;
-@@ -1127,8 +930,10 @@
+@@ -1127,8 +930,11 @@
 -  var qwrt=layoutSelect.value==="qwrt";
 -  var authorized=!qwrt||qwrtUnlocked;
 -  repartitionButton.disabled=busy||confirmInput.value!=="SBE1V1K_REPARTITION"||!authorized;
@@ -1167,12 +1167,13 @@
 +  if(confirmInput.disabled)confirmInput.checked=false;
 +  repartitionButton.disabled=!canMigrate();
 +  if(busy||activeView!=="layout")return;
++  returnButton.hidden=!!pollEpoch||(directInstall&&activeLayout!=="large");
 +  if(firmwareLocked)setState("已锁定","error",lockReason);
 +  else if(activeLayout!=="mainline")setState("已锁定","error","已是大分区，请返回系统恢复直接刷入固件。");
 +  else if(!fileReady())setState("预检固件","idle",selectedFileFormat==="pending"?"正在检查固件。":"请先选择已核对 SHA-256 的同版固件。");
 +  else if(!confirmInput.checked)setState("待确认","idle","请确认备份已完成。");
 +  else setState("就绪","success","请点击「安装 Web U-Boot」。");
-@@ -1139,3 +944,12 @@
+@@ -1139,3 +945,12 @@
 -  chooseButton.disabled=value;
 -  confirmInput.disabled=value;
 -  layoutSelect.disabled=value;
@@ -1188,10 +1189,10 @@
 +  }
 +  chooseButton.disabled=fileInput.disabled=!canSelectFile();
 +  validateConfirmation();
-@@ -1143,2 +956,0 @@
+@@ -1143,2 +957,0 @@
 -  restoreChooseButton.disabled=value;
 -  restoreConfirmInput.disabled=value;
-@@ -1146,5 +958,2 @@
+@@ -1146,5 +959,2 @@
 -  for(var i=0;i<buttons.length;i++)buttons[i].disabled=value;
 -  uploadButton.disabled=value||!selectedFile||selectedFileFormat==="pending"||!!fileError();
 -  updateImageLayoutChoice();
@@ -1199,9 +1200,9 @@
 -    (layoutSelect.value==="qwrt"&&!qwrtUnlocked);
 +  for(var i=0;i<buttons.length;i++)buttons[i].disabled=value||blockedView(buttons[i].getAttribute("data-view"));
 +  uploadButton.disabled=busy||!canUpload();
-@@ -1153 +961,0 @@
+@@ -1153 +962,0 @@
 -  updateRestoreControls();
-@@ -1162,45 +969,0 @@
+@@ -1162,45 +970,0 @@
 -function restoreConfirmationToken(){
 -  var part=selectedPartition();
 -  return part?"SBE1V1K_RESTORE:"+part.id:"";
@@ -1247,30 +1248,30 @@
 -  updateRestoreControls();
 -}
 -
-@@ -1207,0 +971 @@
+@@ -1207,0 +972 @@
 +  if(busy||activeView!=="backup")return;
-@@ -1209,2 +973,2 @@
+@@ -1209,2 +974,2 @@
 -  backupButton.disabled=busy||!part;
 -  backupHelp.className="backup-help";
 +  backupButton.disabled=!part;
 +  backupHelp.className=partitionsLoaded?"backup-help":"backup-help error";
-@@ -1212,2 +976,3 @@
+@@ -1212,2 +977,3 @@
 -    document.getElementById("target-value").textContent="Select a partition";
 -    document.getElementById("limit-value").textContent=partitionsLoaded?"Not selected":"Loading GPT";
 +    if(!partitionsLoaded)setState("不可用","error",backupHelp.textContent);
 +    document.getElementById("target-value").textContent="请选择分区";
 +    document.getElementById("limit-value").textContent=partitionsLoaded?"未选择":"正在读取分区表";
-@@ -1215,2 +980,2 @@
+@@ -1215,2 +981,2 @@
 -      backupHelp.textContent="Choose one eMMC area or GPT partition.";
 -      setState("Idle","idle","Choose a partition to download.");
 +      backupHelp.textContent="请选择 eMMC 启动区或 GPT 分区。";
 +      setState("待操作","idle","请选择要下载的分区。");
-@@ -1218 +982,0 @@
+@@ -1218 +983,0 @@
 -    updateRestoreControls();
-@@ -1224 +988 @@
+@@ -1224 +989 @@
 -  backupHelp.textContent=(part.kind==="hardware"?"Hardware boot area; ":"Starts at LBA "+part.start+"; ")+part.blocks+" logical blocks.";
 +  backupHelp.textContent=(part.kind==="hardware"?"硬件启动区；":"起始 LBA："+part.start+"; ")+part.blocks+" 个逻辑块。";
-@@ -1226,2 +990,17 @@
+@@ -1226,2 +991,17 @@
 -  setState("Ready","success","Partition is ready for a read-only download.");
 -  updateRestoreControls();
 +  setState("就绪","success","可以开始只读下载。");
@@ -1290,17 +1291,17 @@
 +      timer=setTimeout(function(){controller.abort();reject(new Error(url))},timeout);
 +    })]);
 +  }finally{clearTimeout(timer)}
-@@ -1232,3 +1011 @@
+@@ -1232,3 +1012 @@
 -    var response=await fetch("/partitions",{cache:"no-store"});
 -    if(!response.ok)throw new Error("partition request failed");
 -    var data=await response.json();
 +    var data=await readJSON("/partitions");
-@@ -1240 +1017 @@
+@@ -1240 +1018 @@
 -    placeholder.textContent=partitions.length?"Choose a partition":"No GPT partitions found";
 +    placeholder.textContent=partitions.length?"请选择分区":"未找到分区";
-@@ -1248,0 +1026 @@
+@@ -1248,0 +1027 @@
 +    partitionLayout=matchesRows(mainlineRows)?"mainline":matchesRows(largeRows)?"large":"";
-@@ -1254,10 +1032 @@
+@@ -1254,10 +1033 @@
 -    partitionsLoaded=false;
 -    partitionSelect.textContent="";
 -    var failed=document.createElement("option");
@@ -1312,7 +1313,7 @@
 -    backupHelp.className="backup-help error";
 -    if(activeView==="backup")setState("Unavailable","error","The eMMC partition table could not be loaded.");
 +    invalidatePartitions();
-@@ -1266,0 +1036,17 @@
+@@ -1266,0 +1037,17 @@
 +function invalidatePartitions(){
 +  partitionsLoaded=false;
 +  partitionLayout="";
@@ -1330,11 +1331,10 @@
 +  return firstInstall&&view!==(migrated?"firmware":"layout");
 +}
 +
-@@ -1268 +1054,12 @@
+@@ -1268 +1055,11 @@
 -  if(busy||!profiles[view])return;
 +  if(busy||blockedView(view)||!Object.prototype.hasOwnProperty.call(profiles,view))return;
 +  if(view==="layout"&&!firstInstall){
-+    returnButton.hidden=directInstall;
 +    document.getElementById("recovery-nav").hidden=true;
 +    document.getElementById("app").classList.add("install");
 +    firstInstall=true;
@@ -1749,7 +1749,7 @@
 @@ -1636,0 +1323,10 @@
 +var directInstall=location.hash==="#layout";
 +returnButton.addEventListener("click",function(){
-+  if(directInstall||pollEpoch||activeView!=="layout")return;
++  if(busy||pollEpoch||activeView!=="layout"||(directInstall&&activeLayout!=="large"))return;
 +  firstInstall=false;
 +  clearSelection();
 +  document.getElementById("recovery-nav").hidden=false;

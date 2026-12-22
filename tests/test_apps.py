@@ -37,18 +37,24 @@ class Integration(unittest.TestCase):
         from scripts.image import check_config, check_packages
         installed = dict.fromkeys(REQUIRED, '1.0-r1')
         check_packages(installed)
-        config = {p: f'CONFIG_PACKAGE_{p}=y' for p in REQUIRED}
+        config = {p: f'CONFIG_PACKAGE_{p}=y' for p in REQUIRED | {'luci'}}
+        for symbol in ('TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k', 'JSON_OVERVIEW_IMAGE_INFO',
+                       'USE_APK', 'LUCI_LANG_zh_Hans', 'CCACHE'):
+            config[symbol] = f'CONFIG_{symbol}=y'
         check_config('\n'.join(config.values()))
         for pkg, line in config.items():
             with self.subTest(pkg=pkg):
-                with self.assertRaises(ValueError):
-                    check_packages({k: v for k, v in installed.items() if k != pkg})
-                for bad in ['', line[:-1]+'m', line[:-1]+'n', line+'\n'+line,
-                            line + '\n# CONFIG_PACKAGE_' + pkg + ' is not set']:
+                if pkg in installed:
+                    with self.assertRaises(ValueError):
+                        check_packages({k: v for k, v in installed.items() if k != pkg})
+                for bad in ['', line[:-1]+'m', line[:-1]+'n', line+'\n'+line, '# ' + line,
+                            line + '\n# ' + line[:-2] + ' is not set']:
                     with self.assertRaises(ValueError):
                         check_config('\n'.join((config | {pkg: bad}).values()))
         with self.assertRaises(ValueError):
             check_config('\n'.join(config.values()) + '\nCONFIG_PACKAGE_sing-box=y')
+        with self.assertRaisesRegex(ValueError, 'LLVM'):
+            check_config('\n'.join(config.values()) + '\nCONFIG_USE_LLVM_HOST=y')
         with self.assertRaises(ValueError):
             check_packages(installed | {'sing-box': '1'})
 

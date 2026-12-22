@@ -17,7 +17,7 @@ def load():
     if not re.fullmatch(r'[a-z0-9_]+/[a-z0-9_]+', data['target']):
         raise ValueError('invalid target')
     prefixes = data['cache_prefix']
-    if (set(prefixes) != {'tb', 'tc', 'cc', 'dl'} or len(set(prefixes.values())) != len(prefixes)
+    if (set(prefixes) != {'tc', 'cc', 'dl'} or len(set(prefixes.values())) != len(prefixes)
             or any(not re.fullmatch(kind + r'-v[0-9]+-immortalwrt[.-]', prefix)
                    for kind, prefix in prefixes.items())):
         raise ValueError('incomplete cache namespaces')

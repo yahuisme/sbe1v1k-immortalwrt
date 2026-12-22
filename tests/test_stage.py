@@ -157,18 +157,15 @@ class PublishTests(unittest.TestCase):
         sizes = {icon[6 + i * 16] or 256 for i in range(int.from_bytes(icon[4:6], 'little'))}
         self.assertTrue({16, 32, 48, 256} <= sizes)
 
-    def test_assistant_boot_boundaries(self):
-        source = Path('installer/Assistant/Tftp.cs').read_text()
-        boot = source.split('Task BootAsync(')[1]
-        self.assertNotIn('while (!lease.Ready)', boot)
-        self.assertIn('Socket.Select(', boot)
-        self.assertIn('session.Request(', boot)
-        self.assertIn('session.Reply(', boot)
-        self.assertIn('timeout.IsCancellationRequested && !token.IsCancellationRequested', source)
-        self.assertIn('file == Images.Second && last', source)
-        checks = Path('installer/SelfTest/Program.cs').read_text()
-        self.assertIn('Tftp.Transfer(', checks)
-        self.assertIn('Tftp.ReadRequest(packet) != nextFile', Path('installer/Assistant/Dhcp.cs').read_text())
+    def test_assistant_selftest_sources(self):
+        # Protocol behavior runs in SelfTest; ensure it links the production code.
+        project = Path('installer/SelfTest/SelfTest.csproj')
+        compile_item, = ET.parse(project).findall('ItemGroup/Compile')
+        included = set(project.parent.glob(compile_item.get('Include')))
+        for pattern in compile_item.get('Exclude', '').split(';'):
+            included.difference_update(project.parent.glob(pattern))
+        for name in ('Dhcp.cs', 'Link.cs', 'Tftp.cs', 'Recovery.cs', 'Layout.cs'):
+            self.assertIn(project.parent / '../Assistant' / name, included)
 
     def test_assistant_profile(self):
         source = Path('installer/Assistant/Recovery.cs').read_text()
@@ -253,7 +250,7 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn('打开备份文件夹', guide)
         order = ['### 04　安装 Web U-Boot', '备份已完成', '继续首次安装', '默认（mainline）', '大分区（large）',
                  '选择固件', '已识别双布局固件', '我已完成备份，确认这是原厂机',
-                 'Web U-Boot 已安装', '### 05　刷入固件',
+                 '就绪', 'Web U-Boot 已安装', '请上传已检查的固件', '核对失败', '### 05　刷入固件',
                  '上传并刷入固件', '写入完成']
         self.assertEqual(sorted(order, key=guide.index), order)
 

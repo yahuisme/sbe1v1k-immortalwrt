@@ -66,29 +66,6 @@ runs:
       if: steps.tc_budget.outputs.save == 'true'
       shell: bash -e {0}
       run: python3 scripts/cache_helper.py cleanup '${{ env.TC_PREFIX }}' '${{ env.TC_KEY }}' '${{ steps.tc_budget.outputs.before-ids }}'
-    - name: Check bootstrap cache budget
-      id: tb_budget
-      if: env.TC_HIT != 'true' && env.TB_HIT != 'true' && env.TB_POISONED != 'true'
-      env:
-        BOOTSTRAP_KEY: ${{ env.TB_KEY }}
-      shell: bash -e {0}
-      run: |
-        if [ ! -s tbarchive/bootstrap.tar.gz ]; then
-          echo 'save=false' >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        sudo chown -R "$(id -u):$(id -g)" tbarchive
-        python3 scripts/cache_helper.py admit '${{ env.TB_PREFIX }}' tbarchive/bootstrap.tar.gz "$BOOTSTRAP_KEY"
-    - name: Save compiler bootstrap
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-      if: steps.tb_budget.outputs.save == 'true'
-      with: {path: tbarchive, key: '${{ env.TB_KEY }}'}
-    - name: Prune old bootstrap caches
-      if: steps.tb_budget.outputs.save == 'true'
-      env:
-        BOOTSTRAP_KEY: ${{ env.TB_KEY }}
-      shell: bash -e {0}
-      run: python3 scripts/cache_helper.py cleanup '${{ env.TB_PREFIX }}' "$BOOTSTRAP_KEY" '${{ steps.tb_budget.outputs.before-ids }}'
     - name: Check download cache budget
       id: dl_budget
       if: steps.dl_changed.outputs.save == 'true'

@@ -3,7 +3,6 @@
   "device": "SBE1V1K",
   "target": "qualcommbe/ipq95xx",
   "cache_prefix": {
-    "tb": "tb-v1-immortalwrt-",
     "tc": "tc-v3-immortalwrt-",
     "cc": "cc-v3-immortalwrt.",
     "dl": "dl-v3-immortalwrt."

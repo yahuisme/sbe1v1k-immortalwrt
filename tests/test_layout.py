@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from scripts.pin_layout import apply, configure_upgrade
+from test_image import FIT, ROOTFS, INVALID
 
 
 class LayoutTests(unittest.TestCase):
@@ -55,6 +56,17 @@ platform_do_upgrade() {
             script.write_text(script.read_text().replace('/sys/class/block/', './')
                               .replace('/dev/mmcblk0p', './p').replace('[ -b ', '[ -f ') + '''
 board_name() { echo askey,sbe1v1k; }
+command -v hexdump >/dev/null || hexdump() { busybox hexdump "$@"; }
+tar() {
+    case "$3" in */kernel|*/root) echo "$3" >>extracts;; esac
+    command tar "$@" || return 1
+    if [ "$mode" = source ] && [ "$3" = sysupgrade-askey_sbe1v1k/root ] &&
+       [ "$(grep -Fc /root extracts)" = 2 ]; then return 1; fi
+}
+tee() {
+    command tee "$@" || return 1
+    if [ "$mode" = tee ]; then return 1; fi
+}
 emmc_do_upgrade() { echo unexpected generic writer; return 1; }
 dd() {
     case "$1" in of=*) ;; *) command dd "$@"; return;; esac
@@ -86,13 +98,12 @@ echo 'Upgrade completed'
                 (folder / 'start').write_text(f'{start}\n')
                 (folder / 'size').write_text(f'{size}\n')
 
-            def check(expected=None, marker='SBE1V1K_LAYOUTS=mainline,large', kernel=16, bad=''):
+            def check(expected=None, marker='SBE1V1K_LAYOUTS=mainline,large', kernel=FIT, rootfs=ROOTFS):
                 control = root / 'sysupgrade-askey_sbe1v1k/CONTROL'
                 control.parent.mkdir(exist_ok=True)
                 control.write_text(f'BOARD=askey_sbe1v1k\n{marker}\n')
-                payload = b'\xd0\x0d\xfe\xed' + bytes(kernel - 4)
-                (control.parent / 'kernel').write_bytes(b'junk' if bad == 'kernel' else payload)
-                (control.parent / 'root').write_bytes(b'junk' if bad == 'root' else b'hsqs')
+                (control.parent / 'kernel').write_bytes(kernel)
+                (control.parent / 'root').write_bytes(rootfs)
                 subprocess.run(['tar', '--sort=name', '-cf', 'image.tar', control.parent.name], cwd=root, check=True)
                 def invoke(action, fault='', mode='', backup='config'):
                     return subprocess.run([*shell, script, action], cwd=root, capture_output=True, text=True,
@@ -102,6 +113,8 @@ echo 'Upgrade completed'
                 self.assertEqual(result.returncode == 0, bool(expected), result.stderr)
                 trace = root / 'trace'
                 trace.write_text('')
+                extracts = root / 'extracts'
+                extracts.write_text('')
                 result = invoke('write')
                 if not expected:
                     self.assertNotEqual(result.returncode, 0)
@@ -111,14 +124,18 @@ echo 'Upgrade completed'
                 k, r, d = (f'./p{i}' for i in expected)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), 'Upgrade completed')
-                self.assertEqual((root / k).read_bytes()[:kernel], payload)
-                self.assertEqual((root / r).read_bytes()[:4], b'hsqs')
+                for name in ('root', 'kernel'):
+                    self.assertEqual(extracts.read_text().count('/' + name), 2, name)
+                self.assertEqual((root / k).read_bytes()[:len(kernel)], kernel)
+                self.assertEqual((root / r).read_bytes()[:len(rootfs)], rootfs)
                 self.assertEqual((root / d).read_bytes()[:6], b'backup')
                 self.assertEqual(invoke('write', backup='').returncode, 0)
                 self.assertEqual((root / d).read_bytes()[:4096], bytes(4096))
-                for fault, mode in ((k, 'fail'), (k, 'second'), (r, 'fail'), (r, 'short'), (d, 'fail')):
+                for fault, mode in ((k, 'fail'), (k, 'second'), (r, 'fail'), (r, 'short'),
+                                    (r, 'source'), (k, 'tee'), (d, 'fail')):
                     with self.subTest(targets=expected, fault=fault, mode=mode):
                         trace.write_text('')
+                        extracts.write_text('')
                         result = invoke('write', fault, mode)
                         self.assertNotEqual(result.returncode, 0)
                         self.assertNotIn('Upgrade completed', result.stdout)
@@ -136,8 +153,9 @@ echo 'Upgrade completed'
             part(29, 'rootfs_data', 610338, 1048576)
             part(40, 'rsvd_2', 5201954, 65536)
             check((25, 27, 29))
-            check(bad='kernel')
-            check(bad='root')
+            for i, invalid in enumerate(INVALID):
+                with self.subTest(invalid=i):
+                    check(kernel=invalid.get('kernel', FIT), rootfs=invalid.get('root', ROOTFS))
             check(marker='SBE1V1K_LAYOUT=mainline')
             check(marker='')
             for marker in ('SBE1V1K_LAYOUT=large', 'SBE1V1K_LAYOUT=qwrt',
@@ -145,7 +163,7 @@ echo 'Upgrade completed'
                 with self.subTest(marker=marker):
                     check(marker=marker)
             with self.subTest(oversize=True):
-                check(kernel=7 * 1024 * 1024 + 1)
+                check(kernel=FIT + bytes((7 << 20) + 1 - len(FIT)))
             part(27, 'chainloader', 110626, 8192)
             check()
             part(28, 'kernel', 118818, 65536)

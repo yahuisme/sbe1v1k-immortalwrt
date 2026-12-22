@@ -13,14 +13,14 @@ internal sealed record Link(string Id, int Index, string Label)
     static bool Ethernet(NetworkInterface n) => n.NetworkInterfaceType == NetworkInterfaceType.Ethernet &&
         n.Supports(NetworkInterfaceComponent.IPv4) && n.GetPhysicalAddress().GetAddressBytes().Length == 6;
 
-    public static IEnumerable<Link> List() => NetworkInterface.GetAllNetworkInterfaces().Where(Ethernet)
+    public static IEnumerable<Link> List(NetworkInterface[] all) => all.Where(Ethernet)
         .Select(n => new Link(n.Id, n.GetIPProperties().GetIPv4Properties().Index,
             $"{n.Name}  ·  {n.Description}  ·  {n.GetPhysicalAddress()}"));
 
     // Physical cabling cannot be inferred. Require explicit confirmation in addition to isolation.
-    public void Check(bool allowDown = false)
+    public void Check(bool allowDown = false, NetworkInterface[]? snapshot = null)
     {
-        var all = NetworkInterface.GetAllNetworkInterfaces();
+        var all = snapshot ?? NetworkInterface.GetAllNetworkInterfaces();
         var nic = all.SingleOrDefault(n => n.Id == Id && Ethernet(n));
         if (nic == null || (!allowDown && nic.OperationalStatus != OperationalStatus.Up))
             throw new IOException("请确认所选专用网卡和 LAN1 链路。");

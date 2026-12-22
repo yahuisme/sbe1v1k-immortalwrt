@@ -1,4 +1,4 @@
-"""Validate exact-cache member graphs before extraction, within each tier's roots."""
+"""Validate toolchain member graphs before extraction."""
 from contextlib import contextmanager
 import gzip
 import os
@@ -17,7 +17,7 @@ def gzip_headers(archive):
             pass
 
 
-def _link_target(name, entry, root, allowed, *, config_rpath):
+def _link_target(name, entry, root, allowed):
     target = Path(entry.linkname)
     if entry.islnk():
         resolved = Path(os.path.normpath(root / target))
@@ -29,11 +29,11 @@ def _link_target(name, entry, root, allowed, *, config_rpath):
         if target.is_relative_to(root):
             if not allowed(target.relative_to(root).as_posix()):
                 # Official prereq links only: scripts/ is already hashed with its
-                # permissions by inventory(). Never admit arbitrary TOPDIR links.
+                # permissions by the toolchain key. Never admit arbitrary TOPDIR links.
                 script = {'staging_dir/host/bin/xxd': 'scripts/xxdi.pl',
                           'staging_dir/host/bin/ldconfig': 'scripts/noop.sh'}.get(name)
                 # Native autoreconf supplies this input to host build trees.
-                if (config_rpath and name.startswith('build_dir/host/')
+                if (name.startswith('build_dir/host/')
                         and len(Path(name).parts) >= 4
                         and Path(name).name == 'config.rpath'):
                     script = 'scripts/config.rpath'
@@ -69,7 +69,7 @@ def _link_target(name, entry, root, allowed, *, config_rpath):
     return resolved
 
 
-def _link_chain(target, members, root, seen, allowed, config_rpath):
+def _link_chain(target, members, root, seen, allowed):
     while target.is_relative_to(root):
         relative = target.relative_to(root).as_posix()
         item = members.get(relative)
@@ -78,10 +78,10 @@ def _link_chain(target, members, root, seen, allowed, config_rpath):
         if relative in seen:
             raise ValueError('archive link cycle')
         seen.add(relative)
-        target = _link_target(relative, item, root, allowed, config_rpath=config_rpath)
+        target = _link_target(relative, item, root, allowed)
 
 
-def validate(headers, root, allowed, *, config_rpath=False):
+def validate(headers, root, allowed):
     members = {}
     with headers as tf:
         for entry in tf:
@@ -118,8 +118,8 @@ def validate(headers, root, allowed, *, config_rpath=False):
                     linked = members.get(prefix.as_posix())
                     if linked and (linked.issym() or linked.islnk()):
                         raise ValueError('archive link target traverses another link')
-            target = _link_target(name, entry, root, allowed, config_rpath=config_rpath)
-            _link_chain(target, members, root, {name}, allowed, config_rpath)
+            target = _link_target(name, entry, root, allowed)
+            _link_chain(target, members, root, {name}, allowed)
             if entry.islnk() and (target.relative_to(root).as_posix() not in members
                                   or not members[target.relative_to(root).as_posix()].isfile()):
                 raise ValueError('invalid archive hardlink')

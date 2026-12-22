@@ -38,7 +38,7 @@ jobs:
         persist-credentials: false
 
     - name: Check firmware contracts
-      run: PYTHONPATH=tests python3 -m unittest test_image test_layout test_go_host
+      run: PYTHONPATH=tests python3 -m unittest test_image test_layout test_go_host test_apps test_release_inventory
 
     - name: Load cache namespaces
       run: python3 scripts/build_profile.py >> "$GITHUB_ENV"
@@ -74,7 +74,7 @@ jobs:
       env:
         RESTORED_DL_KEY: ${{ steps.dl_restore.outputs.matched-key }}
       run: |
-        mkdir -p build-record openwrt_bin dlcache tcarchive ccarchive dlarchive tbarchive
+        mkdir -p build-record openwrt_bin dlcache tcarchive ccarchive dlarchive
 
         # The runner owns GITHUB_OUTPUT, not the elevated cache helper.
         # shellcheck disable=SC2024
@@ -86,7 +86,7 @@ jobs:
         IMAGE_ID=$(docker image inspect --format "{{.Id}}" "$IMAGE")
         [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
         echo "IMAGE_ID=$IMAGE_ID" >> "$GITHUB_ENV"
-        docker run -d --name DK -v "$PWD/build-record:/build-record" -v "$PWD/user:$DK_USER:ro" -v "$PWD/openwrt_bin:$DK_BIN" -v "$PWD/compiler:/compiler" -v "$PWD/compiler/ccache:/ghcache" -v "$PWD/scripts:/cache-scripts:ro" -v "$PWD/docker:/builder-context:ro" -v "$PWD/tcarchive:/tcarchive" -v "$PWD/tbarchive:/tbarchive" -v "$PWD/ccarchive:/ccarchive" -v "$PWD/dlarchive:/dlarchive" -v "$PWD/dlcache:/dlcache" "$IMAGE_ID" sleep infinity
+        docker run -d --name DK -v "$PWD/build-record:/build-record" -v "$PWD/user:$DK_USER:ro" -v "$PWD/openwrt_bin:$DK_BIN" -v "$PWD/compiler:/compiler" -v "$PWD/compiler/ccache:/ghcache" -v "$PWD/scripts:/cache-scripts:ro" -v "$PWD/docker:/builder-context:ro" -v "$PWD/tcarchive:/tcarchive" -v "$PWD/ccarchive:/ccarchive" -v "$PWD/dlarchive:/dlarchive" -v "$PWD/dlcache:/dlcache" "$IMAGE_ID" sleep infinity
         BUILDER_FINGERPRINT=$(docker exec -u 0 DK python3 /cache-scripts/builder_fingerprint.py /builder-context)
         [[ "$BUILDER_FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]
         echo "BUILDER_FINGERPRINT=$BUILDER_FINGERPRINT" >> "$GITHUB_ENV"
@@ -145,17 +145,9 @@ jobs:
           done
           make defconfig
           python3 /cache-scripts/image.py --check-config
-          for symbol in TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k JSON_OVERVIEW_IMAGE_INFO USE_APK PACKAGE_luci LUCI_LANG_zh_Hans CCACHE; do
-            grep -Fxq "CONFIG_${symbol}=y" .config || { echo "Missing $symbol" >&2; exit 1; }
-          done
           git rev-parse HEAD > /build-record/immortalwrt.txt
           ./scripts/feeds list -sf > /build-record/feeds.conf
           ./scripts/diffconfig.sh > /build-record/config.diff
-          # Host LLVM is optional upstream; this lean image does not provide it.
-          if grep -qx CONFIG_USE_LLVM_HOST=y .config; then
-            echo "::error::Host LLVM selected: builder needs clang, llc, llvm-dis, opt and llvm-strip; review include/bpf.mk" >&2
-            exit 1
-          fi
         '
         KEY=$(docker_exec DK python3 /cache-scripts/cache.py key "$DK_OPENWRT" /tcarchive "$BUILDER_FINGERPRINT")
         [[ "$KEY" =~ ^[0-9a-f]{64}$ ]]
@@ -171,33 +163,6 @@ jobs:
     - name: Extract toolchain cache
       id: tc_restore
       run: mkdir -p tcarchive && docker_exec DK python3 /cache-scripts/cache_recovery.py restore toolchain "$DK_OPENWRT" /tcarchive '${{ steps.inputs.outputs.key }}' --restored '${{ steps.tc.outputs.cache-matched-key }}' --outcome '${{ steps.tc.outcome }}' >> "$GITHUB_OUTPUT"
-
-
-    - name: Prepare bootstrap cache key
-      id: tb_inputs
-      if: steps.tc_restore.outputs.hit != 'true'
-      env:
-        TOOLCHAIN_KEY: ${{ steps.inputs.outputs.key }}
-      run: |
-        KEY=$(docker_exec DK python3 /cache-scripts/bootstrap_cache.py key "$DK_OPENWRT" /tbarchive "$BUILDER_FINGERPRINT" "$TOOLCHAIN_KEY")
-        [[ "$KEY" =~ ^[0-9a-f]{64}$ ]]
-        echo "key=${{ env.TB_PREFIX }}$KEY" >> "$GITHUB_OUTPUT"
-    - name: Restore compiler bootstrap
-      id: tb
-      continue-on-error: true
-      if: steps.tc_restore.outputs.hit != 'true'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-      with:
-        path: tbarchive
-        key: ${{ steps.tb_inputs.outputs.key }}
-        # Bootstrap is exact too; never restore an arbitrary older tools tree.
-    - name: Extract compiler bootstrap
-      id: tb_restore
-      if: steps.tc_restore.outputs.hit != 'true'
-      env:
-        BOOTSTRAP_KEY: ${{ steps.tb_inputs.outputs.key }}
-      run: mkdir -p tbarchive && docker_exec DK python3 /cache-scripts/cache_recovery.py restore bootstrap "$DK_OPENWRT" /tbarchive "$BOOTSTRAP_KEY" --restored '${{ steps.tb.outputs.cache-matched-key }}' --outcome '${{ steps.tb.outcome }}' >> "$GITHUB_OUTPUT"
-
 
     - name: Download sources
       id: download
@@ -242,13 +207,10 @@ jobs:
     - name: Compile firmware
       env:
         TC_KEY: ${{ steps.inputs.outputs.key }}
-        BOOTSTRAP_KEY: ${{ steps.tb_inputs.outputs.key }}
-        BOOTSTRAP_RECHECK: ${{ steps.tc_restore.outputs.hit != 'true' }}
-        BOOTSTRAP_SAVE: ${{ steps.tb_restore.outputs.poisoned != 'true' && steps.tc_restore.outputs.hit != 'true' && steps.tb_restore.outputs.hit != 'true' }}
       run: |
         # Variables expand inside the container, not on the runner.
         # shellcheck disable=SC2016
-        docker_exec DK env TC_KEY="$TC_KEY" BOOTSTRAP_KEY="${BOOTSTRAP_KEY:-}" BOOTSTRAP_RECHECK="${BOOTSTRAP_RECHECK:-false}" BOOTSTRAP_SAVE="${BOOTSTRAP_SAVE:-false}" bash -e -c '
+        docker_exec DK env TC_KEY="$TC_KEY" bash -e -c '
           cd $DK_OPENWRT
           export FORCE_UNSAFE_CONFIGURE=1 CCACHE_MAXSIZE=3G CCACHE_NOHASHDIR=true CCACHE_COMPILERCHECK=content
           CCACHE=staging_dir/host/bin/ccache
@@ -257,18 +219,11 @@ jobs:
           workers=$(nproc) || { echo "::error::Unable to determine build parallelism"; exit 1; }
           case "$workers" in ""|*[!0-9]*|0) echo "::error::Invalid build parallelism"; exit 1;; esac
           workers=$((workers + 1))
-          if [ "$BOOTSTRAP_RECHECK" = true ] || [ ! -x "$CCACHE" ]; then
+          if [ ! -x "$CCACHE" ]; then
             make tools/ccache/compile -j"$workers" || status=$?
           fi
-          printf "Build timing: bootstrap=%ss status=%s\n" "$((SECONDS - started))" "$status"
+          printf "Build timing: ccache=%ss status=%s\n" "$((SECONDS - started))" "$status"
           [ "$status" = 0 ] || exit "$status"
-          # Snapshot before world: packages may later write to staging_dir/host.
-          if [ "$BOOTSTRAP_SAVE" = true ]; then
-            if ! python3 /cache-scripts/bootstrap_cache.py pack "$DK_OPENWRT" /tbarchive "$BOOTSTRAP_KEY"; then
-              rm -f /tbarchive/bootstrap.tar.gz /tbarchive/key
-              echo "::warning::Bootstrap snapshot unavailable; firmware compilation continues."
-            fi
-          fi
           if ! "$CCACHE" -d /ghcache --zero-stats; then
             echo "::warning::Unable to reset ccache statistics; firmware compilation continues."
           fi
@@ -317,10 +272,7 @@ jobs:
         DL_KEY: ${{ steps.dl.outputs.cache-primary-key }}
         TC_KEY: ${{ steps.inputs.outputs.key }}
         TC_HIT: ${{ steps.tc_restore.outputs.hit }}
-        TB_KEY: ${{ steps.tb_inputs.outputs.key }}
-        TB_HIT: ${{ steps.tb_restore.outputs.hit }}
         TC_POISONED: ${{ steps.tc_restore.outputs.poisoned }}
-        TB_POISONED: ${{ steps.tb_restore.outputs.poisoned }}
         MATCHED_DL_KEY: ${{ steps.download.outputs.matched-key }}
 
     - name: Collect build record

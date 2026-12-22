@@ -1,12 +1,29 @@
 # shellcheck shell=busybox
 # Both profiles use the exact same, uncompressed sysupgrade archive.
-# Check magic and size in one pass. dd must consume exactly the first four bytes.
+# The native upgrade ramfs already includes hexdump and mounts procfs.
+RAMFS_COPY_BIN="$RAMFS_COPY_BIN tee"
+
+# Consume exactly the header, then count the rest without buffering the image.
 sbe1v1k_size() (
 	set -o pipefail
 	tar -xOf "$1" "$2" | {
-		local magic rest
-		magic="$(dd bs=1 count=4 2>/dev/null)" && [ "$magic" = "$3" ] &&
-			rest="$(wc -c)" && echo "$((rest + 4))"
+		local h rest size used
+		h="$(dd bs=1 count="$3" 2>/dev/null | hexdump -v -e '1/1 "%02x"')" || return 1
+		[ "${#h}" -eq "$((2 * $3))" ] || return 1
+		rest="$(wc -c)" || return 1
+		size=$((rest + $3))
+		case "$2" in
+			*/kernel)
+				[ "${h:0:8}" = d00dfeed ] || return 1
+				used=$((0x${h:8:8})) ;;
+			*/root)
+				# SquashFS v4: little-endian bytes_used at offset 40.
+				[ "${h:0:8}" = 68737173 ] && [ "${h:56:4}" = 0400 ] &&
+					[ "${h:88:8}" = 00000000 ] || return 1
+				used=$((0x${h:86:2}${h:84:2}${h:82:2}${h:80:2})) ;;
+			*) return 1 ;;
+		esac
+		[ "$used" -ge "$3" ] && [ "$used" -le "$size" ] && echo "$size"
 	}
 )
 
@@ -21,8 +38,8 @@ $dir/root" ] || return 1
 	[ "$control" = "BOARD=askey_sbe1v1k
 SBE1V1K_LAYOUTS=mainline,large
 ." ] || return 1
-	kernel_size="$(sbe1v1k_size "$1" "$dir/kernel" "$(printf '\320\015\376\355')")" || return 1
-	root_size="$(sbe1v1k_size "$1" "$dir/root" hsqs)" || return 1
+	kernel_size="$(sbe1v1k_size "$1" "$dir/kernel" 40)" || return 1
+	root_size="$(sbe1v1k_size "$1" "$dir/root" 96)" || return 1
 	[ "$kernel_size" -le 7340032 ] && [ "$root_size" -le 127926272 ]
 }
 
@@ -67,8 +84,9 @@ sbe1v1k_write() {
 	local expected actual
 	local dev="$1" bytes="$2"
 	shift 2
-	expected="$("$@" | sha256sum)" || return 1
-	"$@" | dd of="$dev" bs=64k conv=fsync || return 1
+	# FD 3 feeds the source hash while dd writes the same stream. Both pipes
+	# must finish successfully before we read the device back.
+	expected="$( { "$@" | tee /proc/self/fd/3 | dd of="$dev" bs=64k conv=fsync; } 3>&1 | sha256sum)" || return 1
 	actual="$(head -c "$bytes" "$dev" | sha256sum)" || return 1
 	[ "$actual" = "$expected" ]
 }
@@ -78,6 +96,7 @@ sbe1v1k_upgrade() (
 	set -o pipefail
 	local dir=sysupgrade-askey_sbe1v1k backup_size kernel_size root_size
 	sbe1v1k_targets "$1" || return 1
+	command -v tee >/dev/null && [ -d /proc/self/fd ] || return 1
 	for dev in "$EMMC_KERN_DEV" "$EMMC_ROOT_DEV" "$EMMC_DATA_DEV"; do
 		[ -b "$dev" ] || return 1
 	done

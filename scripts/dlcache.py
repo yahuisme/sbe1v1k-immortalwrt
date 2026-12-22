@@ -46,10 +46,6 @@ def fingerprint(root, paths=None):
     return {'digest': digest.hexdigest(), 'files': len(paths)}
 
 
-def snapshot(root, state):
-    write_state(state, fingerprint(root))
-
-
 def write_state(state, current):
     with tempfile.NamedTemporaryFile(mode='w', dir=state.parent, delete=False) as stream:
         pending = Path(stream.name)
@@ -107,14 +103,12 @@ def changed(root, state, restored):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('snapshot', 'prepare', 'check'))
+    parser.add_argument('mode', choices=('prepare', 'check'))
     parser.add_argument('root', type=Path)
     parser.add_argument('state', type=Path)
     parser.add_argument('--restored', default='')
     args = parser.parse_args()
-    if args.mode == 'snapshot':
-        snapshot(args.root, args.state)
-    elif args.mode == 'prepare':
+    if args.mode == 'prepare':
         print('matched-key=' + prepare(args.root, args.state, args.restored))
     else:
         save = changed(args.root, args.state, args.restored)

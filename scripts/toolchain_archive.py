@@ -79,7 +79,7 @@ def validate_roots(roots):
 
 
 def validate_archive(archive, root):
-    members = archive_members.validate(headers(archive), root, allowed, config_rpath=True)
+    members = archive_members.validate(headers(archive), root, allowed)
     roots = {'build_dir': {}, 'staging_dir': {}}
     for name in members:
         base, basename, *_ = name.split('/', 2)

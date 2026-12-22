@@ -31,27 +31,16 @@ internal static class Tftp
     public static bool Ack(ReadOnlySpan<byte> data, int block) =>
         data.Length == 4 && data[0] == 0 && data[1] == 4 && BinaryPrimitives.ReadUInt16BigEndian(data[2..]) == block;
 
-    // Only a receive deadline yields null. Socket errors and cancellation propagate.
-    static async Task<int?> Exchange(Socket socket, byte[] data, byte[] buffer, CancellationToken token)
-    {
-        await socket.SendAsync(data.AsMemory(), SocketFlags.None, token);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(1200);
-        try { return await socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, timeout.Token); }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested)
-        {
-            return null;
-        }
-    }
-
+    // A send owns one deadline. Repeated ACKs must neither resend DATA nor extend the wait.
     internal static async Task<bool> Transfer(string file, byte[] image, byte[] buffer,
-        Func<byte[], CancellationToken, Task<int?>> exchange, CancellationToken token)
+        Func<byte[], CancellationToken, ValueTask<int>> send,
+        Func<CancellationToken, ValueTask<int?>> receive, CancellationToken token)
     {
         for (int block = 1; ; block++)
         {
             var data = Data(image, block);
-            bool last = data.Length < 516, onlyTimeouts = true;
-            for (int attempt = 0; ; attempt++)
+            bool last = data.Length < 516, onlyTimeouts = true, confirmed = false;
+            for (int attempt = 0; !confirmed; attempt++)
             {
                 token.ThrowIfCancellationRequested();
                 if (attempt == 6)
@@ -59,10 +48,25 @@ internal static class Tftp
                     if (file == Images.Second && last && onlyTimeouts) return false;
                     throw new IOException($"TFTP 第 {block} 块未收到确认。请检查直连和入站规则。");
                 }
-                if (await exchange(data, token) is not int n) continue;
-                onlyTimeouts = false;
-                if (Ack(buffer.AsSpan(0, n), block)) break;
-                if (n >= 2 && buffer[0] == 0 && buffer[1] == 5) throw new IOException("设备拒绝 TFTP 传输。");
+                if (await send(data, token) != data.Length) throw new IOException("TFTP 数据块发送不完整。");
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(1200);
+                try
+                {
+                    while (!timeout.IsCancellationRequested && await receive(timeout.Token) is int n)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        onlyTimeouts = false;
+                        confirmed = Ack(buffer.AsSpan(0, n), block);
+                        if (confirmed) break;
+                        if (n >= 2 && buffer[0] == 0 && buffer[1] == 5) throw new IOException("设备拒绝 TFTP 传输。");
+                    }
+                }
+                catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested)
+                {
+                    continue;
+                }
+                token.ThrowIfCancellationRequested();
             }
             if (last) return true;
         }
@@ -123,7 +127,8 @@ internal static class Tftp
             using var transfer = link.Udp(0);
             transfer.Connect(client); // fixed client address and TID
             bool confirmed = await Transfer(file, file == Images.First ? first : second, buffer,
-                (data, ct) => Exchange(transfer, data, buffer, ct), token);
+                (data, ct) => transfer.SendAsync(data.AsMemory(), SocketFlags.None, ct),
+                async ct => await transfer.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, ct), token);
             token.ThrowIfCancellationRequested();
             log(file + (confirmed ? " 已收到末块确认" : " 末块确认超时，仅尝试只读识别恢复页。"));
             if (file == Images.Second) return;

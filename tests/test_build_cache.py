@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import yaml
-from scripts import bootstrap_cache, cache, cache_helper, cache_recovery, image, toolchain_archive
+from scripts import cache, cache_helper, cache_recovery, image, toolchain_archive
 
 
 class BuildCache(unittest.TestCase):
@@ -27,7 +27,7 @@ class BuildCache(unittest.TestCase):
         env = dict(os.environ, DK_PROFILE='/bld/user/default')
         result = subprocess.check_output([sys.executable, 'scripts/build_profile.py'], env=env, text=True)
         prefixes = dict(line.split('=', 1) for line in result.splitlines())
-        self.assertEqual(prefixes, {'TC_PREFIX': 'tc-v3-immortalwrt-', 'TB_PREFIX': 'tb-v1-immortalwrt-',
+        self.assertEqual(prefixes, {'TC_PREFIX': 'tc-v3-immortalwrt-',
                                     'CC_PREFIX': 'cc-v3-immortalwrt.', 'DL_PREFIX': 'dl-v3-immortalwrt.'})
         self.assertEqual(set(prefixes.values()), set(cache_helper.SLOTS))
 
@@ -112,38 +112,28 @@ class BuildCache(unittest.TestCase):
                 self.assertEqual((root / 'go-build/object').read_bytes(), b'compiled')
                 self.assertEqual((root / 'stats').read_bytes(), b'stats')
 
-    def test_exact_tiers(self):
+    def test_exact_toolchain(self):
         root = self.root / 'tree'
-        for tool in ('ccache', 'cmake'):
-            for rel in (f'build_dir/host/{tool}-1/.built', f'staging_dir/host/stamp/.{tool}_installed'):
-                p = root / rel
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.touch()
+        (root / 'build_dir/host').mkdir(parents=True)
         binary = root / 'staging_dir/host/bin/ccache'
-        binary.parent.mkdir()
+        binary.parent.mkdir(parents=True)
         binary.write_bytes(b'fixture')
         binary.chmod(0o755)
         binary.with_name('alias').symlink_to('ccache')
         for side in ('build_dir', 'staging_dir'):
             (root / side / 'toolchain-test').mkdir()
-        bootstrap_cache.pack(root, self.out, 'tb')
-        self.assertTrue(bootstrap_cache.restore(root, self.out, 'tb'))
-        self.assertEqual(binary.read_bytes(), b'fixture')
-        scripts = root / 'scripts'
-        scripts.mkdir()
-        script = scripts / 'config.rpath'
-        script.write_bytes(b'fixture')
-        script.chmod(0o755)
-        (root / 'build_dir/host/ccache-1/config.rpath').symlink_to(script)
-        with self.assertRaisesRegex(ValueError, 'escapes host pair'):
-            bootstrap_cache.pack(root, self.out, 'tb')
-        (root / 'build_dir/host/ccache-1/config.rpath').unlink()
         (root / 'build_dir/host/toolchain').symlink_to('../toolchain-test')
-        with self.assertRaisesRegex(ValueError, 'escapes host pair'):
-            bootstrap_cache.pack(root, self.out, 'tb')
-        cache.pack(root, self.out, 'toolchain', 'tc')
-        self.assertTrue(cache.restore(root, self.out, 'tc'))
-        cache.validate_artifacts(root)
+        for restored, expected in [('tc', True), ('other', False)]:
+            cache.pack(root, self.out, 'toolchain', 'tc')
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                cache_recovery.restore('toolchain', root, self.out, 'tc', restored, 'success')
+            self.assertIn('hit=' + str(expected).lower(), output.getvalue())
+            self.assertEqual(binary.exists(), expected)
+            if expected:
+                self.assertEqual(binary.read_bytes(), b'fixture')
+            else:
+                self.assertIn('poisoned=true', output.getvalue())
 
     def test_retention(self):
         prefix = cache_helper.PROFILE['cache_prefix']['cc']
