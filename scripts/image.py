@@ -64,7 +64,7 @@ def inspect_archive(stream, dest=None):
             raise ValueError('Incomplete sysupgrade')
         sizes = files['kernel'].size, files['root'].size
         check_sizes(*sizes)
-        expected = f'BOARD={PROFILE}\nSBE1V1K_LAYOUT=mainline\n'.encode()
+        expected = f'BOARD={PROFILE}\nSBE1V1K_LAYOUTS=mainline,large\n'.encode()
         if (list(files) != ['CONTROL', 'kernel', 'root'] or
                 tar.extractfile(files['CONTROL']).read(256) != expected):
             raise ValueError('Wrong CONTROL board, layout or member order')
@@ -104,6 +104,9 @@ def collect(output):
         subprocess.run(['dumpimage', '-l', work / 'kernel'], check=True)
         root = work / 'rootfs'
         subprocess.run(['unsquashfs', '-no-progress', '-d', root, work / 'root'], check=True)
+        platform = Path('target/linux/qualcommbe/ipq95xx/base-files/lib/upgrade/platform.sh')
+        if (root / 'lib/upgrade/platform.sh').read_bytes() != platform.read_bytes():
+            raise ValueError('Incorrect SBE1V1K upgrade routing')
         source = Path('.external-packages/provenance.json')
         installed = external_packages.verify_root(root, source)
         check_packages(installed)

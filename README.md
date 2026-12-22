@@ -1,6 +1,6 @@
 # SBE1V1K ImmortalWrt
 
-适用于 Spectrum / Askey SBE1V1K，基于 [ImmortalWrt 官方 master](https://github.com/immortalwrt/immortalwrt/tree/master)，仅支持标准 Mainline 分区布局。
+适用于 Spectrum / Askey SBE1V1K，基于 [ImmortalWrt 官方 master](https://github.com/immortalwrt/immortalwrt/tree/master)，首次安装可选默认（`mainline`）或大分区（`large`），两种布局共用同一份固件。
 
 ## 固件下载
 

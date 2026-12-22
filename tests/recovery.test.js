@@ -8,6 +8,7 @@ const html = fs.readFileSync(process.argv[2], 'utf8');
 const script = new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
 const board = 'BOARD=askey_sbe1v1k\n';
 const pin = 'SBE1V1K_LAYOUT=mainline\n';
+const dual = 'SBE1V1K_LAYOUTS=mainline,large\n';
 const token = 'SBE1V1K_REPARTITION';
 const MiB = 1 << 20;
 const about = {u_boot: 'U-Boot test', layout: 'mainline', kernel_pad: 7 * MiB,
@@ -55,7 +56,7 @@ function squashfs(used = 96, version = 4) {
   h.writeBigUInt64LE(BigInt(used), 40);
   return h;
 }
-function image(control = board + pin, root = squashfs(), kernel = fit()) {
+function image(control = board + dual, root = squashfs(), kernel = fit()) {
   return new Blob([...entry('', '', '5'), ...entry('CONTROL', control), ...entry('kernel', kernel),
     ...entry('root', root), Buffer.alloc(1024), 'fwtool trailer']);
 }
@@ -135,7 +136,80 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
   return {get, visible, nav, advance, info, posts, reads, select, status, timers, context};
 }
 
+const largeInfo = {layout: 'large', kernel_pad: 32 * MiB, firmware_max: 1024 * MiB,
+  rootarg: 'PARTLABEL=rootfs', uboot_part: '0#chainloader'};
+function largeRows() {
+  const rows = partitions().slice(0, 28);
+  for (const [name, start, blocks] of [['chainloader', 110626, 8192], ['kernel', 118818, 65536],
+    ['rootfs', 184354, 2097152], ['rootfs_data', 2281506, 12988349]]) {
+    const number = rows.length - 1, id = `partition-${number}`;
+    rows.push({kind: 'gpt', name, number, id, start, blocks, block_size: 512,
+      size: blocks * 512, path: `/backup/${id}.bin`});
+  }
+  return rows;
+}
+async function checkLarge() {
+  const largeQuery = '?format=tar&profile=large&board=askey_sbe1v1k';
+  for (const move of ['success', 'stale', 'wrong-map']) {
+    const rows = partitions(), p = await page({}, rows, '#layout');
+    const select = p.visible('layout-select'), check = p.get('confirm-input');
+    assert.equal(select.value, 'mainline');
+    check.checked = true; check.emit('change');
+    select.value = 'large'; select.emit('change');
+    assert.equal(check.checked, false);
+    assert.match(p.visible('layout-warning-copy').textContent, /清空.*数据/);
+    p.get('repartition-button').emit('click');
+    assert.equal(p.posts.length, 0);
+    check.checked = true; check.emit('change');
+    p.get('repartition-button').emit('click');
+    assert.equal(p.posts[0].url, '/action/repartition?layout=large');
+    assert.equal(select.disabled, true);
+    if (move !== 'stale') Object.assign(p.info, largeInfo);
+    if (move === 'success') rows.splice(0, rows.length, ...largeRows());
+    Object.assign(p.status, {ok: 1, reboot: 0});
+    p.posts[0].emit('load'); await flush();
+    if (move !== 'success') {
+      assert.equal(p.get('choose-button').disabled, true);
+      assert.equal(p.posts.length, 1);
+      continue;
+    }
+    assert.match(p.visible('device-layout').textContent, /large/);
+    await p.select(image(board + pin));
+    assert.equal(p.get('upload-button').disabled, true);
+    await p.select(process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image());
+    assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
+    p.get('upload-button').emit('click');
+    assert.equal(p.posts[1].url, '/action/prepare/firmware' + largeQuery);
+    Object.assign(p.status, {ok: 0, prepared: 1});
+    p.posts[1].emit('load'); await flush();
+    assert.equal(p.posts[2].url, '/upload/firmware' + largeQuery);
+  }
+  for (const bad of ['chainloader', 'kernel', 'rootfs', 'rootfs_data', '0:HLOS', '0:HLOS_1']) {
+    const parts = largeRows(); parts.find(row => row.name === bad).start++;
+    const p = await page(largeInfo, parts);
+    await p.select(image());
+    assert.equal(p.get('upload-button').disabled, true, bad);
+  }
+  const mixed = await page(largeInfo, largeRows().concat(partitions().filter(p => p.number === 40)));
+  await mixed.select(image());
+  assert.equal(mixed.get('upload-button').disabled, true, 'unexpected large GPT tail');
+  const recovery = await page(largeInfo, largeRows());
+  for (const control of [board, board + pin, board + dual + pin, board + dual + dual]) {
+    await recovery.select(image(control));
+    assert.equal(recovery.get('upload-button').disabled, true);
+  }
+  await recovery.select(image());
+  assert.equal(recovery.get('upload-button').disabled, false);
+  recovery.context.setView('layout');
+  assert.equal(recovery.get('confirm-input').disabled, true);
+  const old = await page();
+  await old.select(image(board + pin));
+  old.get('upload-button').emit('click');
+  assert.match(old.posts[0].url, /&pin=mainline$/);
+}
+
 async function main() {
+  await checkLarge();
   assert.equal(html.split('<strong>172.16.252.1</strong>').length - 1, 2, 'sidebar and header endpoints');
   assert.ok(!html.includes('192.168.255.'));
   assert.ok(html.includes('id="status-message" role="status"'));
@@ -264,7 +338,7 @@ async function main() {
   assert.ok(html.indexOf('id="warning-copy"') < html.indexOf('id="upload-button"'));
   assert.equal(p.posts.length, 0);
   p.get('upload-button').emit('click');
-  const query = '?format=tar&profile=mainline&board=askey_sbe1v1k&pin=mainline';
+  const query = '?format=tar&profile=mainline&board=askey_sbe1v1k';
   assert.equal(p.posts[0].url, '/action/prepare/firmware' + query);
   p.status.prepared = 1;
   p.posts[0].emit('load');
@@ -575,9 +649,9 @@ async function main() {
   assert.match(fail.get('status-message').textContent, /中断/);
   assert.doesNotMatch(html, /串口/);
   assert.match(html, /<strong[^>]*>SBE1V1K 恢复中心<\/strong>/);
-  assert.doesNotMatch(html, /data-view="uboot"|<option[^>]+value="(?:qwrt|large)"/);
+  assert.doesNotMatch(html, /data-view="uboot"|<option[^>]+value="qwrt"/);
   for (const text of ['U-Boot', token, '/partitions', '/about', '/backup/all.tar', '擦除', '上传', '写入'])
     assert.ok(html.includes(text), text);
-  console.log('OK: marked and legacy sysupgrade, refusals, live layout/lock, manual migration, timeout/late events, return, backup and Chinese UI');
+  console.log('OK: mainline + large, marked and legacy sysupgrade, refusals, live layout/lock, manual migration, timeout/late events, return, backup and Chinese UI');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

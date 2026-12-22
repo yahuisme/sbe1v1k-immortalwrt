@@ -233,8 +233,9 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn('SBE1V1K_REPARTITION', guide)
         self.assertNotIn('先检查固件', page)
         self.assertNotIn('打开备份文件夹', guide)
-        order = ['### 04　安装 Web U-Boot', '备份已完成', '继续首次安装', '我已完成备份，确认这是原厂机',
-                 'Web U-Boot 已安装', '### 05　刷入固件', '选择固件', '已识别 Mainline 固件',
+        order = ['### 04　安装 Web U-Boot', '备份已完成', '继续首次安装', '默认（mainline）', '大分区（large）',
+                 '我已完成备份，确认这是原厂机',
+                 'Web U-Boot 已安装', '### 05　刷入固件', '选择固件', '已识别双布局固件',
                  '上传并刷入固件', '写入完成']
         self.assertEqual(sorted(order, key=guide.index), order)
 
