@@ -385,8 +385,8 @@
 +          <button class="choose-button" id="return-button" type="button" hidden>返回系统恢复</button>
 +          <label class="backup-label" for="layout-select">分区布局</label>
 +          <select class="partition-select" id="layout-select" autocomplete="off" disabled>
-+            <option value="mainline" selected>默认（mainline）· 保留原厂布局</option>
-+            <option value="large">大分区（large）· 扩展存储空间</option>
++            <option value="mainline" selected>默认（mainline）</option>
++            <option value="large">大分区（large）</option>
 @@ -511,6 +505,9 @@
 -          <p class="backup-help" id="layout-help">Choose the target partition profile.</p>
 -          <p class="layout-copy" id="layout-copy">Partitions before LBA 110626 are preserved; the tail is rebuilt as shown.</p>
@@ -688,8 +688,8 @@
 +  var large=layoutSelect.value==="large";
 +  confirmInput.checked=false;
 +  document.getElementById("layout-copy").textContent=large?
-+    "重新划分存储空间，充分利用 8 GB eMMC 容量，适合安装更多插件。":
-+    "保留原厂分区布局，配置与插件使用 512 MiB 空间。";
++    "重新划分存储空间，充分利用 eMMC 容量，适合安装更多插件。":
++    "保留原厂分区布局，配置与插件默认使用 512 MiB 空间。";
 +  document.getElementById("layout-help").textContent=large?
 +    "引导：chainloader · 系统：kernel + rootfs":"引导：rsvd_2 · 系统：0:HLOS + rootfs";
 +  document.getElementById("layout-warning-title").textContent=large?"将重新分区并安装引导":"将永久写入引导和启动设置";
