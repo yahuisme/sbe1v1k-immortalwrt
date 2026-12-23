@@ -13,7 +13,20 @@ public partial class Wizard
             Arrange(new Rect(0, 0, MinWidth, MinHeight));
         }
 
+        void CheckSteps(int current, bool backupOnly = false)
+        {
+            var steps = Steps.Items.Cast<Stage>().ToArray();
+            string[] labels = ["连接设备", "备份目录", backupOnly ? "备份分区" : "引导与备份",
+                backupOnly ? "备份完成" : "网页安装"];
+            if (steps.Length != labels.Length || Repository.IsEnabled != (current < 3))
+                throw new InvalidOperationException("Wrong wizard route");
+            for (int i = 0; i < steps.Length; i++)
+                if (steps[i] != new Stage(i + 1, labels[i], i + 1 == current, i + 1 < current))
+                    throw new InvalidOperationException("Wrong step indicator");
+        }
+
         LayoutPage();
+        CheckSteps(1);
         if (Next.IsEnabled || Records.IsExpanded || Destination.Visibility != Visibility.Collapsed)
             throw new InvalidOperationException("Unexpected initial state");
         var valid = new Link("offline", 1, new string('W', 200));
@@ -34,10 +47,12 @@ public partial class Wizard
         Adapters.SelectedIndex = 1;
         Confirmed.IsChecked = true;
         ChooseDestination();
+        CheckSteps(2);
         LayoutPage();
         if (Destination.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled)
             throw new InvalidOperationException("Expected a directory choice");
         GoBack(Back, new RoutedEventArgs());
+        CheckSteps(1);
         if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Stale confirmation");
         Confirmed.IsChecked = true;
         SetFolder(AppContext.BaseDirectory);
@@ -47,12 +62,14 @@ public partial class Wizard
         SetFolder(AppContext.BaseDirectory);
         BeginSession(false);
         ReturnToSetup(valid, "下载失败", true, true);
+        CheckSteps(2, true);
         LayoutPage();
         if (Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory || !Connected ||
             !Resume.IsEnabled || Resume.Style != FindResource("Primary") || Start.Visibility != Visibility.Collapsed ||
             !Notice.Text.Contains("仅备份（已在恢复页）") || !Notice.Text.Contains(Restore))
             throw new InvalidOperationException("Missing backup retry or network instructions");
         ReturnToSetup(valid, "目录不可用", true, false);
+        CheckSteps(2);
         if (Destination.Visibility != Visibility.Visible || !Connected || Output.Text != AppContext.BaseDirectory ||
             Start.Visibility != Visibility.Visible || Resume.Style != FindResource("Plain"))
             throw new InvalidOperationException("Pre-boot directory failure lost settings");
@@ -89,7 +106,8 @@ public partial class Wizard
             throw new InvalidOperationException("Missing partition progress");
         BackupProgress(28, 28);
         if (Open.IsEnabled || !Activity.IsIndeterminate) throw new InvalidOperationException("Unverified backup");
-        if (Steps.Value != 3 || Handoff.Visibility != Visibility.Collapsed || backup != null)
+        CheckSteps(3);
+        if (Handoff.Visibility != Visibility.Collapsed || backup != null)
             throw new InvalidOperationException("Early handoff");
         if (Manual.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Early install link");
         // Use a real pinned file for the UI gate; the full backup is exercised in SelfTest.
@@ -97,7 +115,8 @@ public partial class Wizard
             [(Images.First, BootPins.FirstSize, BootPins.FirstSha)]);
         var pending = Published(valid, saved, false);
         LayoutPage();
-        if (Steps.Value != 4 || Handoff.Visibility != Visibility.Visible || backup != saved)
+        CheckSteps(4);
+        if (Handoff.Visibility != Visibility.Visible || backup != saved)
             throw new InvalidOperationException("Missing backup folder");
         if (!Open.IsEnabled || Open.Visibility != Visibility.Visible || InstallHint.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Missing recovery action");
@@ -115,6 +134,7 @@ public partial class Wizard
         if (!await PrepareHandoff() || await PrepareHandoff() || pending.IsCompleted)
             throw new InvalidOperationException("Expected a single handoff");
         LayoutPage();
+        CheckSteps(4);
         if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || Handoff.Visibility != Visibility.Collapsed ||
             Stop.Visibility != Visibility.Visible || !Stop.IsEnabled || !Equals(Stop.Content, "完成") ||
             !Cue.Text.Contains("192.168.6.1") || !Cue.Text.Contains("固件写入完成") ||
@@ -124,9 +144,11 @@ public partial class Wizard
             throw new InvalidOperationException("Missing browser instructions");
         done = null;
         BeginSession(true);
+        CheckSteps(3, true);
         using var stop = active = new CancellationTokenSource();
         closeAfterStop = RequestStop(); // Cancellation raced with publication on the worker.
         var hold = Published(valid, saved, true);
+        CheckSteps(4, true);
         LayoutPage();
         if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || InstallHint.Visibility != Visibility.Collapsed ||
             closeAfterStop || hold.IsCompleted || backup != saved || Manual.Visibility != Visibility.Collapsed ||

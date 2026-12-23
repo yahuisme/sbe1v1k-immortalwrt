@@ -69,7 +69,13 @@ class PublishTests(unittest.TestCase):
     def test_offline_assistant(self):
         assistant = Path('installer/Assistant')
         for file in ('Images.cs', 'Wizard.xaml', 'Wizard.xaml.cs'):
-            self.assertNotRegex((assistant / file).read_text(),
+            source = (assistant / file).read_text()
+            if file == 'Wizard.xaml':
+                # Only the user-initiated project link may leave the offline UI.
+                link = 'NavigateUri="https://github.com/yahuisme/sbe1v1k-immortalwrt"'
+                self.assertEqual(source.count(link), 1)
+                source = source.replace(link, '')
+            self.assertNotRegex(source,
                                 r'PrepareAsync|HttpClient|https://|下载引导文件|PickImages|Inputs\.Text')
         self.assertIn('Images.Load(AppContext.BaseDirectory)', (assistant / 'Wizard.xaml.cs').read_text())
         images = (assistant / 'Images.cs').read_text()
@@ -140,6 +146,24 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(nodes['Next'].get('Click'), 'ContinueSetup')
         self.assertEqual(nodes['Back'].get('Click'), 'GoBack')
         self.assertEqual(nodes['Open'].get('Visibility'), 'Collapsed')
+
+    def test_wizard_sidebar(self):
+        _, nodes = self.wizard_nodes()
+        self.assertIn('Sidebar', nodes)
+        sidebar = nodes['Sidebar']
+        self.assertIn(nodes['Steps'], sidebar.iter())
+        self.assertTrue(nodes['Steps'].tag.endswith('}ItemsControl'))
+        self.assertEqual(sidebar.get('Grid.RowSpan'), '2')
+        self.assertEqual(nodes['Viewport'].get('Grid.Column'), '1')
+        text = ''.join(sidebar.itertext())
+        self.assertIn('© 2026 yahuisme', text)
+        self.assertIn('刷机助手', text)
+        self.assertNotRegex(text, r'(?i)immortalwrt|openwrt')
+        link = nodes['Repository']
+        self.assertIn(link, sidebar.iter())
+        self.assertEqual(link.get('NavigateUri'), 'https://github.com/yahuisme/sbe1v1k-immortalwrt')
+        self.assertEqual(link.get('RequestNavigate'), 'OpenRepository')
+        self.assertIn('CopyRepository', [e.get('Click') for e in link.iter()])
 
     def test_setup_polish(self):
         assistant = Path('installer/Assistant')

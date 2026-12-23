@@ -29,7 +29,7 @@ public partial class Wizard : Window
         InitializeComponent();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
-        Step(1, "连接");
+        Step(1);
         if (check == null) Refresh(this, new RoutedEventArgs());
     }
 
@@ -48,19 +48,44 @@ public partial class Wizard : Window
         Viewport.ScrollToEnd();
     }
 
-    void Step(int number, string label)
+    sealed record Stage(int Number, string Label, bool Current, bool Complete)
     {
-        Steps.Value = number;
-        StepLabel.Text = $"{number} / 4   ·   {label}";
+        public string Description => $"第 {Number} 步，{Label}，{(Current ? "当前步骤" : Complete ? "已完成" : "待进行")}";
     }
 
-    void Navigate(FrameworkElement page)
+    void Step(int number, bool backupOnly = false)
+    {
+        string[] labels = ["连接设备", "备份目录", backupOnly ? "备份分区" : "引导与备份",
+            backupOnly ? "备份完成" : "网页安装"];
+        Steps.ItemsSource = labels.Select((label, i) =>
+            new Stage(i + 1, label, i + 1 == number, i + 1 < number)).ToArray();
+        // Keep the browser dedicated to recovery during a session.
+        Repository.IsEnabled = number < 3;
+    }
+
+    void OpenRepository(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+    {
+        e.Handled = true;
+        if (!Repository.IsEnabled || active != null) return;
+        try { Process.Start(new ProcessStartInfo(Repository.NavigateUri.AbsoluteUri) { UseShellExecute = true }); }
+        catch (Exception) { MessageBox.Show(this, "请右键复制仓库链接，恢复联网后再访问。", "未能打开 GitHub"); }
+    }
+
+    void CopyRepository(object sender, RoutedEventArgs e)
+    {
+        try { Clipboard.SetText(Repository.NavigateUri.AbsoluteUri); }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            MessageBox.Show(this, "剪贴板不可用，请稍后重试。", "未能复制仓库链接");
+        }
+    }
+
+    void Navigate(FrameworkElement page, bool backupOnly = false)
     {
         foreach (var panel in new[] { Connection, Destination, Session })
             panel.Visibility = panel == page ? Visibility.Visible : Visibility.Collapsed;
-        if (page == Connection) Step(1, "连接");
-        else if (page == Destination) Step(2, "保存位置");
-        else Step(3, "备份");
+        Step(page == Connection ? 1 : page == Destination ? 2 : 3,
+            backupOnly || Start.Visibility == Visibility.Collapsed);
         // Never fade time-sensitive Reset instructions or errors.
         if (page != Session && IsVisible && SystemParameters.ClientAreaAnimation)
             page.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, 1, TimeSpan.FromMilliseconds(140))
@@ -243,7 +268,7 @@ public partial class Wizard : Window
         backup = null;
         Open.IsEnabled = false;
         Records.IsExpanded = false;
-        Navigate(Session);
+        Navigate(Session, resume);
         Stop.Visibility = Visibility.Visible;
         Stop.Content = "停止";
         Stop.IsEnabled = true;
@@ -260,7 +285,7 @@ public partial class Wizard : Window
     void Verified(Recovery.Backup saved, bool backupOnly)
     {
         backup = saved;
-        Step(4, backupOnly ? "备份完成" : "首次安装");
+        Step(4, backupOnly);
         Present(Check, "备份已完成", "关键分区已保存并核验。" + (backupOnly ? "\n" + Restore :
             "不继续安装且尚未写入时，退出后断开直连，恢复原网络设置。"));
         Activity.IsIndeterminate = false;
@@ -434,7 +459,6 @@ public partial class Wizard : Window
         Open.IsEnabled = false;
         Open.Visibility = Handoff.Visibility = Visibility.Collapsed;
         Notify("");
-        Step(4, "网页安装");
         InstallAddress.Text = InstallUrl;
         Manual.Visibility = Visibility.Visible;
         Present("M24,48 H72 M52,28 L72,48 52,68", "请在浏览器中继续",
