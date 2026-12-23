@@ -61,6 +61,9 @@ internal static class Recovery
     {
         using var response = await client.GetAsync(path, token);
         if (response.StatusCode == HttpStatusCode.NotFound) throw new Incompatible($"恢复页缺少 {path}。");
+        // Only the startup probe retries transient HTTP failures.
+        if (path == "/" && response.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+            response.EnsureSuccessStatusCode();
         if (response.StatusCode != HttpStatusCode.OK) throw new InvalidDataException($"{path} HTTP {(int)response.StatusCode}");
         return await response.Content.ReadAsStringAsync(token);
     }
@@ -190,6 +193,7 @@ internal static class Recovery
         await SaveText("partitions.json", json);
 
         // YYH serves a single backup stream at a time. Close it before the next GET.
+        var buffer = new byte[131072];
         int index = 0;
         foreach (var item in layout.Images)
         {
@@ -197,8 +201,8 @@ internal static class Recovery
             log($"[{++index}/{layout.Images.Count}] {item.FileName}");
             token.ThrowIfCancellationRequested();
             using var file = new FileStream(Path.Combine(temp, item.FileName), FileMode.CreateNew,
-                FileAccess.Write, FileShare.None, 131072, true);
-            string digest = await Download(client, file, item, token);
+                FileAccess.Write, FileShare.None, buffer.Length, true);
+            string digest = await Download(client, file, item, buffer, token);
             file.Flush(flushToDisk: true);
             sums.Add((item.FileName, item.Size, digest));
             progress?.Invoke(index, layout.Images.Count);
@@ -213,7 +217,7 @@ internal static class Recovery
         return backup with { Folder = final };
     }
 
-    static async Task<string> Download(HttpClient client, Stream file, BackupImage item, CancellationToken token)
+    static async Task<string> Download(HttpClient client, Stream file, BackupImage item, byte[] buffer, CancellationToken token)
     {
         using var response = await client.GetAsync(item.Route, HttpCompletionOption.ResponseHeadersRead, token);
         var headers = response.Content.Headers;
@@ -223,13 +227,13 @@ internal static class Recovery
             throw new InvalidDataException($"{item.FileName} 响应状态、格式、名称或长度异常。");
         using var stream = await response.Content.ReadAsStreamAsync(token);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var buffer = new byte[131072];
         long received = 0;
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
         while (true)
         {
             idle.CancelAfter(TimeSpan.FromSeconds(45));
             int n = await stream.ReadAsync(buffer.AsMemory(), idle.Token);
+            idle.CancelAfter(Timeout.InfiniteTimeSpan);
             if (n == 0) break;
             received += n;
             if (received > item.Size) throw new InvalidDataException("下载超过分区清单上限。");

@@ -73,6 +73,10 @@ def inspect_archive(stream, dest=None):
             files[part] = entry
         if next(entries, None):
             raise ValueError('Unexpected trailing member')
+        # tarfile accepts EOF or one zero block; Web U-Boot requires both.
+        stream.seek(tar.offset)
+        if stream.read(1024) != bytes(1024):
+            raise ValueError('Invalid sysupgrade tar end')
         sizes = files['kernel'].size, files['root'].size
         check_sizes(*sizes)
         expected = f'BOARD={PROFILE}\nSBE1V1K_LAYOUTS=mainline,large\n'.encode()

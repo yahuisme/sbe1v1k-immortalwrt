@@ -174,5 +174,10 @@ echo 'Upgrade completed'
             shutil.rmtree(root / 'mmcblk0p40')
             check((28, 29, 30))
             check(marker='SBE1V1K_LAYOUT=mainline')
+            for blocks in (1048575, 16777216 - 2281506):
+                with self.subTest(data_blocks=blocks):
+                    part(30, 'rootfs_data', 2281506, blocks)
+                    check()
+            part(30, 'rootfs_data', 2281506, 12988349)
             part(28, 'kernel', 118819, 65536)
             check()

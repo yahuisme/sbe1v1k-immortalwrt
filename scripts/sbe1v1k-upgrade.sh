@@ -52,7 +52,8 @@ sbe1v1k_part() {
 	if [ -n "$4" ]; then
 		[ "$blocks" = "$4" ]
 	else
-		[ "$blocks" -ge 1048576 ]
+		# Match the recovery page: p30 must end below the 8 GiB boundary.
+		[ "$blocks" -ge 1048576 ] && [ "$blocks" -lt "$((16777216 - $3))" ]
 	fi
 }
 

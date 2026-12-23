@@ -45,6 +45,15 @@ class Image(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 inspect_archive(self.archive(**kwargs))
 
+    def test_tar_end(self):
+        data = self.archive().getvalue()
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            tar.getmembers()
+            end = tar.offset
+        for tail in (b'', bytes(512), bytes(512) + b'x' * 512):
+            with self.subTest(length=len(tail)), self.assertRaisesRegex(ValueError, 'tar end'):
+                inspect_archive(io.BytesIO(data[:end] + tail))
+
     def test_board(self):
         data = dict(supported_devices=['askey,sbe1v1k'], version=dict(target='qualcommbe/ipq95xx'))
         check_metadata(data)

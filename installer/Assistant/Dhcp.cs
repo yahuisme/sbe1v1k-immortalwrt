@@ -60,9 +60,12 @@ internal sealed class Dhcp
         if (!end || type == 0) return null;
         if (type == 1)
         {
-            Ready = false;
-            mac = p[28..34].ToArray();
-            xid = p[4..8].ToArray();
+            mac ??= p[28..34].ToArray();
+            if (xid == null || !p[4..8].SequenceEqual(xid))
+            {
+                Ready = false;
+                xid = p[4..8].ToArray();
+            }
         }
         else if (!requested || xid == null || !p[4..8].SequenceEqual(xid)) return null;
         else Ready = true;

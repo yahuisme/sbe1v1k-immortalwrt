@@ -78,6 +78,7 @@ Check(session.Reply(restart)?[242] == 2 && session.Reply(request) == null &&
 var renewed = request.ToArray();
 renewed[7]++;
 Check(session.Reply(renewed)?[242] == 5, "lease renewed");
+Check(session.Reply(restart)?[242] == 2 && session.Ready, "late duplicate discovery preserves ACK before RRQ");
 var sent = new List<string>();
 foreach (string name in new[] { Images.Second, Images.First, Images.First, Images.First, Images.Second, Images.First, Images.Second })
 {
@@ -206,7 +207,7 @@ try
         }
         catch (InvalidDataException ex) when (fault == "inventory" && ex.Message.Contains("HTTP 503"))
         {
-            Check(ready && device.Calls == 2, "inventory download failed, not a layout mismatch");
+            Check(ready && device.Probes == 2 && device.Calls == 2, "retry busy home only, not inventory");
         }
     }
     string[] invalidProfiles = ["{}", about.Replace("mainline", "large"), about.Replace("locked\":0", "locked\":1"),
@@ -297,11 +298,14 @@ sealed class FakeDevice(string about, string json, string[] routes, string[] nam
 {
     public const string Page = """SBE1V1K 恢复中心 U-Boot SBE1V1K_REPARTITION id="layout-options" id="firmware-actions" /partitions /about""";
     public int Calls { get; private set; }
+    public int Probes { get; private set; }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         if (request.Method == HttpMethod.Get && request.RequestUri?.AbsoluteUri == Recovery.Home && Calls == 0)
         {
+            if (++Probes == 1 && fault == "inventory")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
             string page = fault == "old-page" ? Page.Replace("layout-options", "missing") : Page;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(page) });
         }

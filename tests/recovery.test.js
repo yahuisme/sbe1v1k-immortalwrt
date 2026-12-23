@@ -61,6 +61,8 @@ function image(control = board + dual, root = squashfs(), kernel = fit()) {
     ...entry('root', root), Buffer.alloc(1024), 'fwtool trailer']);
 }
 
+const candidate = process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image();
+
 class Element {
   constructor() {
     this.events = {};
@@ -155,7 +157,7 @@ async function checkLarge() {
     const rows = partitions(), p = await page({}, rows, '#layout');
     const select = p.visible('layout-select'), check = p.get('confirm-input');
     assert.equal(select.value, 'mainline');
-    await p.select(process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image());
+    await p.select(candidate);
     check.checked = true; check.emit('change');
     select.value = 'large'; select.emit('change');
     assert.equal(check.checked, false);
@@ -342,7 +344,7 @@ async function main() {
   assert.equal(stale.get('repartition-button').disabled, true);
   assert.match(stale.get('device-layout').textContent, /无法读取/);
   assert.match(p.get('view-copy').textContent, /原厂.*安装 Web U-Boot.*直接.*恢复/);
-  await p.select(process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image());
+  await p.select(candidate);
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
   assert.match(p.visible('warning-copy').textContent, /未验证.*完整性.*SHA-256/);
   assert.ok(html.indexOf('id="warning-copy"') < html.indexOf('id="upload-button"'));
@@ -513,7 +515,7 @@ async function main() {
   await m.select(image());
   input.checked = true; input.emit('change');
   assert.equal(apply.disabled, false);
-  const candidate = process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image();
+
   const checking = m.select(candidate);
   assert.equal(input.checked, false, 'replacing the image invalidates confirmation');
   assert.equal(apply.disabled, true);

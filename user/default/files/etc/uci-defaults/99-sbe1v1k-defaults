@@ -1,18 +1,6 @@
 #!/bin/sh
 
-# ============================================================
-# SBE1V1K default configuration
-# ============================================================
-
-# ------------------------------------------------------------
-# Preserve all settings during config-retaining sysupgrade
-# ------------------------------------------------------------
-# sysupgrade restores its configuration archive before uci-default scripts
-# run, and removes that archive only later in the boot sequence. Detect the
-# actual retained-config upgrade instead of relying on a project-specific
-# first-boot marker: this also protects users who arrived from another
-# firmware and have never run this script before.
-
+# The boot caller removes the retained settings archive after uci-defaults.
 if [ -f /sysupgrade.tgz ] || [ -f /tmp/sysupgrade.tar ]; then
     echo "Keeping existing configuration restored by sysupgrade."
     exit 0
@@ -33,14 +21,21 @@ clear_receipts() {
     [ "$#" -eq 0 ] || { sync && rm -f "$@"; } ||
         echo 'SBE1V1K defaults: could not clear completed commit markers; keeping remaining markers for retry' >&2
 }
+config_hash() {
+    if [ ! -e "/etc/config/$1" ]; then
+        echo absent
+    else
+        sha256sum < "/etc/config/$1"
+    fi
+}
 if [ -d "$RETRY" ]; then
     STATUS=0
     set --
     for PACKAGE in $SCOPE; do
         [ -f "$RETRY/$PACKAGE.sha256" ] || continue
-        BEFORE="$(cat "$RETRY/$PACKAGE.sha256")" &&
-            CURRENT="$(sha256sum < "/etc/config/$PACKAGE")" || { STATUS=1; continue; }
-        if [ "$BEFORE" != "$CURRENT" ] || [ -s "/tmp/.uci/$PACKAGE" ]; then
+        read -r BEFORE < "$RETRY/$PACKAGE.sha256" &&
+            CURRENT="$(config_hash "$PACKAGE")" || { STATUS=1; continue; }
+        if [ "$CURRENT" = absent ] || [ "$BEFORE" != "$CURRENT" ] || [ -s "/tmp/.uci/$PACKAGE" ]; then
             echo "SBE1V1K defaults: $PACKAGE was committed or edited; skipping pending defaults" >&2
         elif [ ! -s "$RETRY/delta/$PACKAGE" ] || ! uci -p "$RETRY/delta" commit "$PACKAGE"; then
             echo "SBE1V1K defaults: commit failed for $PACKAGE; retaining it for retry" >&2
@@ -57,18 +52,12 @@ if [ -d "$RETRY" ]; then
     exit 1
 fi
 
-config_hash() {
-    if [ ! -e "/etc/config/$1" ]; then
-        echo absent
-    else
-        sha256sum < "/etc/config/$1"
-    fi
-}
 effective_hash() {
     # Native boot still commits earlier scripts' deltas on our failure.
     EXPORT="$(uci -q -N export "$1")" || return 1
     printf '%s\n' "$EXPORT" | sha256sum
 }
+FRESH_ORIGIN=0
 if [ -d "$ORIGIN" ]; then
     # Retry the whole unpublished transaction only against its original inputs.
     # A new live delta is never ours, even if the committed file still matches.
@@ -93,6 +82,7 @@ else
         exit $?
     fi
     sync || exit 1
+    FRESH_ORIGIN=1
     for PACKAGE in $SCOPE; do
         config_hash "$PACKAGE" > "$ORIGIN/$PACKAGE" || exit 1
         if [ -s "/tmp/.uci/$PACKAGE" ]; then
@@ -172,106 +162,57 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 STAGE="$WORK/delta"
 mkdir "$STAGE" || exit 1
-for PACKAGE in $SCOPE; do
-    config_hash "$PACKAGE" > "$WORK/$PACKAGE.sha256" || exit 1
-done
 wuci() { uci -P "$STAGE" "$@" || exit 1; }
 PACKAGES='system network dhcp luci firewall'
-
-# ------------------------------------------------------------
-# System timezone
-# ------------------------------------------------------------
 
 wuci -q set system.@system[0].zonename='Asia/Hong_Kong'
 wuci -q set system.@system[0].timezone='HKT-8'
 wuci -q set system.@system[0].hostname='SBE1V1K'
 
-
-# ------------------------------------------------------------
-# Default LAN network
-# ------------------------------------------------------------
-
-# Default management address: 192.168.6.1/24.
-# Replace the address option first so deleting it has no "not found" exception.
+# Replace the address first so deleting it has no "not found" exception.
 wuci -q set network.lan.ipaddr='192.168.6.1/24'
 wuci -q delete network.lan.ipaddr
 wuci -q add_list network.lan.ipaddr='192.168.6.1/24'
-
-# IPv6: RA server mode, DHCPv6 disabled.
 wuci -q set dhcp.lan.dhcpv6='disabled'
 wuci -q set dhcp.lan.ra='server'
-
-
-# ------------------------------------------------------------
-# LuCI language / theme
-# ------------------------------------------------------------
-
 wuci -q set luci.main.lang='zh-cn'
 wuci -q set luci.main.mediaurlbase='/luci-static/aurora'
-
-# Enable software and hardware flow offloading by default for the PPPoE router.
 wuci -q set firewall.@defaults[0].flow_offloading='1'
 wuci -q set firewall.@defaults[0].flow_offloading_hw='1'
 
+set_radio() {
+    local radio="wireless.$1"
+    wuci -q set "$radio.disabled=$5"
+    wuci -q set "$radio.country=US"
+    wuci -q set "$radio.channel=$2"
+    wuci -q set "$radio.htmode=$3"
+    wuci -q set "$radio.txpower=$4"
+}
 
-# ------------------------------------------------------------
-# Wi-Fi first-boot defaults
-# ------------------------------------------------------------
-
+set_ap() {
+    local iface="wireless.$1"
+    wuci set "$iface=wifi-iface"
+    wuci set "$iface.device=$2"
+    wuci set "$iface.mode=ap"
+    wuci set "$iface.network=lan"
+    wuci set "$iface.ssid=$3"
+    wuci set "$iface.encryption=$4"
+    wuci set "$iface.key=12345678"
+}
 
 if read_wireless; then
     PACKAGES="$PACKAGES wireless"
-    # 2.4 GHz
-    wuci -q set wireless.${RADIO_2G}.disabled='0'
-    wuci -q set wireless.${RADIO_2G}.country='US'
-    wuci -q set wireless.${RADIO_2G}.channel='1'
-    wuci -q set wireless.${RADIO_2G}.htmode='EHT20'
-    wuci -q set wireless.${RADIO_2G}.txpower='23'
-
-    # 5 GHz
-    wuci -q set wireless.${RADIO_5G}.disabled='0'
-    wuci -q set wireless.${RADIO_5G}.country='US'
-    wuci -q set wireless.${RADIO_5G}.channel='36'
-    wuci -q set wireless.${RADIO_5G}.htmode='EHT160'
-    wuci -q set wireless.${RADIO_5G}.txpower='25'
-
-    # 6 GHz: configured but disabled until manually enabled in LuCI.
-    wuci -q set wireless.${RADIO_6G}.disabled='1'
-    wuci -q set wireless.${RADIO_6G}.country='US'
-    wuci -q set wireless.${RADIO_6G}.channel='37'
-    wuci -q set wireless.${RADIO_6G}.htmode='EHT320'
-    wuci -q set wireless.${RADIO_6G}.txpower='25'
+    # Radio, channel, mode, dBm, disabled. Leave 6 GHz off until enabled in LuCI.
+    set_radio "$RADIO_2G" 1 EHT20 23 0
+    set_radio "$RADIO_5G" 36 EHT160 25 0
+    set_radio "$RADIO_6G" 37 EHT320 25 1
 
     for IFACE in $IFACES; do
-        wuci -q delete wireless.${IFACE}
+        wuci -q delete "wireless.$IFACE"
     done
-
-    IFACE_2G="wifinet2g"
-    wuci set wireless.${IFACE_2G}=wifi-iface
-    wuci set wireless.${IFACE_2G}.device="${RADIO_2G}"
-    wuci set wireless.${IFACE_2G}.mode='ap'
-    wuci set wireless.${IFACE_2G}.network='lan'
-    wuci set wireless.${IFACE_2G}.ssid='SBE1V1K'
-    wuci set wireless.${IFACE_2G}.encryption='psk2+ccmp'
-    wuci set wireless.${IFACE_2G}.key='12345678'
-
-    IFACE_5G="wifinet5g"
-    wuci set wireless.${IFACE_5G}=wifi-iface
-    wuci set wireless.${IFACE_5G}.device="${RADIO_5G}"
-    wuci set wireless.${IFACE_5G}.mode='ap'
-    wuci set wireless.${IFACE_5G}.network='lan'
-    wuci set wireless.${IFACE_5G}.ssid='SBE1V1K'
-    wuci set wireless.${IFACE_5G}.encryption='psk2+ccmp'
-    wuci set wireless.${IFACE_5G}.key='12345678'
-
-    IFACE_6G="wifinet6g"
-    wuci set wireless.${IFACE_6G}=wifi-iface
-    wuci set wireless.${IFACE_6G}.device="${RADIO_6G}"
-    wuci set wireless.${IFACE_6G}.mode='ap'
-    wuci set wireless.${IFACE_6G}.network='lan'
-    wuci set wireless.${IFACE_6G}.ssid='SBE1V1K-6G'
-    wuci set wireless.${IFACE_6G}.encryption='sae+ccmp'
-    wuci set wireless.${IFACE_6G}.key='12345678'
+    set_ap wifinet2g "$RADIO_2G" SBE1V1K psk2+ccmp
+    set_ap wifinet5g "$RADIO_5G" SBE1V1K psk2+ccmp
+    set_ap wifinet6g "$RADIO_6G" SBE1V1K-6G sae+ccmp
 else
     # Publish the non-wireless presets and let boot retire this script. A later
     # radio recovery cannot tell native defaults from operator-edited Wi-Fi.
@@ -291,7 +232,12 @@ PENDING="$(mktemp -d /etc/.sbe1v1k-defaults.XXXXXX)" || exit 1
 mkdir "$PENDING/delta" || exit 1
 for PACKAGE in $PACKAGES; do
     [ -s "$NEXT/$PACKAGE" ] || continue
-    cat "$WORK/$PACKAGE.sha256" > "$PENDING/$PACKAGE.sha256" || exit 1
+    # Reuse this boot's snapshot. On retry, earlier deltas may now be committed.
+    if [ "$FRESH_ORIGIN" = 1 ]; then
+        cp "$ORIGIN/$PACKAGE" "$PENDING/$PACKAGE.sha256" || exit 1
+    else
+        config_hash "$PACKAGE" > "$PENDING/$PACKAGE.sha256" || exit 1
+    fi
     cp "$NEXT/$PACKAGE" "$PENDING/delta/$PACKAGE" || exit 1
 done
 # Flush the journal data before making its directory name visible on the writable overlay.
