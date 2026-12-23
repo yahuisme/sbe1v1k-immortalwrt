@@ -45,8 +45,10 @@ SBE1V1K_LAYOUTS=mainline,large
 
 # YYH large preserves p25 (0:HLOS) but boots the kernel from p28.
 sbe1v1k_part() {
-	local part="/sys/class/block/mmcblk0p$1" blocks
-	grep -qx "PARTNAME=$2" "$part/uevent" &&
+	local part="/sys/class/block/mmcblk0p$1" blocks matches
+	# PARTLABEL must resolve to the same single partition as the writer.
+	matches="$(grep -lFx "PARTNAME=$2" /sys/class/block/mmcblk0p*/uevent)" || return 1
+	[ "$matches" = "$part/uevent" ] &&
 		[ "$(cat "$part/start")" = "$3" ] &&
 		read -r blocks < "$part/size" || return 1
 	if [ -n "$4" ]; then

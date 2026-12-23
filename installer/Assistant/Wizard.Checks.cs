@@ -89,7 +89,8 @@ public partial class Wizard
         {
             Prompt(cue);
             LayoutPage();
-            if (Status.Text != expected || Open.IsEnabled) throw new InvalidOperationException("Wrong Reset cue");
+            if (Status.Text != expected || Open.IsEnabled || holdingReset != (cue != Tftp.Cue.FirstImage))
+                throw new InvalidOperationException("Wrong Reset cue");
         }
         WaitingForPage(false);
         if (Status.Text != "立即再次按住 Reset" || !ProgressLabel.Text.Contains("链路"))
@@ -98,7 +99,7 @@ public partial class Wizard
         if (Status.Text != "立即再次按住 Reset" || !ProgressLabel.Text.Contains("识别"))
             throw new InvalidOperationException("Early release");
         PageReady(false);
-        if (Status.Text != "松开 Reset，正在备份" || ProgressLabel.Text != "")
+        if (holdingReset || Status.Text != "松开 Reset，正在备份" || ProgressLabel.Text != "")
             throw new InvalidOperationException("Missing release");
         BackupProgress(1, 28);
         LayoutPage();
@@ -139,11 +140,16 @@ public partial class Wizard
             Stop.Visibility != Visibility.Visible || !Stop.IsEnabled || !Equals(Stop.Content, "完成") ||
             !Cue.Text.Contains("192.168.6.1") || !Cue.Text.Contains("固件写入完成") ||
             Session.Visibility != Visibility.Visible || Manual.Visibility != Visibility.Visible ||
-            InstallAddress.Visibility != Visibility.Visible || !InstallAddress.IsReadOnly ||
+            Fallback.IsExpanded || !InstallAddress.IsReadOnly ||
             InstallAddress.Text != "http://172.16.252.1/#layout")
             throw new InvalidOperationException("Missing browser instructions");
+        Fallback.IsExpanded = true;
+        LayoutPage();
+        if (InstallAddress.Visibility != Visibility.Visible) throw new InvalidOperationException("Missing install link");
         done = null;
         BeginSession(true);
+        if (Fallback.IsExpanded || InstallAddress.Text.Length != 0)
+            throw new InvalidOperationException("Stale manual install link");
         CheckSteps(3, true);
         using var stop = active = new CancellationTokenSource();
         closeAfterStop = RequestStop(); // Cancellation raced with publication on the worker.

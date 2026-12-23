@@ -224,7 +224,7 @@
       <Rectangle Canvas.Left="200" Canvas.Top="71" Width="6" Height="10" RadiusX="3" RadiusY="3" Fill="#0071E3"/>
      </Canvas>
      <TextBlock Style="{StaticResource TitleText}">连接 SBE1V1K</TextBlock>
-     <TextBlock Style="{StaticResource Note}">网线直连 LAN1，断开其他网络。<LineBreak/>关闭网络共享、网桥和转发。</TextBlock>
+     <TextBlock Style="{StaticResource Note}">直连 LAN1，断开其他网络，关闭共享、网桥和转发。</TextBlock>
      <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="16,12" Margin="0,16,0,12">
       <StackPanel>
        <Grid>
@@ -242,7 +242,7 @@
          </Viewbox>
         </StackPanel>
        </Grid>
-       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">记下原网络设置。手动填写 IPv4，网关和 DNS 留空。</TextBlock>
+       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">记下原设置，手动配置 IPv4，网关和 DNS 留空。</TextBlock>
       </StackPanel>
      </Border>
      <Grid>
@@ -294,7 +294,7 @@
                 Margin="2,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
      <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
                IsEnabled="False" Checked="UpdateNext" Unchecked="UpdateNext">
-      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已用专用物理网卡直连，不接交换机或其他设备，期间不换线。</TextBlock>
+      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已用专用物理网卡直连，不经交换机，期间不换线。</TextBlock>
      </CheckBox>
      <Button x:Name="Next" Style="{StaticResource Primary}" Click="ContinueSetup" IsEnabled="False">继续</Button>
     </StackPanel>
@@ -307,19 +307,19 @@
       <Path Stroke="White" StrokeThickness="3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
             Data="M58,49 V68 M49,59 L58,68 67,59 M47,75 H69"/>
      </Canvas>
-     <TextBlock Style="{StaticResource TitleText}">备份到哪里？</TextBlock>
-     <TextBlock Style="{StaticResource Note}">备份含私密数据。请选择不同步的本地目录，预留 256 MiB。</TextBlock>
+     <TextBlock Style="{StaticResource TitleText}">选择备份目录</TextBlock>
+     <TextBlock Style="{StaticResource Note}">本地固定磁盘 · 不同步 · 至少 256 MiB</TextBlock>
      <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="12,6,4,6" Margin="0,24,0,16">
       <DockPanel>
        <Button x:Name="Pick" DockPanel.Dock="Right" Style="{StaticResource Plain}" Click="PickBackup">选择目录</Button>
        <Grid>
-        <TextBlock x:Name="EmptyPath" VerticalAlignment="Center" Foreground="{StaticResource Muted}">未选择文件夹</TextBlock>
+        <TextBlock x:Name="EmptyPath" VerticalAlignment="Center" Foreground="{StaticResource Muted}">未选择目录</TextBlock>
         <TextBox x:Name="Output" AutomationProperties.Name="备份目录" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock Style="{StaticResource Note}">只备份关键分区，不能完整恢复原厂系统。</TextBlock>
-     <TextBlock x:Name="BootHint" Style="{StaticResource Note}">首次引导前请断电。按提示操作两次 Reset，助手只备份，不刷写。</TextBlock>
+     <TextBlock Style="{StaticResource Note}">仅备份关键分区，无法完整还原。请勿公开。</TextBlock>
+     <TextBlock x:Name="BootHint" Style="{StaticResource Note}">引导前请断开路由器电源。</TextBlock>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
      <Button x:Name="Resume" Click="Run" Style="{StaticResource Plain}" IsEnabled="False">仅备份（已在恢复页）</Button>
     </StackPanel>
@@ -344,19 +344,21 @@
      <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="14" AutomationProperties.LiveSetting="Polite"/>
      <StackPanel x:Name="Handoff" Visibility="Collapsed">
       <Border x:Name="InstallHint" Background="{StaticResource Soft}" CornerRadius="14" Padding="16" Margin="0,16,0,0">
-       <StackPanel>
-        <TextBlock Style="{StaticResource Note}">仅原厂机继续。在网页选择布局、预检固件，再安装 Web U-Boot。等网页复核通过后，上传同一份固件。</TextBlock>
-        <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">从安装到自动重启，请勿退出助手、拔线或断电。</TextBlock>
-       </StackPanel>
+       <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">仅限原厂机。安装至自动重启期间，勿退出助手、断电或拔线。</TextBlock>
       </Border>
       <Button x:Name="Open" Click="OpenPage" Style="{StaticResource Primary}" Visibility="Collapsed" IsEnabled="False">继续首次安装</Button>
       <Button x:Name="ShowBackup" Style="{StaticResource Plain}" Click="OpenBackup" Margin="0,8,0,0">打开备份文件夹</Button>
      </StackPanel>
      <StackPanel x:Name="Manual" Visibility="Collapsed" Margin="0,16,0,0">
-      <TextBlock Style="{StaticResource Note}">页面未打开且确认尚未写入时，才可复制此地址打开：</TextBlock>
-      <TextBox x:Name="InstallAddress" IsReadOnly="True" TextAlignment="Center" FontSize="17" Margin="0,4,0,8"
-               Foreground="{StaticResource Accent}" AutomationProperties.Name="首次安装地址"/>
-      <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">写入中或状态不明时，保持供电和连接，不要改网，不要刷新、重启或重复提交。</TextBlock>
+      <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">写入中或状态不明时，勿断电、拔线、改网、刷新、重启或重复提交。</TextBlock>
+      <Expander x:Name="Fallback" Header="安装页未打开？" IsExpanded="False" Margin="0,16,0,0"
+                HorizontalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="14">
+       <StackPanel Margin="0,8,0,0">
+        <TextBlock Style="{StaticResource Note}">确认尚未写入，才可复制地址打开：</TextBlock>
+        <TextBox x:Name="InstallAddress" IsReadOnly="True" TextAlignment="Center" FontSize="16" Margin="0,4,0,0"
+                 Foreground="{StaticResource Accent}" AutomationProperties.Name="首次安装地址"/>
+       </StackPanel>
+      </Expander>
      </StackPanel>
      <Button x:Name="Stop" Click="Finish" Margin="0,8,0,0" Style="{StaticResource Plain}" IsEnabled="False">停止</Button>
     </StackPanel>

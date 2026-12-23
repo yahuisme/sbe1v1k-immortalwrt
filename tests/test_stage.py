@@ -238,8 +238,13 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(nodes['InstallAddress'].get('IsReadOnly'), 'True')
         self.assertEqual(nodes['Manual'].get('Visibility'), 'Collapsed')
         self.assertIn(nodes['InstallAddress'], nodes['Manual'].iter())
-        warnings = ''.join(nodes['Manual'].itertext())
-        for cue in ('尚未写入', '状态不明', '不要刷新', '重复提交', '不要改网'):
+        fallback = nodes['Fallback']
+        self.assertTrue(fallback.tag.endswith('}Expander'))
+        self.assertEqual(fallback.get('IsExpanded'), 'False')
+        self.assertIn(nodes['InstallAddress'], fallback.iter())
+        self.assertIn('尚未写入', ''.join(fallback.itertext()))
+        warnings = ''.join(node.text or '' for node in nodes['Manual'] if node is not fallback)
+        for cue in ('状态不明', '断电', '拔线', '改网', '刷新', '重启', '重复提交'):
             self.assertIn(cue, warnings)
 
     def test_stock_recovery_network(self):
@@ -269,8 +274,11 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Open.IsEnabled = false;', wizard.split('void OpenPage(')[1].split('bool RequestStop')[0])
         guide = Path('docs/install.md').read_text().split('## 首次免拆安装')[1].split('## 日常升级')[0]
         self.assertNotIn('SBE1V1K_REPARTITION', guide)
-        steps = ['选择布局', '预检固件', '安装 Web U-Boot', '复核', '上传同一份固件']
-        self.assertEqual(sorted(steps, key=page.index), steps)
+        _, nodes = self.wizard_nodes()
+        hint = ''.join(nodes['InstallHint'].itertext()).strip()
+        for cue in ('原厂机', '自动重启', '退出助手', '拔线', '断电'):
+            self.assertIn(cue, hint)
+        self.assertNotRegex(hint, '选择布局|预检固件|上传同一份固件')
         self.assertNotIn('打开备份文件夹', guide)
         order = ['### 04　安装 Web U-Boot', '备份已完成', '继续首次安装', '默认（mainline）', '大分区（large）',
                  '选择固件', '已识别双布局固件', '我已完成备份，确认这是原厂机',
@@ -287,18 +295,19 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Stop.Visibility = Visibility.Visible;', handoff)
         self.assertIn('Stop.Content = "完成";', handoff)
         self.assertIn('结束助手', wizard)
-        for cue in ('临时改为自动获取 IP 和 DNS（DHCP）', '192.168.6.1', '恢复原网络设置', '不要改网'):
+        for cue in ('自动获取 IP 和 DNS', '192.168.6.1', '恢复原网络设置', '改网'):
             self.assertIn(cue, wizard)
         self.assertIn('Recovery.CheckFolder(', wizard.split('void PickBackup(')[1].split('void Present(')[0])
-        self.assertIn('固件写入完成', handoff)
         self.assertNotIn('「写入完成」', wizard)
         stop = wizard.split('bool RequestStop()')[1].split('void Finish(')[0]
-        for text in (handoff, stop, guide.split('**写入报错或状态不明？**')[1]):
+        self.assertRegex(handoff, '固件写入完成.*自动重启.*点「完成」')
+        self.assertIn('固件写入完成', stop)
+        for text in (stop, guide.split('**写入报错或状态不明？**')[1]):
             self.assertRegex(text, '写入结果未确认.*固件上传后.*亲眼看到设备自动重启')
         self.assertIn('退出不代表写入成功', stop)
         self.assertIn('MessageBoxResult.No', stop)
         self.assertIn('从未开始写入', stop)
-        self.assertIn('不要刷新或重复提交', stop)
+        self.assertRegex(stop, '刷新.*重复提交')
         self.assertIn('仅备份（已在恢复页）', guide)
         self.assertNotRegex(guide + wizard, '另存|仅结束备份|复制到另一块磁盘')
         self.assertIn('自动获取 IP 和 DNS', guide)

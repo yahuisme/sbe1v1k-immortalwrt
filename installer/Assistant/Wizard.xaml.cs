@@ -17,6 +17,7 @@ public partial class Wizard : Window
     Recovery.Backup? backup;
     bool closeAfterStop;
     bool browserOpened;
+    bool holdingReset;
 
     readonly Func<Link, bool, string?> networkError;
     NetworkInterface[]? refreshing;
@@ -103,7 +104,7 @@ public partial class Wizard : Window
         {
             refreshing = NetworkInterface.GetAllNetworkInterfaces();
             ListAdapters(Link.List(refreshing).ToArray());
-            if (Adapters.Items.Count == 0) Notify("未找到有线网卡。请接入网卡后刷新。");
+            if (Adapters.Items.Count == 0) Notify("未找到有线网卡，请接入后刷新。");
         }
         catch (Exception ex) { Notify(ex.Message); }
         finally { refreshing = null; }
@@ -145,7 +146,7 @@ public partial class Wizard : Window
     {
         if (error != null) Confirmed.IsChecked = false;
         Confirmed.IsEnabled = error == null;
-        NetworkHint.Text = error == null ? "网卡配置已检查。请确认接线。" : error + " 修改后请刷新。";
+        NetworkHint.Text = error == null ? "网卡配置正常" : error + " 修改后请刷新。";
         NetworkHint.Foreground = error == null ? Brushes.DarkGreen : Brushes.Firebrick;
         NetworkHint.Visibility = Visibility.Visible;
     }
@@ -226,29 +227,31 @@ public partial class Wizard : Window
 
     void Prompt(Tftp.Cue step) => Dispatcher.Invoke(() =>
     {
+        holdingReset = step != Tftp.Cue.FirstImage;
         switch (step)
         {
             case Tftp.Cue.Ready:
-                Present(Power, "按住 Reset，接通电源", "服务已就绪。等下一条提示再松开。");
+                Present(Power, "按住 Reset，接通电源", "等提示再松开。");
                 break;
             case Tftp.Cue.FirstImage:
-                Present(Release, "松开 Reset", "正在发送首个文件，准备再次按下。");
+                Present(Release, "松开 Reset", "准备再次按下。");
                 break;
             case Tftp.Cue.SecondImage:
-                Present(Press, "立即再次按住 Reset", "正在启动临时恢复页。等提示再松开。");
+                Present(Press, "立即再次按住 Reset", "等提示再松开。");
                 break;
         }
     });
 
     void WaitingForPage(bool linked) => Dispatcher.Invoke(() =>
     {
-        ProgressLabel.Text = linked ? "正在识别恢复页…" : "正在等待 LAN1 链路恢复…";
+        ProgressLabel.Text = linked ? "正在识别恢复页…" : "等待 LAN1 链路恢复…";
     });
 
     void PageReady(bool resume) => Dispatcher.Invoke(() =>
     {
+        holdingReset = false;
         ProgressLabel.Text = "";
-        Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset，正在备份", "已识别中文恢复页。请保持连接。");
+        Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset，正在备份", "请保持连接。");
     });
 
     void BackupProgress(int count, int total) => Dispatcher.Invoke(() =>
@@ -262,7 +265,8 @@ public partial class Wizard : Window
 
     void BeginSession(bool resume)
     {
-        browserOpened = false;
+        browserOpened = holdingReset = false;
+        Fallback.IsExpanded = false;
         Manual.Visibility = Visibility.Collapsed;
         InstallAddress.Clear();
         backup = null;
@@ -280,14 +284,13 @@ public partial class Wizard : Window
         else Present(Power, "正在准备引导", "路由器先不要通电。");
     }
 
-    const string Restore = "确认从未写入且不再继续时，退出助手后断开直连，恢复原网络设置。写入中或状态不明时，保持供电和连接，不要改网。";
+    const string Restore = "从未写入且不再继续时，退出后断开直连，恢复原网络设置。写入中或状态不明时，保持供电和连接，勿改网。";
 
     void Verified(Recovery.Backup saved, bool backupOnly)
     {
         backup = saved;
         Step(4, backupOnly);
-        Present(Check, "备份已完成", "关键分区已保存并核验。" + (backupOnly ? "\n" + Restore :
-            "不继续安装且尚未写入时，退出后断开直连，恢复原网络设置。"));
+        Present(Check, "备份已完成", backupOnly ? Restore : "关键分区已核验。");
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
@@ -320,7 +323,7 @@ public partial class Wizard : Window
             Confirmed.IsChecked = false;
             Navigate(Connection);
         }
-        if (retry && atPage) message += " 请勿刷写。若仍在恢复页且尚未写入，排除问题后点「仅备份（已在恢复页）」从头备份，无需重新引导。";
+        if (retry && atPage) message += " 请勿刷写。仍在恢复页且未写入时，点「仅备份（已在恢复页）」重试。";
         Notify(message + "\n" + Restore);
     }
 
@@ -330,7 +333,7 @@ public partial class Wizard : Window
         if (active != null || Destination.Visibility != Visibility.Visible || (!resume && Start.Visibility != Visibility.Visible)) return;
         if (Adapters.SelectedItem is not Link link || !Connected || Output.Text.Length == 0)
         {
-            Notify("请先选择网卡、确认隔离并选择备份目录。");
+            Notify("请确认接线、网卡和备份目录。");
             return;
         }
         string target = Output.Text;
@@ -369,7 +372,7 @@ public partial class Wizard : Window
         catch (Recovery.Incompatible ex)
         {
             if (ex.InnerException != null) Log(ex.InnerException.Message);
-            message = "已停止：" + ex.Message + " 请勿刷写或重复尝试，请核对设备与恢复环境。";
+            message = "已停止：" + ex.Message + " 请勿刷写或重试。";
         }
         catch (OperationCanceledException)
         {
@@ -391,7 +394,7 @@ public partial class Wizard : Window
             done = null;
             Open.IsEnabled = Stop.IsEnabled = false;
             Activity.IsIndeterminate = false;
-            if (!atPage && !checkingFolder && message.Length != 0) message = "请松开 Reset。" + message;
+            if (holdingReset && message.Length != 0) message = "请松开 Reset。" + message;
             if (closeAfterStop)
             {
                 if (message.Length != 0) MessageBox.Show(this, message + "\n" + Restore, "结束助手");
@@ -420,7 +423,12 @@ public partial class Wizard : Window
         {
             if (await PrepareHandoff()) Process.Start(new ProcessStartInfo(InstallUrl) { UseShellExecute = true });
         }
-        catch (Exception ex) { Notify("未打开安装页：" + ex.Message); }
+        catch (Exception ex)
+        {
+            Fallback.IsExpanded = true;
+            Log(ex.Message);
+            Notify("未能打开安装页。");
+        }
     }
 
     async Task<bool> PrepareHandoff()
@@ -445,8 +453,8 @@ public partial class Wizard : Window
             {
                 Open.IsEnabled = true;
                 Status.Text = "暂不能安装";
-                Cue.Text = "请核对备份和网卡后重试。";
-                Notify("未通过复核，请勿刷写。" + ex.Message + "\n" + Restore);
+                Cue.Text = "请核对备份和网卡。";
+                Notify("复核失败，请勿刷写。" + ex.Message + "\n" + Restore);
             }
             return false;
         }
@@ -462,9 +470,8 @@ public partial class Wizard : Window
         InstallAddress.Text = InstallUrl;
         Manual.Visibility = Visibility.Visible;
         Present("M24,48 H72 M52,28 L72,48 52,68", "请在浏览器中继续",
-            "网页显示「固件写入完成」且设备自动重启后，点「完成」。\n" +
-            "若显示「写入结果未确认」，仅在固件上传后亲眼看到设备自动重启时退出。\n" +
-            "仅在上述两种情况下，退出后临时改为自动获取 IP 和 DNS（DHCP）。首次登录 http://192.168.6.1/ 核对版本，结束直连后恢复原网络设置。");
+            "「固件写入完成」且设备自动重启后，点「完成」。\n" +
+            "重启后登录：192.168.6.1（自动获取 IP 和 DNS）");
         Stop.Visibility = Visibility.Visible;
         Stop.Content = "完成";
     }
@@ -472,12 +479,12 @@ public partial class Wizard : Window
     bool RequestStop()
     {
         if (done != null && browserOpened && MessageBox.Show(this,
-            "请确认符合以下任一情况：\n" +
-            "• 网页显示「固件写入完成」且设备已自动重启。\n" +
-            "• 网页显示「写入结果未确认」，但在固件上传后亲眼看到设备自动重启。\n" +
-            "• 从未开始写入。不再继续时，退出后断开直连，恢复原网络设置。\n\n" +
-            "写入中或不确定时选「否」，保持供电和连接，不要改网，不要刷新或重复提交。\n" +
-            "退出不代表写入成功。确认退出助手？", "结束助手",
+            "仅以下情况可退出：\n" +
+            "• 「固件写入完成」且设备已自动重启。\n" +
+            "• 「写入结果未确认」但在固件上传后亲眼看到设备自动重启。\n" +
+            "• 从未开始写入，决定放弃。退出后恢复原网络设置。\n\n" +
+            "不确定请选「否」，保持供电和连接，勿改网、刷新或重复提交。\n" +
+            "退出不代表写入成功。确认退出？", "结束助手",
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
         Stop.IsEnabled = Open.IsEnabled = false;
         if (done != null) done.TrySetResult(true);

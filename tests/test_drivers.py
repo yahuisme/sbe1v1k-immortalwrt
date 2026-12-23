@@ -46,12 +46,18 @@ class Drivers(unittest.TestCase):
             d = tree / WIFI
             # No writes on a mismatched official patch, even with the right ID.
             first, second = sorted((PAYLOAD / 'qualcommbe').glob('037*.patch'))
+            peer = k / second.name
+            # Upstream may already carry the identical second patch.
+            def peer_state():
+                return (peer.read_bytes(), peer.stat().st_mtime_ns) if peer.exists() else None
+
+            original_peer = peer_state()
             conflict = k / first.name
             conflict.write_text('different')
             with self.assertRaises(ValueError):
                 install(tree, PAYLOAD)
             self.assertFalse(list(d.glob('95*.patch')))
-            self.assertFalse((k / second.name).exists())
+            self.assertEqual(peer_state(), original_peer)
             shutil.copyfile(first, conflict)
             before = conflict.stat().st_mtime_ns
             bad = d / '101-extra.patch.gz'
@@ -71,7 +77,7 @@ class Drivers(unittest.TestCase):
             recipe.write_bytes(original + b'\n')
             with self.assertRaisesRegex(ValueError, 'UCI'):
                 install(tree, PAYLOAD)
-            self.assertFalse((k / second.name).exists())
+            self.assertEqual(peer_state(), original_peer)
             recipe.write_bytes(original)
             series = tree / UCI / 'patches/series'
             series.parent.mkdir()

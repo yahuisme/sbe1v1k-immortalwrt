@@ -153,6 +153,10 @@ echo 'Upgrade completed'
             part(29, 'rootfs_data', 610338, 1048576)
             part(40, 'rsvd_2', 5201954, 65536)
             check((25, 27, 29))
+            part(24, 'rootfs_data', 81953, 1)
+            with self.subTest(duplicate='rootfs_data'):
+                check()
+            part(24, 'other', 81953, 1)
             for i, invalid in enumerate(INVALID):
                 with self.subTest(invalid=i):
                     check(kernel=invalid.get('kernel', FIT), rootfs=invalid.get('root', ROOTFS))
@@ -173,6 +177,11 @@ echo 'Upgrade completed'
                 check()
             shutil.rmtree(root / 'mmcblk0p40')
             check((28, 29, 30))
+            for name in ('rootfs', 'kernel', 'rootfs_data'):
+                with self.subTest(duplicate=name):
+                    part(24, name, 81953, 1)
+                    check()
+            shutil.rmtree(root / 'mmcblk0p24')
             check(marker='SBE1V1K_LAYOUT=mainline')
             for blocks in (1048575, 16777216 - 2281506):
                 with self.subTest(data_blocks=blocks):
