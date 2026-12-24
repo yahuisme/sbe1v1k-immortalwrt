@@ -45,7 +45,7 @@ DNS         留空
 ### 03　引导并备份
 
 1. 点 **选择目录**，选择不同步的本地固定磁盘目录，至少预留 256 MiB。默认保存 boot0、boot1、p1–p26、p40 和分区清单。勾选 **备份所有分区** 则保存两个启动区和全部 43 个 GPT 分区，预留 9 GiB，使用支持大文件的磁盘。
-2. 点 **引导并备份**，选择同版 `.bin`。助手会先核对固件和引导文件，此时路由器仍应断电。
+2. 点 **引导并备份**。将同版 `.bin` 保留原名放在助手 EXE 旁即可自动识别，否则按提示选择。校验期间路由器保持断电。
 3. **只按住一次 Reset，看屏幕操作，不需要扬声器。**
 
 | 助手提示 | 操作 |
@@ -128,4 +128,4 @@ DNS         留空
 
 ## 开源许可
 
-[前置启动器](https://github.com/hhaa12321/SBE1V1K-OpenWrt-Flash-Guide/tree/7563171dfa72aa139944b875805859467862d21c)（MIT）和 [YYH HTTP U-Boot](https://github.com/YYH2913/http-uboot/tree/2e22419e8f7e52fed4103543c659ed2947851448)（GPLv2）均由本项目定制构建。许可、源码、补丁和构建说明见助手的 `licenses` 目录。
+[前置启动器](https://github.com/hhaa12321/SBE1V1K-OpenWrt-Flash-Guide/tree/7563171dfa72aa139944b875805859467862d21c)（MIT）和 [YYH HTTP U-Boot](https://github.com/YYH2913/http-uboot/tree/2e22419e8f7e52fed4103543c659ed2947851448)（GPLv2）均由本项目定制构建。源码、定制文件、许可和构建说明见助手的 `licenses` 目录。

@@ -124,9 +124,12 @@ internal static partial class Recovery
         return drive;
     }
 
-    internal static void CheckFolder(string folder, long required = 256L << 20)
+    internal static void CheckFolder(string folder, bool full = false, long required = 0)
     {
         var drive = CheckLocation(folder);
+        if (full && drive.DriveFormat is "FAT" or "FAT32")
+            throw new IOException("备份所有分区请使用 NTFS 或 exFAT 磁盘。");
+        required = Math.Max(required, full ? 9L << 30 : 256L << 20);
         if (drive.AvailableFreeSpace < required)
             throw new IOException($"磁盘空间不足，请预留至少 {Math.Ceiling(required / 1048576d)} MiB。");
 
@@ -180,9 +183,7 @@ internal static partial class Recovery
         string json = await Read(client, "/partitions", token);
         var layout = Validate(json, value => Layout.Parse(value, full));
         token.ThrowIfCancellationRequested();
-        CheckFolder(folder, Math.Max(256L << 20, layout.TotalBytes + (64L << 20)));
-
-        if (full && CheckLocation(folder).DriveFormat == "FAT32") throw new IOException("全部分区备份需要支持大文件的磁盘。");
+        CheckFolder(folder, full, layout.TotalBytes + (64L << 20));
         string scope = full ? "Partitions" : "Critical";
         string final = Path.Combine(folder, $"SBE1V1K-{scope}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
         string temp = Directory.CreateDirectory(final + ".partial").FullName;

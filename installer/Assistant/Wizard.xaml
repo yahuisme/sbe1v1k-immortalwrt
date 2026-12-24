@@ -327,7 +327,7 @@
       <CheckBox x:Name="UseWeb" HorizontalContentAlignment="Stretch">
        <TextBlock TextWrapping="Wrap">改用网页手动安装</TextBlock>
       </CheckBox>
-      <TextBlock Style="{StaticResource Note}">自动安装会先核验同版固件，备份后再确认写入。</TextBlock>
+      <TextBlock Style="{StaticResource Note}">自动安装优先核验同目录固件，备份后再确认写入。</TextBlock>
      </StackPanel>
      <TextBlock x:Name="BootHint" Style="{StaticResource Note}">引导前请断开路由器电源。</TextBlock>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>

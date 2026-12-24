@@ -7,7 +7,7 @@
 [构建工作流](https://github.com/yahuisme/sbe1v1k-immortalwrt/blob/main/.github/workflows/SBE1V1K.yaml) 同时开始构建固件和引导。引导通过校验后，再构建刷机助手。
 
 1. **Web U-Boot**：在 Ubuntu 24.04 上构建并校验前置启动器和带中文恢复页的 Web U-Boot。
-2. **刷机助手**：在 Windows 上用 .NET 8 构建 x64 应用，内置两份引导文件的长度和 SHA-256，通过自检后打包。
+2. **刷机助手**：用 .NET 8 直接编译 [C# / WPF 源码](https://github.com/yahuisme/sbe1v1k-immortalwrt/tree/main/installer/Assistant)，生成 Windows x64 应用，内置两份引导文件的长度和 SHA-256，通过自检后打包。
 3. **发布**：将同版固件的 SHA-256 写入助手 ZIP 的 `boot/firmware.sha256`，再生成 `SHA256SUMS`。
 
 ## 单独重建引导
@@ -18,7 +18,7 @@
 bash build.sh ../new-bundle
 ```
 
-输出目录须不存在。`boot/` 存放两份引导文件，`licenses/` 存放源码、补丁、脚本和许可。使用随包源码可离线重建；没有源码包时，脚本会下载并校验固定版本。
+输出目录须不存在。`boot/` 存放两份引导文件，`licenses/` 存放源码、定制文件、脚本和许可。使用随包源码可离线重建；没有源码包时，脚本会下载并校验固定版本。
 
 <details>
 <summary>安装构建依赖</summary>
@@ -29,7 +29,7 @@ sudo apt-get install -y --no-install-recommends \
   build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross \
   bison flex bc swig libssl-dev libgnutls28-dev libncurses-dev python3-dev \
   python3-setuptools python3-pyelftools python3-pycryptodome device-tree-compiler \
-  u-boot-tools uuid-dev patch curl
+  u-boot-tools uuid-dev curl
 ```
 
 </details>
@@ -37,4 +37,4 @@ sudo apt-get install -y --no-install-recommends \
 ## 源码与许可
 
 - [hhaa12321 前置启动器](https://github.com/hhaa12321/SBE1V1K-OpenWrt-Flash-Guide/tree/7563171dfa72aa139944b875805859467862d21c)（MIT）：仅在下载成功后从内存启动 Web U-Boot。
-- [YYH HTTP U-Boot](https://github.com/YYH2913/http-uboot/tree/2e22419e8f7e52fed4103543c659ed2947851448)（GPLv2）：通过 `recovery.patch` 定制中文恢复页、双布局支持和写后校验。
+- [YYH HTTP U-Boot](https://github.com/YYH2913/http-uboot/tree/2e22419e8f7e52fed4103543c659ed2947851448)（GPLv2）：直接维护 `files/` 下的定制文件。构建前按 `upstream.sha256` 核对上游原文件，全部匹配才覆盖。

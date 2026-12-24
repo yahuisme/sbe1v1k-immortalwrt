@@ -28,6 +28,13 @@ internal static class Images
             throw new InvalidDataException("固件 SHA-256 不符。请使用同一版的助手和固件。");
     }
 
+    // Only the published basename beside the executable, never the working directory or a wildcard.
+    internal static string? AdjacentFirmware(string directory)
+    {
+        string path = Path.Combine(directory, BootPins.FirmwareName);
+        return File.Exists(path) ? path : null;
+    }
+
     // Retain the exact checked bytes. The picker path is never reopened for the upload.
     public static byte[] Firmware(string path, string? directory = null)
     {

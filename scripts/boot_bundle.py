@@ -5,13 +5,23 @@ from pathlib import Path
 import shutil
 import sys
 
+if __package__:
+    from .verify_staged import IMAGE
+else:
+    from verify_staged import IMAGE
+
+PAGE = 'licenses/files/lib/lwip/httpd/htdocs/index.html'
 FIRST = 'rtq7300t_boot_auto_upgrade_fw.img'
 SECOND = 'sbe1v1k-chainloader.itb'
 FILES = {'boot/' + FIRST, 'boot/' + SECOND,
          'licenses/http-uboot-source.tar.gz', 'licenses/http-uboot-GPL-2.0.txt',
          'licenses/launcher-MIT.txt', 'licenses/auto.its', 'licenses/boot.cmd',
-         'licenses/recovery.patch', 'licenses/build.sh', 'licenses/README.md',
-         'licenses/index.html'}
+         'licenses/upstream.sha256', 'licenses/build.sh', 'licenses/README.md', PAGE,
+         'licenses/files/board/qualcomm/sbe1v1k-chainloader/sbe1v1k-chainloader.env',
+         'licenses/files/cmd/http_recovery.c',
+         'licenses/files/common/button_cmd.c',
+         'licenses/files/configs/sbe1v1k_chainloader_defconfig',
+         'licenses/files/net/lwip/httpd_recovery.c'}
 
 
 def digest(stream):
@@ -44,7 +54,8 @@ def prepare(root, output, pins, expected):
     hashes = inventory(root)
     if seal(hashes) != expected:
         raise ValueError('Invalid boot bundle')
-    fields = []
+    fields = [f'    public const string FirmwareName = "{IMAGE}";',
+              f'    public const string Page = "{PAGE}";']
     for key, file in [('First', FIRST), ('Second', SECOND)]:
         name = 'boot/' + file
         size = (root / name).stat().st_size

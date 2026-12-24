@@ -22,7 +22,7 @@ if (args.Length == 1)
 {
     var images = Images.Load(args[0]);
     Check(images.First.Length == BootPins.FirstSize && images.Second.Length == BootPins.SecondSize, "offline boot bundle");
-    Check(Recovery.IsPage(File.ReadAllText(Path.Combine(args[0], "licenses", "index.html"))), "bundled install page");
+    Check(Recovery.IsPage(File.ReadAllText(Path.Combine(args[0], BootPins.Page))), "bundled install page");
     images.Second[^1] ^= 1;
     Reject(() => Images.Verify(Images.Second, images.Second), "modified offline chainloader");
 }
@@ -202,7 +202,7 @@ try
 {
     Recovery.CheckFolder(sandbox.FullName);
     Check(!sandbox.EnumerateFileSystemInfos().Any(), "write probe cleaned up");
-    try { Recovery.CheckFolder(sandbox.FullName, long.MaxValue); throw new Exception("accepted insufficient space"); }
+    try { Recovery.CheckFolder(sandbox.FullName, required: long.MaxValue); throw new Exception("accepted insufficient space"); }
     catch (IOException ex) when (ex.Message.Contains("空间")) { Check(true, "insufficient space"); }
     var missing = sandbox.CreateSubdirectory("removed");
     missing.Delete();

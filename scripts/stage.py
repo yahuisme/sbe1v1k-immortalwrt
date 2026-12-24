@@ -49,7 +49,7 @@ def stage(inputs, output, image_sha, zip_sha, boot_sha):
         if not required <= seen:
             raise ValueError('Missing assistant program or guide')
         output.mkdir()
-        (output / 'recovery.html').write_bytes(z.read('licenses/index.html'))
+        (output / 'recovery.html').write_bytes(z.read(boot_bundle.PAGE))
     for path in (image, archive):
         shutil.copyfile(path, output / path.name)
     # Keep the two native builds parallel. Pin the validated image inside the

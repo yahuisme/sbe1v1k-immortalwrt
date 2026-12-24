@@ -209,7 +209,10 @@ class PublishTests(unittest.TestCase):
     def test_assistant_backup_boundaries(self):
         source = Path('installer/Assistant/Wizard.xaml.cs').read_text()
         run = source.split('async void Run(')[1].split('void OpenBackup(')[0]
-        self.assertIn('Recovery.CheckFolder(target)', run.split('Tftp.BootAsync(')[0])
+        preflight = run.split('Tftp.BootAsync(')[0]
+        self.assertIn('Recovery.CheckFolder(target, full)', preflight)
+        self.assertIn('Images.AdjacentFirmware(', preflight)
+        self.assertIn('firmware = Images.Firmware(path)', preflight)
         selection = source.split('void PickBackup(')[1].split('void PreferBackup(')[0]
         self.assertIn('SetFolder("")', selection.split('catch (Exception ex)')[1])
         self.assertIn('if (checkingFolder) SetFolder("");', run)
@@ -262,11 +265,10 @@ class PublishTests(unittest.TestCase):
             self.assertNotIn('/16', Path(path).read_text(), path)
         for value in ('172.16.252.252', '255.255.0.0', 'http://172.16.252.1/', 'http://192.168.6.1/'):
             self.assertIn(value, guide)
-        additions = [line[1:] for line in Path('uboot/recovery.patch').read_text().splitlines()
-                     if line.startswith('+')]
+        source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text().splitlines()
         for key, value in [('STATIC_IPADDR', '172.16.252.1'), ('STATIC_NETMASK', '255.255.0.0'),
                            ('DHCP_CLIENT_IPADDR', '172.16.252.252'), ('DHCP_BROADCAST_IPADDR', '172.16.255.255')]:
-            self.assertIn(['#define', 'RECOVERY_' + key, f'"{value}"'], [line.split() for line in additions])
+            self.assertIn(['#define', 'RECOVERY_' + key, f'"{value}"'], [line.split() for line in source])
 
     def test_first_install_handoff(self):
         wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
@@ -365,6 +367,17 @@ class PublishTests(unittest.TestCase):
                 'http://172.16.252.1/', '选择固件', '固件写入完成', 'http://192.168.6.1/']
         self.assertEqual(sorted(cues, key=recovery.index), cues)
 
+    def test_boot_sources(self):
+        root = Path('uboot/files')
+        pins = Path('uboot/upstream.sha256').read_text().splitlines()
+        paths = [line.split('  ')[1] for line in pins]
+        self.assertEqual(paths, sorted(p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()))
+        self.assertEqual({'licenses/files/' + p for p in paths},
+                         {p for p in boot_bundle.FILES if p.startswith('licenses/files/')})
+        self.assertIn('licenses/upstream.sha256', boot_bundle.FILES)
+        self.assertEqual(boot_bundle.PAGE, 'licenses/files/lib/lwip/httpd/htdocs/index.html')
+        self.assertIn(boot_bundle.PAGE, boot_bundle.FILES)
+
     def test_staging(self):
         payload = {name: b'payload:' + name.encode() for name in boot_bundle.FILES}
         with tempfile.TemporaryDirectory() as tmp:
@@ -396,6 +409,8 @@ class PublishTests(unittest.TestCase):
                 boot_bundle.prepare(bundle, root / 'output', pins, '0' * 64)
             self.assertFalse(pins.exists())
             boot_bundle.prepare(bundle, root / 'prepared', pins, binding)
+            for value in (IMAGE, boot_bundle.PAGE):
+                self.assertIn(f'"{value}"', pins.read_text())
             for name in (boot_bundle.FIRST, boot_bundle.SECOND):
                 self.assertIn(digest(bundle / 'boot' / name), pins.read_text())
             package(payload)
@@ -405,7 +420,7 @@ class PublishTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     stage(root, output, a, b, binding)
             stage(root, output, digest(image), digest(archive), binding)
-            self.assertEqual((output / 'recovery.html').read_bytes(), payload['licenses/index.html'])
+            self.assertEqual((output / 'recovery.html').read_bytes(), payload[boot_bundle.PAGE])
             with ZipFile(output / ASSISTANT) as final:
                 self.assertEqual(final.read(GUIDE), Path(GUIDE).read_bytes())
                 self.assertEqual(final.read('boot/firmware.sha256'), (digest(image) + '\n').encode())
@@ -427,7 +442,7 @@ class PublishTests(unittest.TestCase):
                 self.assertFalse((root / 'bad').exists())
 
             # A correct outer hash does not excuse a broken member CRC.
-            for sample in (b'fixture', payload['licenses/index.html']):
+            for sample in (b'fixture', payload[boot_bundle.PAGE]):
                 package(payload)
                 archive.write_bytes(archive.read_bytes().replace(sample, b'!' * len(sample), 1))
                 with self.assertRaisesRegex(BadZipFile, 'CRC'):

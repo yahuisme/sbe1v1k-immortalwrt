@@ -13,7 +13,7 @@ first=$out/boot/rtq7300t_boot_auto_upgrade_fw.img
 second=$out/boot/sbe1v1k-chainloader.itb
 rev=2e22419e8f7e52fed4103543c659ed2947851448
 archive=$licenses/http-uboot-source.tar.gz
-cp "$here"/{build.sh,README.md,launcher-MIT.txt,boot.cmd,auto.its,recovery.patch} "$licenses/"
+cp "$here"/{build.sh,README.md,launcher-MIT.txt,boot.cmd,auto.its,upstream.sha256} "$licenses/"
 if [[ -f $here/http-uboot-source.tar.gz ]]; then
     cp "$here/http-uboot-source.tar.gz" "$archive"
 else
@@ -24,9 +24,15 @@ printf '%s  %s\n' de4f17b488e35461f6220b09f92e61268f721c5d867a68472daf5dff1531e6
 cd "$work/src"
 tar -xzf "$archive" --strip-components=1 --no-same-owner
 cp Licenses/gpl-2.0.txt "$licenses/http-uboot-GPL-2.0.txt"
-patch --batch --forward --fuzz=0 -p1 < "$licenses/recovery.patch"
+# Refuse upstream drift before replacing any file. Ship the same inputs for offline builds.
+sha256sum --strict --check "$licenses/upstream.sha256"
+while read -r _ file || [[ -n $file ]]; do
+    src=$here/files/$file
+    [[ -s $src && -f $src && ! -L $src ]] || { echo "Invalid overlay: $file" >&2; exit 1; }
+    install -Dm644 "$src" "$licenses/files/$file"
+    cp "$licenses/files/$file" "$file"
+done < "$licenses/upstream.sha256"
 python3 lib/lwip/httpd/makefsdata.py
-cp lib/lwip/httpd/htdocs/index.html "$licenses/index.html"
 export CROSS_COMPILE=aarch64-linux-gnu-
 make sbe1v1k_chainloader_defconfig
 make -j"$(nproc)"
@@ -72,7 +78,7 @@ cmd = (src / 'boot.cmd').read_bytes()
 expect(cmd == b'setenv serverip 172.16.252.252\ntftpboot 0x80000000 initramfs.itb && bootm 0x80000000\n', 'RAM boot')
 check(first, {'RTQ7300T': ('firmware', b'\0'), 'script': ('script', cmd)}, 'sha256', 'arm')
 payload = Path('u-boot.bin').read_bytes()
-html = (src / 'index.html').read_bytes()
+html = (src / 'files/lib/lwip/httpd/htdocs/index.html').read_bytes()
 # Verify the compiled network settings independently of the HTML address.
 code = payload.replace(html, b'')
 for marker in (b'Reset: hold during green blink (5s)', b'bootdelay=3\0',

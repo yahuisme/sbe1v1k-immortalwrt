@@ -115,7 +115,7 @@ public partial class Wizard
         var saved = new Recovery.Backup(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"),
             [(Images.First, BootPins.FirstSize, BootPins.FirstSha)]);
         firmware = [1];
-        imageName = "immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin";
+        imageName = BootPins.FirmwareName;
         var automatic = Published(valid, saved, false);
         LayoutPage();
         if (Automatic.Visibility != Visibility.Visible || Open.IsEnabled || Open.Visibility == Visibility.Visible ||

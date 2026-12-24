@@ -1,0 +1,1490 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SBE1V1K 恢复中心</title>
+<style>
+:root{
+  color-scheme:light dark;
+  --page:#f5f5f7;
+  --surface:#ffffff;
+  --sidebar:#f5f5f7;
+  --sidebar-line:#d2d2d7;
+  --sidebar-text:#1d1d1f;
+  --sidebar-muted:#616167;
+  --ink:#1d1d1f;
+  --muted:#616167;
+  --line:#e5e5ea;
+  --line-strong:#d2d2d7;
+  --soft:#f7f7fa;
+  --control:#ffffff;
+  --picker:#fafafd;
+  --track:#e5e9ea;
+  --fill-idle:#8d999e;
+  --row-line:#e7eaeb;
+  --state-ink:#596368;
+  --state-bg:#edf0f1;
+  --shadow:0 8px 32px rgba(0,0,0,.04);
+  --accent:#0066cc;
+  --accent-soft:#e7f2ff;
+  --green:#287552;
+  --green-soft:#e8f4ed;
+  --amber:#91621d;
+  --amber-soft:#fff6df;
+  --warn-line:#e2c37e;
+  --warn-mark:#c69a41;
+  --warn-head:#765019;
+  --warn-body:#7d622f;
+  --danger:#a63d35;
+  --danger-soft:#fcecea;
+  --footer-ink:#616167;
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --page:#111113;
+    --surface:#1c1c1e;
+    --sidebar:#111113;
+    --sidebar-line:#343438;--sidebar-text:#f5f5f7;--sidebar-muted:#aeaeb2;
+    --ink:#e3e8ea;
+    --muted:#8e999e;
+    --line:#2b3236;
+    --line-strong:#394247;
+    --soft:#1e2528;
+    --control:#12171a;
+    --picker:#151b1e;
+    --track:#2b3236;
+    --fill-idle:#5a656b;
+    --row-line:#242b2f;
+    --state-ink:#9aa5aa;
+    --state-bg:#232a2e;
+    --shadow:0 10px 28px rgba(0,0,0,.35);
+    --accent:#72b6ff;
+    --accent-soft:#123457;
+    --green:#5bbd8b;
+    --green-soft:#18302a;
+    --amber:#d3a04e;
+    --amber-soft:#2b2415;
+    --warn-line:#5c4c22;
+    --warn-mark:#a8823f;
+    --warn-head:#dfc084;
+    --warn-body:#c2ab77;
+    --danger:#e0685e;
+    --danger-soft:#331d1b;
+    --footer-ink:#a8a8ae;
+  }
+}
+*{box-sizing:border-box}
+html,body{min-height:100%;margin:0}
+body{
+  color:var(--ink);
+  background:var(--page);
+  font:15px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei UI",sans-serif;
+}
+button,input,select{font:inherit;letter-spacing:0}
+button{touch-action:manipulation}
+.app{
+  min-height:100svh;
+  display:grid;
+  grid-template-columns:252px minmax(0,1fr);
+  animation:page-in .28s ease both;
+}
+.sidebar{
+  min-height:100svh;
+  display:flex;
+  flex-direction:column;
+  padding:26px 18px 20px;
+  color:var(--sidebar-text);
+  background:var(--sidebar);border-right:1px solid var(--sidebar-line);
+}
+.brand{
+  padding:2px 8px 24px;
+  border-bottom:1px solid var(--sidebar-line);
+}
+.brand-name{display:block;font-size:18px;font-weight:760}
+.brand-model{display:block;margin-top:4px;color:var(--sidebar-muted);font-size:12px}
+.online{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-top:18px;
+  color:var(--green);
+  font-size:12px;
+  font-weight:650;
+}
+.online-dot{
+  width:8px;
+  height:8px;
+  flex:0 0 8px;
+  border-radius:50%;
+  background:#52ae7b;
+  box-shadow:0 0 0 4px rgba(82,174,123,.12);
+}
+.nav-label{margin:26px 10px 9px;color:var(--sidebar-muted);font-size:12px;font-weight:720;text-transform:uppercase}
+.nav{display:grid;gap:5px}
+.nav-button{
+  min-height:45px;
+  display:flex;
+  align-items:center;
+  gap:11px;
+  width:100%;
+  padding:0 12px;
+  border:1px solid transparent;
+  border-radius:12px;
+  color:var(--sidebar-text);
+  background:transparent;
+  cursor:pointer;
+  text-align:left;
+  font-weight:650;
+  transition:color .16s ease,background .16s ease,border-color .16s ease;
+}
+.nav-button:hover{color:var(--ink);background:var(--line)}
+.nav-button.active{color:var(--accent);background:var(--accent-soft)}
+.nav-button:disabled{cursor:default;opacity:.48}
+.nav-mark{
+  width:4px;
+  height:18px;
+  flex:0 0 4px;
+  border-radius:2px;
+  background:#596267;
+  transition:background .16s ease,height .16s ease;
+}
+.nav-button.active .nav-mark{height:24px;background:var(--accent)}
+.side-meta{
+  margin-top:auto;
+  padding:18px 8px 0;
+  border-top:1px solid var(--sidebar-line);
+  color:var(--sidebar-muted);
+  font-size:12px;
+  overflow-wrap:anywhere;
+}
+.side-meta strong{display:block;margin-bottom:5px;color:var(--sidebar-text);font-size:13px;font-weight:690}
+.main{min-width:0;padding:32px 34px 36px}
+.main-inner{width:min(940px,100%);margin:0 auto}
+.topbar{
+  min-height:42px;
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:24px;
+  margin-bottom:18px;
+}
+.topbar-label{margin:0;color:var(--muted);font-size:12px;font-weight:650}
+.topbar-title{margin:3px 0 0;font-size:18px;line-height:1.25;font-weight:760}
+.endpoint{text-align:right;color:var(--muted);font-size:12px}
+.endpoint strong{display:block;color:var(--ink);font:13px ui-monospace,SFMono-Regular,Consolas,monospace}
+.surface{
+  overflow:hidden;
+  border:1px solid var(--line-strong);
+  border-radius:20px;
+  background:var(--surface);
+  box-shadow:var(--shadow);
+}
+.surface-head{
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:22px;
+  padding:29px 32px 25px;
+  border-bottom:1px solid var(--line);
+}
+.eyebrow{margin:0 0 7px;color:var(--accent);font-size:12px;font-weight:760;text-transform:uppercase}
+.surface-head h1{margin:0;font-size:27px;line-height:1.2;font-weight:770}
+.surface-head p:last-child{max-width:610px;margin:9px 0 0;color:var(--muted)}
+.state{
+  min-width:82px;
+  min-height:30px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:0 0 auto;
+  padding:5px 10px;
+  border-radius:20px;
+  color:var(--state-ink);
+  background:var(--state-bg);
+  font-size:12px;
+  font-weight:730;
+}
+.state[data-tone="working"]{color:var(--amber);background:var(--amber-soft)}
+.state[data-tone="success"]{color:var(--green);background:var(--green-soft)}
+.state[data-tone="error"]{color:var(--danger);background:var(--danger-soft)}
+.facts{
+  display:grid;
+  grid-template-columns:1fr 1fr 1fr;
+  border-bottom:1px solid var(--line);
+  background:var(--soft);
+}
+.fact{min-width:0;padding:17px 22px;border-left:1px solid var(--line)}
+.fact:first-child{border-left:0}
+.fact-label{display:block;margin-bottom:4px;color:var(--muted);font-size:12px;font-weight:680}
+.fact-value{display:block;overflow-wrap:anywhere;font-size:13px;font-weight:700}
+.workspace{padding:29px 32px 31px}
+.upload-view,.layout-view,.backup-view{animation:view-in .2s ease both}
+.file-label{display:block;margin-bottom:9px;font-size:13px;font-weight:710}
+.file-input{display:none}
+.file-picker{
+  min-height:54px;
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;
+  overflow:hidden;
+  border:1px solid var(--line-strong);
+  border-radius:12px;
+  background:var(--picker);
+}
+.file-picker.dragover{border-color:var(--accent);background:var(--accent-soft)}
+:is(.nav-button,.choose-button,.primary-button,.danger-button,.confirm-input,.partition-select):focus-visible{
+  outline:2px solid var(--accent);
+  outline-offset:2px;
+}
+.choose-button{
+  align-self:stretch;
+  padding:0 18px;
+  border:0;
+  border-right:1px solid var(--line);
+  color:var(--ink);
+  background:var(--control);
+  cursor:pointer;
+  font-weight:680;
+}
+#return-button{margin-bottom:16px;border:none;border-radius:10px;min-height:40px}
+.choose-button:hover:not(:disabled){color:var(--accent);background:var(--accent-soft)}
+.choose-button:disabled{cursor:default;opacity:.45}
+.file-name{min-width:0;padding:0 15px;overflow:hidden;color:var(--muted);text-overflow:ellipsis;white-space:nowrap}
+.file-name.selected{color:var(--ink);font-weight:640;white-space:normal;overflow-wrap:anywhere;padding-block:8px}
+.file-size{padding:0 15px;color:var(--muted);font:11px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap}
+.file-help{min-height:20px;margin:8px 0 0;color:var(--muted);font-size:12px}
+.file-help.ok{color:var(--green)}
+.file-help.error{color:var(--danger)}
+.warning{
+  display:grid;
+  grid-template-columns:28px minmax(0,1fr);
+  gap:11px;
+  margin-top:22px;
+  padding:14px 16px;
+  border:1px solid var(--warn-line);
+  border-radius:12px;
+  background:var(--amber-soft);
+}
+.warning-mark{
+  width:24px;
+  height:24px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  border:1px solid var(--warn-mark);
+  border-radius:50%;
+  color:var(--amber);
+  font-weight:800;
+}
+.warning strong{display:block;color:var(--warn-head);font-size:12px}
+.warning p{margin:3px 0 0;color:var(--warn-body);font-size:14px}
+.actions{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:22px}
+.action-note{margin:0;color:var(--muted);font-size:12px}
+.primary-button,.danger-button{
+  min-width:176px;
+  min-height:46px;
+  padding:0 20px;
+  border:1px solid transparent;
+  border-radius:12px;
+  color:#ffffff;
+  cursor:pointer;
+  font-weight:730;
+  transition:background .16s ease,transform .16s ease,opacity .16s ease;
+}
+.primary-button{border-color:transparent;background:#0066cc}
+.primary-button:hover:not(:disabled){background:#004eac;transform:translateY(-1px)}
+.danger-button{border-color:#842f29;background:var(--danger)}
+.danger-button:hover:not(:disabled){background:#842f29;transform:translateY(-1px)}
+.primary-button:disabled,.danger-button:disabled{cursor:default;opacity:.4;transform:none}
+.progress-section{padding:0 32px 29px}
+.progress-inner{padding-top:23px;border-top:1px solid var(--line)}
+.progress-head{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:6px}
+.progress-head strong{font-size:13px}
+.status-message{min-height:20px;margin:0 5% 20px;color:var(--ink);font-size:14px}
+.app.install{grid-template-columns:minmax(0,1fr)}
+.install .sidebar{display:none}
+.install .main-inner{max-width:760px}
+#view-title:focus{outline:none}
+.progress-row{
+  min-height:43px;
+  display:grid;
+  grid-template-columns:62px minmax(0,1fr) 46px;
+  align-items:center;
+  gap:12px;
+  border-top:1px solid var(--row-line);
+}
+.progress-label{font-size:12px;font-weight:680}
+.progress-track{height:7px;overflow:hidden;border-radius:4px;background:var(--track)}
+.progress-fill{width:0;height:100%;border-radius:4px;background:var(--fill-idle);transition:width .22s ease}
+.progress-row.active .progress-fill{background:var(--accent);animation:pulse 1.15s ease-in-out infinite}
+.progress-row.complete .progress-fill{background:var(--green)}
+.progress-percent{text-align:right;color:var(--muted);font:11px ui-monospace,SFMono-Regular,Consolas,monospace}
+.upload-view{padding-bottom:0}
+.layout-copy{margin-top:16px;cursor:pointer;color:var(--muted);font-size:13px}
+#firmware-actions{padding-top:0}
+.partition-table{min-width:620px;border-top:1px solid var(--line)}
+.partition-scroll{overflow-x:auto}
+.partition-row{
+  display:grid;
+  grid-template-columns:minmax(150px,1.2fr) minmax(150px,1fr) 130px 120px;
+  min-height:45px;
+  align-items:center;
+  border-bottom:1px solid var(--line);
+}
+.partition-row.header{min-height:36px;color:var(--muted);background:var(--soft);font-size:12px;font-weight:700}
+.partition-row span{padding:8px 12px;overflow-wrap:anywhere}
+.partition-row span+span{border-left:1px solid var(--line)}
+.partition-name{font-weight:700}
+.migration{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:12px;
+  align-items:center;
+  margin-top:25px;
+  padding-top:23px;
+  border-top:1px solid var(--line);
+}
+.confirm-label{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;font-weight:650;cursor:pointer}
+.confirm-input{flex:none;width:20px;height:20px;margin:0;accent-color:var(--danger)}
+.backup-label{display:block;margin-bottom:9px;font-size:13px;font-weight:710}
+.partition-select{
+  width:100%;
+  min-height:52px;
+  padding:0 42px 0 14px;
+  border:1px solid var(--line-strong);
+  border-radius:12px;
+  color:var(--ink);
+  background:var(--control);
+  outline:none;
+  cursor:pointer;
+}
+.partition-select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(0,102,204,.09)}
+.partition-select:disabled{cursor:default;color:var(--muted);background:var(--soft)}
+.backup-help{min-height:20px;margin:8px 0 0;color:var(--muted);font-size:12px}
+.backup-help.error{color:var(--danger)}
+.backup-help.ok{color:var(--green)}
+.footer{padding:14px 3px 0;color:var(--footer-ink);font-size:12px;text-align:right}
+[hidden]{display:none!important}
+@keyframes page-in{from{transform:translateY(6px)}to{transform:none}}
+@keyframes view-in{from{transform:translateX(5px)}to{transform:none}}
+@keyframes pulse{50%{opacity:.62}}
+@media(max-width:780px){
+  .app{grid-template-columns:1fr}
+  .sidebar{min-height:0;padding:16px 14px;border-right:0;border-bottom:1px solid var(--line)}
+  .brand{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 3px 13px}
+  .online{margin:0}
+  .nav-label{display:none}
+  .nav{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-top:12px}
+  .nav-button{justify-content:center;padding:0 7px;font-size:12px;text-align:center}
+  .nav-mark{display:none}
+  .side-meta{display:none}
+  .main{padding:20px 13px 28px}
+}
+@media(max-width:620px){
+  .topbar{min-height:0;margin-bottom:13px}
+  .endpoint{display:none}
+  .surface-head{padding:20px;gap:10px;flex-wrap:wrap}
+  .surface-head h1{font-size:23px}
+  .facts{grid-template-columns:1fr}
+  .fact{display:flex;justify-content:space-between;gap:12px;padding:8px 20px;border-top:1px solid var(--line);border-left:0}
+  .fact-label{flex:none;margin:0}
+  .fact-value{text-align:right;min-width:0;overflow-wrap:anywhere}
+  .fact:first-child{border-top:0}
+  .workspace{padding:22px 19px 24px}
+  .file-picker{grid-template-columns:auto minmax(0,1fr)}
+  .file-size{display:none}
+  .actions{align-items:stretch;flex-direction:column}
+  .primary-button,.danger-button{width:100%}
+  .progress-section{padding:0 19px 24px}
+  .migration{grid-template-columns:1fr}
+}
+@media(max-width:390px){
+  .brand-name{font-size:16px}
+  .brand-model{font-size:12px}
+  .nav-button{min-height:42px;font-size:12px}
+  .progress-row{grid-template-columns:52px minmax(0,1fr) 40px;gap:8px}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*:before,*:after{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div>
+        <strong class="brand-name">SBE1V1K 恢复中心</strong>
+        <span class="brand-model">Web U-Boot</span>
+      </div>
+      <div class="online"><span class="online-dot"></span>恢复页已加载</div>
+    </div>
+    <div id="recovery-nav">
+    <p class="nav-label">操作</p>
+    <nav class="nav" aria-label="恢复操作">
+      <button class="nav-button active" type="button" data-view="firmware" aria-current="page"><span class="nav-mark"></span>刷入固件</button>
+      <button class="nav-button" type="button" data-view="layout"><span class="nav-mark"></span>安装 Web U-Boot</button>
+      <button class="nav-button" type="button" data-view="backup"><span class="nav-mark"></span>分区备份</button>
+    </nav>
+    </div>
+    <div class="side-meta">
+      <strong>172.16.252.1</strong>
+      <span id="side-version">正在读取 U-Boot 版本…</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="main-inner">
+      <header class="topbar">
+        <div>
+          <p class="topbar-label">SBE1V1K · eMMC</p>
+          <p class="topbar-title" id="device-layout" role="status">正在核对设备布局…</p>
+        </div>
+        <div class="endpoint">恢复地址<strong>172.16.252.1</strong></div>
+      </header>
+
+      <section class="surface">
+        <header class="surface-head">
+          <div>
+            <p class="eyebrow" id="eyebrow">系统恢复</p>
+            <h1 id="view-title" tabindex="-1">刷入固件</h1>
+            <p id="view-copy">原厂机请先备份，再选「安装 Web U-Boot」。已装本引导可直接选固件恢复。</p>
+          </div>
+          <span class="state" id="state" data-tone="idle">待操作</span>
+        </header>
+
+        <div class="facts" id="facts">
+          <div class="fact"><span class="fact-label">目标</span><span class="fact-value" id="target-value">待核对</span></div>
+          <div class="fact"><span class="fact-label" id="method-label">方式</span><span class="fact-value" id="method-value">先擦除，再写入</span></div>
+          <div class="fact"><span class="fact-label" id="limit-label">大小</span><span class="fact-value" id="limit-value">待核对</span></div>
+        </div>
+
+        <div class="workspace layout-view" id="layout-options" hidden>
+          <button class="choose-button" id="return-button" type="button" hidden>返回系统恢复</button>
+          <label class="backup-label" for="layout-select">分区布局</label>
+          <select class="partition-select" id="layout-select" autocomplete="off" disabled>
+            <option value="mainline" selected>默认（mainline）</option>
+            <option value="large">大分区（large）</option>
+          </select>
+          <p class="backup-help" id="layout-copy"></p>
+          <details>
+            <summary class="layout-copy">查看目标分区信息</summary>
+            <p class="backup-help" id="layout-help">引导：rsvd_2 · 启动设置：APPSBLENV · 系统：0:HLOS + rootfs</p>
+            <div class="partition-scroll">
+              <div class="partition-table" role="table" aria-label="目标 eMMC 布局">
+                <div class="partition-row header" role="row"><span>分区名</span><span>起始 LBA</span><span>大小</span><span>用途</span></div>
+                <div id="layout-rows" role="rowgroup"></div>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="workspace upload-view" id="upload-view">
+          <label class="file-label" for="file-input">系统固件</label>
+          <input class="file-input" id="file-input" type="file" accept=".bin">
+          <div class="file-picker">
+            <button class="choose-button" id="choose-button" type="button">选择固件</button>
+            <span class="file-name" id="file-name">未选择固件</span>
+            <span class="file-size" id="file-size"></span>
+          </div>
+          <p class="file-help" id="file-help" aria-live="polite">请选择已核对 SHA-256 的双布局固件（.bin）。</p>
+        </div>
+
+        <div class="workspace" id="firmware-actions">
+          <div class="warning">
+            <span class="warning-mark">!</span>
+            <div>
+              <strong>将清空系统和配置</strong>
+              <p id="warning-copy">写入前会擦除目标分区。请勿断电或断开网线。</p>
+            </div>
+          </div>
+
+          <div class="actions">
+            <p class="action-note" id="action-note">请先备份，无法自动回滚。</p>
+            <button class="primary-button" id="upload-button" type="button" disabled>上传并刷入固件</button>
+          </div>
+        </div>
+
+        <div class="workspace layout-view" id="layout-view" hidden>
+          <div class="warning">
+            <span class="warning-mark">!</span>
+            <div>
+              <strong id="layout-warning-title">将永久写入引导和启动设置</strong>
+              <p id="layout-warning-copy">将覆盖引导和启动设置。关键备份不含第 40 分区及系统数据，请先另行备份。安装期间勿断电、重启或拔线。</p>
+            </div>
+          </div>
+
+          <div class="migration">
+            <label class="confirm-label">
+              <input class="confirm-input" id="confirm-input" type="checkbox" autocomplete="off" disabled>
+              我已完成备份，确认这是原厂机
+            </label>
+            <button class="danger-button" id="repartition-button" type="button" disabled>安装 Web U-Boot</button>
+          </div>
+        </div>
+
+        <div class="workspace backup-view" id="backup-view" hidden>
+          <label class="backup-label" for="partition-select">选择分区</label>
+          <select class="partition-select" id="partition-select" disabled>
+            <option value="">正在读取…</option>
+          </select>
+          <p class="backup-help" id="backup-help">正在读取分区表。</p>
+
+          <div class="warning">
+            <span class="warning-mark">!</span>
+            <div>
+              <strong>妥善保管备份</strong>
+              <p>备份可能包含 MAC 地址、密钥和校准数据。请勿公开或与其他设备混用。</p>
+            </div>
+          </div>
+
+          <div class="actions">
+            <p class="action-note">只读下载，不会改写分区。</p>
+            <button class="primary-button" id="backup-button" type="button" disabled>下载所选分区</button>
+            <button class="primary-button" id="backup-all-button" type="button" disabled>下载全部分区（.tar）</button>
+          </div>
+        </div>
+
+        <p class="status-message" id="status-message" role="status">请选择固件。</p>
+        <section class="progress-section" id="progress-section" aria-label="操作进度">
+          <div class="progress-inner">
+            <div class="progress-head"><strong>操作进度</strong><span id="progress-detail"></span></div>
+            <div class="progress-row" id="row-erase">
+              <span class="progress-label">擦除</span>
+              <div class="progress-track"><div class="progress-fill" id="erase-fill"></div></div>
+              <span class="progress-percent" id="erase-percent">0%</span>
+            </div>
+            <div class="progress-row" id="row-upload">
+              <span class="progress-label">上传</span>
+              <div class="progress-track"><div class="progress-fill" id="upload-fill"></div></div>
+              <span class="progress-percent" id="upload-percent">0%</span>
+            </div>
+            <div class="progress-row" id="row-write">
+              <span class="progress-label">写入</span>
+              <div class="progress-track"><div class="progress-fill" id="write-fill"></div></div>
+              <span class="progress-percent" id="write-percent">0%</span>
+            </div>
+          </div>
+        </section>
+      </section>
+      <footer class="footer" id="footer-version">SBE1V1K · Web U-Boot</footer>
+    </div>
+  </main>
+</div>
+
+<script>
+var activeView="firmware";
+var selectedFile=null;
+var selectedFileFormat="";
+var fileInspection=0;
+var firmwareMax=0;
+var firmwareLocked=true;
+var lockReason="正在核对设备布局和写入锁。";
+var firstInstall=false;
+var returnButton=document.getElementById("return-button");
+var migrated=false;
+var MiB=1024*1024;
+var busy=false;
+var pollTimer=null;
+var pollEpoch=0;
+var pollOutcome=0;
+var uploadStarted=false;
+
+var profiles={
+  firmware:{
+    eyebrow:"系统恢复",
+    title:"刷入固件",
+    copy:"原厂机请先备份，再选「安装 Web U-Boot」。已装本引导可直接选固件恢复。",
+    target:"待核对",
+    methodLabel:"方式",
+    method:"先擦除，再写入",
+    limitLabel:"固件上限",
+    limit:"待核对",
+    help:"请选择已核对 SHA-256 的双布局固件（.bin）。",
+    warning:"将擦除当前布局的内核、rootfs 和 rootfs_data，无法自动回滚。请勿断电或断开网线。",
+    note:"内核 ≤ 7 MiB，根文件系统 ≤ 122 MiB。",
+    action:"上传并刷入固件"
+  },
+  layout:{
+    eyebrow:"首次安装 · 第 1 步，共 2 步",
+    title:"安装 Web U-Boot",
+    copy:"仅限原厂机。先核对固件，再安装引导。",
+    target:"分区布局",
+    methodLabel:"方式",
+    method:"写入引导和启动设置",
+    limitLabel:"下一步",
+    limit:"刷入固件"
+  },
+  backup:{
+    eyebrow:"只读备份",
+    title:"分区备份",
+    copy:"下载单个分区的原始数据，或打包下载全部分区。",
+    target:"请选择分区",
+    methodLabel:"方式",
+    method:"只读",
+    limitLabel:"大小",
+    limit:"正在读取…"
+  }
+};
+
+// Complete GPT: partition number, name, LBA, 512-byte blocks, optional display label.
+var layoutSelect=document.getElementById("layout-select");
+var activeLayout="",installTarget="";
+var mainlineRows=[
+  [1,"0:SBL1",34,2048],
+  [2,"0:SBL1_1",2082,2048],
+  [3,"0:BOOTCONFIG",4130,1024],
+  [4,"0:BOOTCONFIG1",5154,1024],
+  [5,"0:QSEE",6178,6144],
+  [6,"0:QSEE_1",12322,6144],
+  [7,"0:DEVCFG",18466,1024],
+  [8,"0:DEVCFG_1",19490,1024],
+  [9,"0:APDP",20514,1024],
+  [10,"0:APDP_1",21538,1024],
+  [11,"0:TME",22562,1024],
+  [12,"0:TME_1",23586,1024],
+  [13,"0:RPM",24610,1024],
+  [14,"0:RPM_1",25634,1024],
+  [15,"0:CDT",26658,1024],
+  [16,"0:CDT_1",27682,1024],
+  [17,"0:APPSBLENV",28706,512],
+  [18,"0:APPSBL",29218,4096],
+  [19,"0:APPSBL_1",33314,4096],
+  [20,"0:ART",37410,2048],
+  [21,"0:ETHPHYFW",39458,1024],
+  [22,"0:LICENSE",40482,512],
+  [23,"0:WIFIFW",40994,20480],
+  [24,"0:WIFIFW_1",61474,20480],
+  [25,"0:HLOS",81954,14336,"系统内核"],
+  [26,"0:HLOS_1",96290,14336,"备用内核"],
+  [27,"rootfs",110626,249856,"根文件系统"],
+  [28,"rootfs_1",360482,249856],
+  [29,"rootfs_data",610338,1048576,"持久数据"],
+  [30,"rootfs_data_1",1658914,1048576],
+  [31,"econfig",2707490,16384],
+  [32,"edata",2723874,32768],
+  [33,"log",2756642,262144],
+  [34,"persist",3018786,32768],
+  [35,"usr_app",3051554,2097152],
+  [36,"tls",5148706,8192],
+  [37,"backup_tls",5156898,8192],
+  [38,"bypass_cert",5165090,4096],
+  [39,"rsvd_1",5169186,32768],
+  [40,"rsvd_2",5201954,65536,"二阶段引导"],
+  [41,"rsvd_3",5267490,131072],
+  [42,"user_data",5398562,9850846],
+  [43,"ASKEYMFC",15249408,0]
+];
+var largeRows=mainlineRows.slice(0,26).concat([
+  [27,"chainloader",110626,8192,"二阶段引导"],
+  [28,"kernel",118818,65536,"系统内核"],
+  [29,"rootfs",184354,2097152,"根文件系统"],
+  [30,"rootfs_data",2281506,0,"持久数据"]
+]);
+
+function matchesRows(rows){
+  // /partitions lists two separate boot areas, then the complete GPT in slot order.
+  // Large ends at p30: even a single stale higher slot must lock both operations.
+  if(partitions.length!==rows.length+2)return false;
+  var next=34;
+  for(var i=0;i<partitions.length;i++){
+    var part=partitions[i],blocks=part.blocks;
+    if(part.block_size!==512||!Number.isSafeInteger(blocks)||blocks<=0||blocks>=16777216||
+       part.size!==blocks*512)return false;
+    if(i<2){
+      if(part.kind!=="hardware"||part.id!=="boot"+i||part.name!=="eMMC boot"+i||
+         part.number!==undefined||part.start!==0||blocks!==partitions[0].blocks)return false;
+      continue;
+    }
+    var row=rows[i-2];
+    if(part.kind!=="gpt"||part.number!==row[0]||part.id!=="partition-"+row[0]||part.name!==row[1]||
+       part.start!==row[2]||part.start!==next||blocks>16777216-33-next||
+       (row[3]?blocks!==row[3]:rows===largeRows&&blocks<1048576))return false;
+    next+=blocks;
+  }
+  return true;
+}
+
+function showLayout(){
+  var large=layoutSelect.value==="large";
+  confirmInput.checked=false;
+  document.getElementById("layout-copy").textContent=large?
+    "重新划分 eMMC，适合安装更多插件。":
+    "保留原厂分区布局，配置与插件默认使用 512 MiB 空间。";
+  document.getElementById("layout-help").textContent=large?
+    "引导：chainloader · 系统：kernel + rootfs":"引导：rsvd_2 · 系统：0:HLOS + rootfs";
+  document.getElementById("layout-warning-title").textContent=large?"将重新分区并安装引导":"将永久写入引导和启动设置";
+  document.getElementById("layout-warning-copy").textContent=large?
+    "将清空第 27 分区起的原有数据，助手的关键分区备份不含这些数据。请先另行备份，安装期间不要断电或重启。":
+    "将覆盖引导和启动设置。关键备份不含第 40 分区及系统数据，请先另行备份。安装期间勿断电、重启或拔线。";
+  layoutRows.textContent="";
+  for(var row of (large?largeRows.slice(26):mainlineRows)){
+    if(!row[4])continue;
+    var line=document.createElement("div");
+    line.className="partition-row";
+    line.setAttribute("role","row");
+    for(var value of [row[1],row[2],row[3]?formatBytes(row[3]*512):"剩余空间",row[4]]){
+      var cell=document.createElement("span");
+      cell.textContent=value;
+      line.appendChild(cell);
+    }
+    layoutRows.appendChild(line);
+  }
+};
+
+var fileInput=document.getElementById("file-input");
+var chooseButton=document.getElementById("choose-button");
+var fileName=document.getElementById("file-name");
+var fileSize=document.getElementById("file-size");
+var fileHelp=document.getElementById("file-help");
+var uploadButton=document.getElementById("upload-button");
+var confirmInput=document.getElementById("confirm-input");
+var repartitionButton=document.getElementById("repartition-button");
+var layoutRows=document.getElementById("layout-rows");
+var partitionSelect=document.getElementById("partition-select");
+var backupButton=document.getElementById("backup-button");
+var backupAllButton=document.getElementById("backup-all-button");
+var backupHelp=document.getElementById("backup-help");
+var state=document.getElementById("state");
+var statusMessage=document.getElementById("status-message");
+var partitions=[];
+var partitionsLoaded=false;
+var partitionLayout="";
+
+
+function formatBytes(bytes){
+  if(bytes<1024)return bytes+" B";
+  if(bytes<1024*1024)return(bytes/1024).toFixed(1)+" KiB";
+  if(bytes<1024*1024*1024)return(bytes/(1024*1024)).toFixed(1)+" MiB";
+  return(bytes/(1024*1024*1024)).toFixed(2)+" GiB";
+}
+
+function tarText(bytes){
+  var text="";
+  for(var i=0;i<bytes.length;i++)text+=String.fromCharCode(bytes[i]);
+  return text;
+}
+
+function tarField(bytes,offset,length){
+  var text="";
+  for(var i=0;i<length&&bytes[offset+i];i++)text+=String.fromCharCode(bytes[offset+i]);
+  return text;
+}
+
+function tarOctal(bytes,offset,length){
+  var value=tarField(bytes,offset,length).trim();
+  return /^[0-7]+$/.test(value)?parseInt(value,8):-1;
+}
+
+// fwtool covers everything before each FWx0 trailer, including the metadata.
+// It starts with all bits set and stores the CRC without final inversion.
+function checkFwtool(buffer,tarEnd){
+  var bytes=new Uint8Array(buffer),view=new DataView(buffer);
+  var end=bytes.length,checks=[];
+  function invalid(){throw new Error("固件 fwtool 信息缺失或 CRC32 校验失败，请重新下载。");}
+  function trailer(type){
+    var pos=end-16;
+    if(pos<tarEnd||view.getUint32(pos)!==0x46577830||view.getUint32(pos+8)!==type*0x1000000)invalid();
+    var size=view.getUint32(pos+12);
+    if(size<=(type===1?24:16)||size>end-tarEnd)invalid();
+    checks.unshift(pos);
+    end-=size;
+  }
+  if(end>=tarEnd+16&&bytes[end-8]===0)trailer(0); // optional signature, not authenticated here
+  trailer(1);
+  if(end%512)invalid();
+  for(var i=tarEnd;i<end;i++)if(bytes[i])invalid();
+  var table=new Uint32Array(256);
+  for(i=0;i<256;i++){
+    var v=i;
+    for(var bit=0;bit<8;bit++)v=(v>>>1)^((v&1)?0xedb88320:0);
+    table[i]=v;
+  }
+  var crc=0xffffffff,offset=0;
+  for(var stop of checks){
+    while(offset<stop)crc=(crc>>>8)^table[(crc^bytes[offset++])&255];
+    if((crc>>>0)!==view.getUint32(stop+4))invalid();
+  }
+}
+
+async function inspectSysupgrade(file,buffer){
+  var prefix="sysupgrade-askey_sbe1v1k/";
+  var off=0;
+  async function read(length){
+    var bytes=new Uint8Array(await file.slice(off,off+length).arrayBuffer());
+    if(bytes.length!==length)throw new Error("固件文件不完整。");
+    return bytes;
+  }
+  async function header(){
+    var bytes=await read(512);
+    var sum=0;
+    for(var i=0;i<512;i++)sum+=i>=148&&i<156?32:bytes[i];
+    var size=tarOctal(bytes,124,12);
+    if(tarField(bytes,257,5)!=="ustar"||bytes[345]||size<0||sum!==tarOctal(bytes,148,8))
+      throw new Error("仅支持完整的 SBE1V1K sysupgrade tar 固件。");
+    off+=512;
+    return {name:tarField(bytes,0,100),type:bytes[156],size:size};
+  }
+  var entry=await header();
+  if(entry.type!==53||entry.name!==prefix||entry.size)throw new Error("固件目录不符。");
+  for(var part of ["CONTROL","kernel","root"]){
+    entry=await header();
+    if(entry.name!==prefix+part||(entry.type!==48&&entry.type!==0)||!entry.size)
+      throw new Error("固件板型、内容或顺序不符，请核对 sysupgrade 包。");
+    if(part==="CONTROL"){
+      if(entry.size>256)throw new Error("CONTROL 过长。");
+      if(tarText(await read(entry.size))!=="BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUTS=mainline,large\n")
+        throw new Error("请选择 SBE1V1K 双布局固件。");
+    }else{
+      if(part==="kernel"){
+        if(entry.size<40||entry.size>7*MiB)throw new Error("内核不完整或超过 7 MiB。");
+        var fit=new DataView((await read(8)).buffer);
+        var total=fit.getUint32(4);
+        if(fit.getUint32(0)!==0xd00dfeed||total<40||total>entry.size)
+          throw new Error("内核 FIT 格式或长度异常。");
+      }else{
+        if(entry.size<96||entry.size>122*MiB)throw new Error("根文件系统不完整或超过 122 MiB。");
+        var root=new DataView((await read(48)).buffer);
+        var used=root.getUint32(40,true);
+        if(root.getUint32(0,true)!==0x73717368||root.getUint16(28,true)!==4||
+           used<96||used>entry.size||root.getUint32(44,true)!==0)
+          throw new Error("根文件系统 SquashFS 格式或长度异常。");
+      }
+    }
+    off+=Math.ceil(entry.size/512)*512;
+  }
+  if((await read(1024)).some(function(b){return b!==0}))throw new Error("固件包包含多余或异常条目。");
+  checkFwtool(buffer,off+1024);
+}
+
+function selectedProfileQuery(){
+  return "&profile="+activeLayout+"&board=askey_sbe1v1k";
+}
+
+function configureActiveLayout(data){
+  var previousReason=lockReason,previousMax=firmwareMax;
+  var large=data&&data.layout==="large";
+  var valid=data&&data.sbe_api===2&&(large||data.layout==="mainline")&&data.kernel_pad===(large?32:7)*MiB&&
+    data.rootarg===(large?"PARTLABEL=rootfs":"/dev/mmcblk0p27")&&
+    data.uboot_part===(large?"0#chainloader":"0#rsvd_2")&&
+    Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
+  lockReason=!data?"无法读取设备信息，请停止操作。":
+    !valid?"设备布局不受支持，请停止操作。":
+    data.firmware_locked!==0?"设备写入锁未解除，请停止操作。":
+    (!partitionsLoaded||partitionLayout!==data.layout)?"无法核实设备分区表，请停止操作。":
+    migrated&&data.layout!==installTarget?"实际分区与所选布局不符，请停止操作。":"";
+  firmwareLocked=!!lockReason;
+  firmwareMax=firmwareLocked?0:Math.min(data.firmware_max,129*MiB);
+  if(!busy&&lockReason===previousReason&&firmwareMax===previousMax&&(firmwareLocked||activeLayout===data.layout))return;
+  activeLayout=firmwareLocked?"":data.layout;
+  document.getElementById("device-layout").textContent=lockReason||"当前布局："+(large?"大分区（large）":"默认（mainline）");
+  profiles.firmware.target=firmwareLocked?"已锁定":large?"kernel + rootfs":"0:HLOS + rootfs";
+  var installButton=document.querySelector('[data-view="layout"]');
+  installButton.hidden=activeLayout==="large";
+  profiles.firmware.limit=firmwareLocked?"不可用":formatBytes(firmwareMax);
+  if(activeView==="firmware"){
+    document.getElementById("target-value").textContent=profiles.firmware.target;
+    document.getElementById("limit-value").textContent=profiles.firmware.limit;
+  }
+  if(activeView!=="backup")validateFile();
+}
+
+function clearSelection(){
+  fileInspection++;
+  fileInput.value="";
+  selectedFile=null;
+  selectedFileFormat="";
+}
+
+async function inspectSelectedFile(file){
+  if(!canSelectFile())return;
+  clearSelection();
+  confirmInput.checked=false;
+  var epoch=fileInspection;
+  selectedFile=file;
+  if(file)selectedFileFormat="pending";
+  validateFile();
+  if(!file)return;
+  try{
+    // Keep preflight and upload on identical bytes even if the local file disappears.
+    if(file.size>129*MiB)throw new Error("固件不能超过 129 MiB。");
+    var bytes=await file.arrayBuffer();
+    if(epoch!==fileInspection)return;
+    var snapshot=new Blob([bytes]);
+    snapshot.name=file.name;
+    selectedFile=snapshot;
+    await inspectSysupgrade(selectedFile,bytes);
+    if(epoch!==fileInspection)return;
+    selectedFileFormat="tar";
+  }catch(error){
+    if(epoch!==fileInspection)return;
+    selectedFileFormat=error.name==="Error"?error.message:"无法读取固件，请重新选择。";
+  }
+  validateFile();
+}
+
+function fileError(){
+  if(!selectedFile)return"";
+  if(firmwareLocked)return lockReason;
+  if(selectedFileFormat!=="tar")return selectedFileFormat==="pending"?"":selectedFileFormat;
+  if(selectedFile.size>firmwareMax)return"固件不能超过 "+formatBytes(firmwareMax)+"。";
+  return"";
+}
+
+function canSelectFile(){
+  return !busy&&!migrated&&(activeView==="layout"||activeView==="firmware");
+}
+
+function fileReady(){
+  return !!selectedFile&&selectedFileFormat==="tar"&&!fileError();
+}
+
+function canUpload(){
+  return activeView==="firmware"&&(!firstInstall||migrated)&&fileReady();
+}
+
+function setState(label,tone,message){
+  if(state.textContent!==label)state.textContent=label;
+  state.setAttribute("data-tone",tone||"idle");
+  if(message!==undefined&&statusMessage.textContent!==message)statusMessage.textContent=message;
+}
+
+function setProgress(name,pct,rowState){
+  var value=Math.max(0,Math.min(100,Math.round(pct||0)));
+  var row=document.getElementById("row-"+name);
+  row.className="progress-row"+(rowState?" "+rowState:"");
+  document.getElementById(name+"-fill").style.width=value+"%";
+  document.getElementById(name+"-percent").textContent=value+"%";
+}
+
+function resetProgress(){
+  setProgress("upload",0,"");
+  setProgress("erase",0,"");
+  setProgress("write",0,"");
+  document.getElementById("progress-detail").textContent="";
+  uploadStarted=false;
+}
+
+function validateFile(){
+  var error=fileError();
+  fileHelp.className="file-help";
+  if(!selectedFile){
+    fileName.textContent="未选择固件";
+    fileName.className="file-name";
+    fileSize.textContent="";
+    fileHelp.textContent=lockReason||(firstInstall?"请选择已校验的同版 .bin 文件。":profiles.firmware.help);
+  }else{
+    fileName.textContent=selectedFile.name;
+    fileName.className="file-name selected";
+    fileSize.textContent=formatBytes(selectedFile.size);
+    if(selectedFileFormat==="pending"){
+      fileHelp.textContent="正在检查固件格式…";
+    }else if(error){
+      fileHelp.textContent=error+(firmwareLocked?"":" 请改选同版固件。");
+      fileHelp.classList.add("error");
+    }else{
+      fileHelp.textContent="已识别双布局固件，fwtool CRC32 校验通过。";
+      fileHelp.classList.add("ok");
+    }
+  }
+  chooseButton.disabled=fileInput.disabled=!canSelectFile();
+  uploadButton.disabled=busy||!canUpload();
+  if(activeView==="layout")return validateConfirmation();
+  if(busy||activeView!=="firmware")return;
+  if(migrated)document.getElementById("view-copy").textContent=firmwareLocked?
+    "分区或写入锁尚未核实，请保持供电，不要重启或重复安装。":profiles.firmware.copy;
+  if(migrated&&firmwareLocked)setState("核对失败","error","未能核实设备状态，请保持供电，不要重启或重复安装。");
+  else if(error)setState("未通过","error",error);
+  else if(selectedFileFormat==="pending")setState("检查中","idle","正在核对固件格式和布局。");
+  else if(selectedFile)setState("就绪","success",migrated?"Web U-Boot 已安装。请上传已检查的固件，不要重启。":"固件格式和布局检查通过。");
+  else setState(firmwareLocked?"已锁定":"待操作","idle",lockReason||"请选择固件。");
+}
+
+function canMigrate(){
+  return activeView==="layout"&&!busy&&!migrated&&fileReady()&&activeLayout==="mainline"&&
+    (layoutSelect.value==="mainline"||layoutSelect.value==="large")&&confirmInput.checked;
+}
+
+function validateConfirmation(){
+  layoutSelect.disabled=activeView!=="layout"||busy||migrated||firmwareLocked||activeLayout!=="mainline";
+  confirmInput.disabled=layoutSelect.disabled||!fileReady();
+  if(confirmInput.disabled)confirmInput.checked=false;
+  repartitionButton.disabled=!canMigrate();
+  if(busy||activeView!=="layout")return;
+  returnButton.hidden=!!pollEpoch||(directInstall&&activeLayout!=="large");
+  if(firmwareLocked)setState("已锁定","error",lockReason);
+  else if(activeLayout!=="mainline")setState("已锁定","error","已是大分区，请返回系统恢复直接刷入固件。");
+  else if(!fileReady())setState("预检固件","idle",selectedFileFormat==="pending"?"正在检查固件。":"请先选择已核对 SHA-256 的同版固件。");
+  else if(!confirmInput.checked)setState("待确认","idle","请确认备份已完成。");
+  else setState("就绪","success","请点击「安装 Web U-Boot」。");
+}
+
+function setBusy(value){
+  busy=value;
+  if(value){
+    returnButton.hidden=true;
+    document.getElementById("layout-options").hidden=true;
+    document.getElementById("layout-view").hidden=true;
+    document.getElementById("upload-view").hidden=true;
+    document.getElementById("firmware-actions").hidden=true;
+    document.getElementById("progress-section").hidden=false;
+    document.getElementById("view-copy").textContent="保持网线连接，请勿断电、刷新或手动重启。";
+    document.getElementById("view-title").focus();
+  }
+  chooseButton.disabled=fileInput.disabled=!canSelectFile();
+  validateConfirmation();
+  partitionSelect.disabled=value||!partitionsLoaded;
+  var buttons=document.querySelectorAll(".nav-button");
+  for(var i=0;i<buttons.length;i++)buttons[i].disabled=value||blockedView(buttons[i].getAttribute("data-view"));
+  uploadButton.disabled=busy||!canUpload();
+  backupButton.disabled=value||!partitionSelect.value;
+  backupAllButton.disabled=value||!partitionsLoaded||!partitions.length;
+}
+
+function selectedPartition(){
+  var id=partitionSelect.value;
+  for(var i=0;i<partitions.length;i++)if(partitions[i].id===id)return partitions[i];
+  return null;
+}
+
+function updateBackupSelection(){
+  if(busy||activeView!=="backup")return;
+  var part=selectedPartition();
+  backupButton.disabled=!part;
+  backupHelp.className=partitionsLoaded?"backup-help":"backup-help error";
+  if(!part){
+    if(!partitionsLoaded)setState("不可用","error",backupHelp.textContent);
+    document.getElementById("target-value").textContent="请选择分区";
+    document.getElementById("limit-value").textContent=partitionsLoaded?"未选择":"正在读取分区表";
+    if(partitionsLoaded){
+      backupHelp.textContent="请选择 eMMC 启动区或 GPT 分区。";
+      setState("待操作","idle","请选择要下载的分区。");
+    }
+    return;
+  }
+  var target=part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name;
+  document.getElementById("target-value").textContent=target;
+  document.getElementById("limit-value").textContent=formatBytes(part.size);
+  backupHelp.textContent=(part.kind==="hardware"?"硬件启动区；":"起始 LBA："+part.start+"; ")+part.blocks+" 个逻辑块。";
+  backupHelp.classList.add("ok");
+  setState("就绪","success","可以开始只读下载。");
+}
+
+// Bound both the request and its body. A late response cannot update the page.
+async function readJSON(url){
+  var controller=new AbortController(),timer;
+  // Firmware success is only visible for three seconds before automatic reboot.
+  var timeout=url==="/status"?1500:4000;
+  try{
+    var request=fetch(url,{cache:"no-store",signal:controller.signal}).then(function(response){
+      if(!response.ok)throw new Error(url);
+      return response.json();
+    });
+    return await Promise.race([request,new Promise(function(_,reject){
+      timer=setTimeout(function(){controller.abort();reject(new Error(url))},timeout);
+    })]);
+  }finally{clearTimeout(timer)}
+}
+
+async function loadPartitions(){
+  try{
+    var data=await readJSON("/partitions");
+    if(!data||!Array.isArray(data.partitions))throw new Error("invalid partition response");
+    partitions=data.partitions;
+    partitionSelect.textContent="";
+    var placeholder=document.createElement("option");
+    placeholder.value="";
+    placeholder.textContent=partitions.length?"请选择分区":"未找到分区";
+    partitionSelect.appendChild(placeholder);
+    for(var i=0;i<partitions.length;i++){
+      var part=partitions[i];
+      var option=document.createElement("option");
+      option.value=part.id;
+      option.textContent=(part.kind==="hardware"?part.name:"P"+part.number+" | "+part.name)+" | "+formatBytes(part.size);
+      partitionSelect.appendChild(option);
+    }
+    partitionLayout=matchesRows(mainlineRows)?"mainline":matchesRows(largeRows)?"large":"";
+    partitionsLoaded=true;
+    partitionSelect.disabled=busy||!partitions.length;
+    backupAllButton.disabled=busy||!partitions.length;
+    if(activeView==="backup")updateBackupSelection();
+  }catch(error){
+    invalidatePartitions();
+  }
+}
+
+function invalidatePartitions(){
+  partitionsLoaded=false;
+  partitionLayout="";
+  partitions=[];
+  partitionSelect.textContent="";
+  var failed=document.createElement("option");
+  failed.textContent="无法读取分区表";
+  partitionSelect.appendChild(failed);
+  partitionSelect.disabled=backupButton.disabled=backupAllButton.disabled=true;
+  backupHelp.textContent="无法读取 eMMC 分区表，请检查网线连接，页面将自动重试。";
+  updateBackupSelection();
+}
+
+function blockedView(view){
+  return firstInstall&&view!==(migrated?"firmware":"layout");
+}
+
+function setView(view){
+  if(busy||blockedView(view)||!Object.prototype.hasOwnProperty.call(profiles,view))return;
+  if(view==="layout"&&!firstInstall){
+    document.getElementById("recovery-nav").hidden=true;
+    document.getElementById("app").classList.add("install");
+    firstInstall=true;
+    layoutSelect.value="mainline";
+    showLayout();
+    // Discard any recovery-only selection or unfinished read before first install.
+    clearSelection();
+  }
+  confirmInput.checked=false;
+  activeView=view;
+  var p=profiles[view];
+  var buttons=document.querySelectorAll(".nav-button");
+  for(var i=0;i<buttons.length;i++){
+    var active=buttons[i].getAttribute("data-view")===view;
+    buttons[i].disabled=blockedView(buttons[i].getAttribute("data-view"));
+    buttons[i].classList.toggle("active",active);
+    if(active)buttons[i].setAttribute("aria-current","page");
+    else buttons[i].removeAttribute("aria-current");
+  }
+  document.getElementById("eyebrow").textContent=p.eyebrow;
+  document.getElementById("view-title").textContent=p.title;
+  document.getElementById("view-copy").textContent=p.copy;
+  document.getElementById("target-value").textContent=p.target;
+  document.getElementById("method-label").textContent=p.methodLabel;
+  document.getElementById("method-value").textContent=p.method;
+  document.getElementById("limit-label").textContent=p.limitLabel;
+  document.getElementById("limit-value").textContent=p.limit;
+  var layout=view==="layout";
+  var backup=view==="backup";
+  var upload=!layout&&!backup;
+  document.getElementById("upload-view").hidden=backup;
+  chooseButton.hidden=migrated;
+  document.getElementById("firmware-actions").hidden=!upload;
+  document.getElementById("layout-options").hidden=!layout;
+  document.getElementById("layout-view").hidden=!layout;
+  document.getElementById("backup-view").hidden=!backup;
+  document.getElementById("progress-section").hidden=true;
+  document.getElementById("facts").hidden=firstInstall;
+  document.getElementById("row-upload").hidden=layout;
+  resetProgress();
+  if(!backup)validateFile();
+  if(upload){
+    document.getElementById("warning-copy").textContent=(firstInstall?
+      "先擦除，再接收固件，无法自动回滚。请保持供电和网线连接。":p.warning)+
+      "CRC32 仅检查意外损坏，未验证固件来源。请核对发布的 SHA-256 后再刷入。";
+    document.getElementById("action-note").textContent=firstInstall?"固件写入完成后设备将自动重启。":p.note;
+    uploadButton.textContent=p.action;
+  }else if(backup)updateBackupSelection();
+}
+
+function updateServerProgress(data){
+  var phase=data.phase||0;
+  if(phase===1){
+    if(activeView!=="layout")setProgress("upload",0,"");
+    setProgress("erase",data.erase_total?data.erase_done*100/data.erase_total:0,"active");
+    setProgress("write",0,"");
+    setState("擦除中","working","正在擦除目标分区，请勿断电。");
+  }else if(phase===2){
+    setProgress("erase",data.erase_total?100:0,data.erase_total?"complete":"");
+    setProgress("write",data.write_total?data.write_done*100/data.write_total:0,"active");
+    setState("写入中","working",activeView==="layout"?
+      "正在安装 Web U-Boot，请勿断电。":
+      data.write_total&&data.write_done===data.write_total?
+      "固件已传输，正在等待 eMMC 回读校验结果，请勿断电。":
+      "正在将固件写入 eMMC，请勿断电。");
+  }
+}
+
+function requestRejected(xhr){
+  var body=xhr.responseText||"";
+  return xhr.status<200||xhr.status>=300||body.indexOf("Upload rejected")>=0;
+}
+
+// Only forward progress extends the wait, not repeated or stale status replies.
+var resultTimer,lastDone;
+function waitForResult(){
+  clearTimeout(resultTimer);
+  resultTimer=setTimeout(function(){unconfirmed("")},30000);
+}
+
+function stopPolling(){
+  clearTimeout(resultTimer);
+  if(pollTimer)clearInterval(pollTimer);
+  pollTimer=null;
+}
+
+function afterReboot(){
+  return (firstInstall?"如助手仍在运行，请点「完成」退出刷机助手。然后":"")+
+    "将电脑改为自动获取 IP 和 DNS，访问 http://192.168.6.1/ 核对系统。";
+}
+
+function finishFirmware(){
+  document.getElementById("view-title").textContent="固件写入完成";
+  document.getElementById("view-copy").textContent="设备自动重启后，"+afterReboot();
+  setState("已完成","success","固件写入完成，等待设备自动重启。请保持供电，不要手动重启。");
+}
+
+// After a failed or interrupted write, keep this page locked against resubmission.
+function failOperation(label,message){
+  pollOutcome=-1;
+  document.getElementById("view-copy").textContent="操作已锁定。请保留本页和错误提示，勿断电、拔线或重启。";
+  stopPolling();
+  setState(label,"error",message+"请保持供电，勿刷新或重复提交。");
+}
+
+function unconfirmed(reason){
+  failOperation("未确认",reason+"写入结果未确认。");
+  document.getElementById("view-title").textContent="写入结果未确认";
+  if(uploadStarted)document.getElementById("view-copy").textContent=
+    "请勿手动重启。若已观察到设备自动重启，"+afterReboot();
+}
+
+var readingStatus=false;
+async function pollStatus(epoch){
+  if(epoch!==pollEpoch||pollOutcome!==0||readingStatus)return;
+  readingStatus=true;
+  try{
+    var data=await readJSON("/status");
+    if(epoch!==pollEpoch||pollOutcome!==0)return;
+    if(data.error){
+      failOperation("失败","设备报告写入失败。");
+    }else if(data.prepared===1&&activeView==="firmware"&&!uploadStarted){
+      setProgress("erase",100,"complete");
+      setState("已擦除","working","目标分区已擦除，开始上传固件。");
+      sendUpload();
+    }else if(data.in_progress){
+      if(data.done>lastDone){lastDone=data.done;waitForResult()}
+      updateServerProgress(data);
+    }else if(data.ok===1&&(activeView==="layout"?data.reboot===0:uploadStarted&&data.reboot===1)){
+      // Only a completed firmware write requests a reboot. Do not reuse the other step's result.
+      pollOutcome=1;
+      stopPolling();
+      if(activeView!=="layout")setProgress("upload",100,"complete");
+      setProgress("erase",100,"complete");
+      setProgress("write",100,"complete");
+      if(activeView==="layout"){
+        migrated=true;
+        firmwareLocked=true;
+        partitionsLoaded=false;
+        setState("核对中","working","正在重新核对分区和写入锁，请勿重启。");
+        await refreshAbout();
+        profiles.firmware.eyebrow="首次安装 · 第 2 步，共 2 步";
+        profiles.firmware.copy="Web U-Boot 已安装。刷完固件前请勿断电或手动重启。";
+        setBusy(false);
+        setView("firmware");
+        location.replace("#firmware");
+        document.getElementById("view-title").focus();
+      }else finishFirmware();
+    }else if(data.ok||!uploadStarted){
+      setState("等待设备","working","正在等待本次操作的确认，请勿断电、刷新或重复提交。");
+    }
+  }catch(error){
+    if(epoch===pollEpoch&&pollOutcome===0)
+      setState("等待设备","working","暂时无法读取进度，请勿断电、刷新或重复提交。");
+  }finally{
+    readingStatus=false;
+  }
+}
+
+function startPolling(){
+  var epoch=pollEpoch;
+  stopPolling();
+  pollTimer=setInterval(function(){pollStatus(epoch)},500);
+  waitForResult();
+  pollStatus(epoch);
+}
+
+function sendUpload(){
+  if(!busy||!canUpload()||uploadStarted||pollOutcome!==0)return;
+  uploadStarted=true;
+  waitForResult();
+  setProgress("upload",0,"active");
+  var xhr=new XMLHttpRequest(),sent=0;
+  xhr.upload.addEventListener("progress",function(event){
+    if(pollOutcome!==0||!event.lengthComputable||event.total<=0||event.loaded<=sent)return;
+    sent=event.loaded;
+    waitForResult();
+    var complete=event.loaded>=event.total;
+    setProgress("upload",event.loaded*100/event.total,complete?"complete":"active");
+    document.getElementById("progress-detail").textContent=formatBytes(event.loaded)+" / "+formatBytes(event.total);
+    if(!complete)setState("传输中","working","正在上传固件，请勿断电或拔线。");
+  });
+  xhr.addEventListener("load",function(){
+    if(pollOutcome!==0)return;
+    if(requestRejected(xhr)){
+      failOperation("已拒绝","设备拒绝写入固件。");
+      return;
+    }
+    setProgress("upload",100,"complete");
+    waitForResult();
+    setState("等待结果","working","上传完成，等待设备确认写入结果。");
+    pollStatus(pollEpoch);
+  });
+  xhr.addEventListener("error",function(){
+    if(pollOutcome!==0)return;
+    setState("等待结果","working","上传连接中断，正在核实写入结果。请勿断电或重复提交。");
+    pollStatus(pollEpoch);
+  });
+  xhr.open("POST","/upload/firmware?format=tar"+selectedProfileQuery(),true);
+  xhr.setRequestHeader("Content-Type","application/octet-stream");
+  xhr.send(selectedFile);
+}
+
+function submitAction(url,body,action){
+  if(busy)return;
+  setBusy(true);
+  resetProgress();
+  setState("准备中","working","正在请求"+action+"，请勿断电。");
+  var epoch=++pollEpoch;
+  pollOutcome=0;
+  lastDone=0;
+  waitForResult();
+  var xhr=new XMLHttpRequest();
+  xhr.addEventListener("load",function(){
+    if(epoch!==pollEpoch||pollOutcome!==0||pollTimer)return;
+    if(requestRejected(xhr)){
+      failOperation("已拒绝","设备拒绝"+action+"。");
+      return;
+    }
+    setState("等待结果","working",action+"请求已提交，等待设备确认。");
+    startPolling();
+  });
+  xhr.addEventListener("error",function(){
+    if(epoch===pollEpoch&&pollOutcome===0&&!pollTimer)unconfirmed(action+"请求中断。");
+  });
+  xhr.open("POST",url,true);
+  xhr.setRequestHeader("Content-Type","text/plain");
+  xhr.send(body);
+}
+
+function upload(){
+  if(!canUpload())return;
+  submitAction("/action/prepare/firmware?format=tar"+selectedProfileQuery(),String(selectedFile.size),"擦除目标分区");
+}
+
+function repartition(){
+  if(!canMigrate())return;
+  installTarget=layoutSelect.value;
+  submitAction("/action/repartition?layout="+installTarget,"SBE1V1K_REPARTITION","安装引导");
+}
+
+function downloadBackup(){
+  var part=selectedPartition();
+  if(!part||busy)return;
+  var link=document.createElement("a");
+  link.href=part.path;
+  link.style.display="none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setState("已请求","working","已请求下载分区，请保持页面打开。");
+  backupHelp.textContent="已请求下载 "+(part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name)+"，请在浏览器中确认下载完成后再继续。";
+  backupHelp.className="backup-help ok";
+}
+
+function downloadAllBackups(){
+  if(busy||!partitionsLoaded||!partitions.length)return;
+  var link=document.createElement("a");
+  link.href="/backup/all.tar";
+  link.style.display="none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setState("已请求","working","已请求下载全部分区。");
+  backupHelp.textContent="已请求全部分区的 tar 归档，请在浏览器中确认下载完成后再继续。";
+  backupHelp.className="backup-help ok";
+}
+
+var directInstall=location.hash==="#layout";
+returnButton.addEventListener("click",function(){
+  if(busy||pollEpoch||activeView!=="layout"||(directInstall&&activeLayout!=="large"))return;
+  firstInstall=false;
+  clearSelection();
+  document.getElementById("recovery-nav").hidden=false;
+  document.getElementById("app").classList.remove("install");
+  setView("firmware");
+  location.replace("#firmware");
+});
+var navButtons=document.querySelectorAll(".nav-button");
+for(var i=0;i<navButtons.length;i++)navButtons[i].addEventListener("click",function(){
+  var view=this.getAttribute("data-view");
+  location.hash=view;
+  setView(view);
+});
+chooseButton.addEventListener("click",function(){if(canSelectFile())fileInput.click()});
+fileInput.addEventListener("change",function(){return inspectSelectedFile(this.files[0]||null)});
+var filePicker=document.querySelector(".file-picker");
+filePicker.addEventListener("dragover",function(event){
+  event.preventDefault();
+  if(canSelectFile())filePicker.classList.add("dragover");
+});
+filePicker.addEventListener("dragleave",function(){filePicker.classList.remove("dragover")});
+filePicker.addEventListener("drop",function(event){
+  event.preventDefault();
+  filePicker.classList.remove("dragover");
+  if(!canSelectFile())return;
+  var files=event.dataTransfer&&event.dataTransfer.files;
+  if(files&&files[0])inspectSelectedFile(files[0]);
+});
+uploadButton.addEventListener("click",upload);
+confirmInput.addEventListener("change",validateConfirmation);
+repartitionButton.addEventListener("click",repartition);
+partitionSelect.addEventListener("change",updateBackupSelection);
+backupButton.addEventListener("click",downloadBackup);
+backupAllButton.addEventListener("click",downloadAllBackups);
+window.addEventListener("beforeunload",function(event){
+  if(!busy&&!migrated)return;
+  if(uploadStarted&&pollOutcome===1)return;
+  event.preventDefault();
+  event.returnValue="";
+});
+window.addEventListener("hashchange",function(){
+  var view=location.hash.substring(1);
+  if(!busy&&profiles[view]&&view!==activeView)setView(view);
+});
+
+var readingAbout=null;
+async function refreshAbout(){
+  var epoch=pollEpoch;
+  if(readingAbout===epoch)return;
+  readingAbout=epoch;
+  var data=null;
+  try{
+    // Retry missing reads, never a write or a mismatched partition map.
+    if(!partitionsLoaded)await loadPartitions();
+    data=await readJSON("/about");
+  }catch(error){}
+  if(epoch!==pollEpoch)return;
+  readingAbout=null;
+  if(data&&data.u_boot){
+    document.getElementById("side-version").textContent=data.u_boot;
+    document.getElementById("footer-version").textContent=data.u_boot;
+  }else{
+    data=null;
+    // A lost connection invalidates a verified map, never a known mismatch.
+    if(partitionsLoaded&&partitionLayout)invalidatePartitions();
+  }
+  configureActiveLayout(data);
+}
+
+(async function(){
+  var requested=location.hash.substring(1);
+  layoutSelect.addEventListener("change",function(){
+    if(layoutSelect.disabled)return;
+    showLayout();
+    validateConfirmation();
+  });
+  setView(Object.prototype.hasOwnProperty.call(profiles,requested)?requested:"firmware");
+  await refreshAbout();
+  setInterval(function(){if(!busy)return refreshAbout()},1000);
+})();
+</script>
+</body>
+</html>

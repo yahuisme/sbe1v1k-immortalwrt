@@ -17,7 +17,7 @@ public partial class Wizard : Window
     Recovery.Backup? backup;
     bool closeAfterStop;
     bool browserOpened;
-    bool holdingReset;
+    bool holdingReset, pickFirmware;
     bool installing, attempted, uploaded, completed;
     byte[]? firmware;
     string imageName = "";
@@ -205,7 +205,7 @@ public partial class Wizard : Window
     {
         try
         {
-            Recovery.CheckFolder(folder);
+            Recovery.CheckFolder(folder, FullBackup.IsChecked == true);
             SetFolder(folder);
             Notify("");
         }
@@ -384,9 +384,13 @@ public partial class Wizard : Window
         string? path = null;
         if (!resume && UseWeb.IsChecked != true)
         {
-            var picker = new OpenFileDialog { Filter = "SBE1V1K 固件|*.bin", Title = "选择同版 sysupgrade.bin" };
-            if (picker.ShowDialog(this) != true) return;
-            path = picker.FileName;
+            path = pickFirmware ? null : Images.AdjacentFirmware(AppContext.BaseDirectory);
+            if (path == null)
+            {
+                var picker = new OpenFileDialog { Filter = "SBE1V1K 固件|*.bin", Title = "选择同版 sysupgrade.bin" };
+                if (picker.ShowDialog(this) != true) return;
+                path = picker.FileName;
+            }
             imageName = Path.GetFileName(path);
         }
         using var cts = active = new CancellationTokenSource();
@@ -398,8 +402,7 @@ public partial class Wizard : Window
         {
             var saved = await Task.Run(async () =>
             {
-                if (full) Recovery.CheckFolder(target, 9L << 30);
-                else Recovery.CheckFolder(target);
+                Recovery.CheckFolder(target, full);
                 checkingFolder = false;
                 token.ThrowIfCancellationRequested();
                 if (!resume)
@@ -439,6 +442,13 @@ public partial class Wizard : Window
         }
         catch (Exception ex)
         {
+            if (!checkingFolder && path != null && firmware == null)
+            {
+                // No DHCP/TFTP has started. Keep the folder and bypass a stale adjacent image on retry.
+                pickFirmware = retry = true;
+                message = ex.Message + " 再点「引导并备份」可手动选择同版固件。";
+                return;
+            }
             if (checkingFolder) SetFolder("");
             retry = checkingFolder || (atPage && ex is IOException or InvalidDataException
                 or UnauthorizedAccessException or System.Net.Http.HttpRequestException);

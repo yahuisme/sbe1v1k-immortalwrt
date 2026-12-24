@@ -1,4 +1,4 @@
-// node tests/recovery.test.js <patched-html> [sysupgrade.bin] — execute the inline script offline.
+// node tests/recovery.test.js <recovery-html> [sysupgrade.bin] — execute the inline script offline.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

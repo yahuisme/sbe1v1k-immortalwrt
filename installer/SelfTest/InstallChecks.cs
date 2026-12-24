@@ -20,9 +20,12 @@ internal static class InstallChecks
         var temp = Directory.CreateTempSubdirectory();
         try
         {
-            string path = Path.Combine(temp.FullName, "firmware.bin");
             byte[] archive = data.ToArray();
+            File.WriteAllBytes(Path.Combine(temp.FullName, "other.bin"), archive);
+            check(Images.AdjacentFirmware(temp.FullName) == null, "do not guess another bin");
+            string path = Path.Combine(temp.FullName, BootPins.FirmwareName);
             File.WriteAllBytes(path, archive);
+            check(Images.AdjacentFirmware(temp.FullName) == path, "exact same-folder firmware");
             string folder = temp.CreateSubdirectory("boot").FullName;
             File.WriteAllText(Path.Combine(folder, "firmware.sha256"), Convert.ToHexString(SHA256.HashData(archive)) + "\n");
             var held = Images.Firmware(path, temp.FullName);
