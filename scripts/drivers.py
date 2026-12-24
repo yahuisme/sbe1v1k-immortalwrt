@@ -6,12 +6,12 @@ import sys
 
 # Lock reviewed source inputs, not the rolling ImmortalWrt commit.
 UCI_RECIPE = '1d28d69f59566ca521bf7ab5f23c5ab6ec8b338172452a4b403bbff186dfd960'
-MAC_RECIPE = '125f197c5ca1341dac240824c073a40e8e68ce1fe0e23b930f5fd7cec7003c01'
-MAC_CHAIN = 'c7d5911d64994f87b6cb2e4aa7f18ca791a1edf29a98de99d835fecfe936c0b2'
-EDMA_CHAIN = 'acb8d72784e8a55ffcf8cbdb4db8d27fdf3d68ff35025f25ec2c7ce98b7d2055'
+MAC_RECIPE = '48780caad5ad9177bf9824057545dfd7a61e7ed012733aa34084b82b84764b5e'
+MAC_CHAIN = '5d187a35bbe024d39e4d144881b43d9ddfd9c9483aeeeb233c8fd7157df8b81b'
+EDMA_CHAIN = '951965141c2c6947fd91092badc2e3900bf8361b957e88fd51db91495e3cd159'
 FAN_CHAIN = '97dedde59522484b4431160239b8d5b5d4da065c86f32e426eb2e8105234d7a3'
 FAN_INPUTS = {
-    'target/linux/generic/kernel-6.18': '716d761a1bdf691d27d0ec3c5f79015fd65a0961d806771c57bbea255a0ae99e',
+    'target/linux/generic/kernel-6.18': 'f0fa6f33d604aba9fc301d3e5f48ccef5b9812bec50e8bcb933cb28789d51e42',
     'target/linux/qualcommbe/dts/ipq9570-sbe1v1k.dts': 'd99846618a392ae6c08f44ddde69a72294d75252515e5a3ebd33c7d485a573f2',
 }
 FAN_PATCH = 'qualcommbe/0900-hwmon-pwm-fan-sbe1v1k-cooling-profile.patch'
@@ -28,10 +28,6 @@ PAYLOAD = {
         '6ced07b514a5cdb16b8e748b7d90b2d2b1119c1121e07213f5582d105cdbe9ba',
     'ath12k/954-sbe1v1k-radio-mac.patch':
         '8e08c73055ca93609a438914743c0fa4c64132c575f190de1193e8964fb7977a',
-    'qualcommbe/0371-net-ethernet-qualcomm-ppe-fix-freed-skb-reuse-in-rx-reaping.patch':
-        '9e026ed40c3851b24fb2cf0f72941487fbdd961284478caeff5354a3f141b8ba',
-    'qualcommbe/0372-net-ethernet-qualcomm-edma-spread-Tx-completion-ring-interrupts-over-cores.patch':
-        '1279ecaf0fe4e5984ff93302479d2b156f55b6421ef2eb2e1e41174875a16092',
     FAN_PATCH: '3637af7ed6050cb3cd5fd4731387e87eb19b7f05a58827b96b6a1ea77e6b3a76',
 }
 
@@ -64,7 +60,7 @@ def install(root, source):
 
     fresh = any(p.parent == wireless for p, _ in pending)
     text = makefile.read_bytes()
-    native = text if fresh else text.replace(b'PKG_RELEASE:=23\n', b'PKG_RELEASE:=22\n')
+    native = text if fresh else text.replace(b'PKG_RELEASE:=25\n', b'PKG_RELEASE:=24\n')
     if sha256(native).hexdigest() != MAC_RECIPE or (not fresh and native == text):
         raise ValueError('Review mac80211 recipe, backports version and local release')
     entries = {}
@@ -77,16 +73,13 @@ def install(root, source):
     if chain(entries) != MAC_CHAIN:
         raise ValueError('Review native mac80211 predecessors and ath12k fixes')
 
-    # Keep the upstream names. A byte-identical 0371 or 0372 already in
-    # master is used in place, never applied a second time.
+    # Native 0371 and 0372 are part of the reviewed EDMA chain.
     entries = {}
     for path in target.iterdir():
-        if 'qualcommbe/' + path.name in PAYLOAD:
-            continue
-        if path.suffix != '.patch' or path.name.startswith(('0371-', '0372-')):
+        if path.is_symlink() or not path.is_file() or path.suffix != '.patch':
             raise ValueError(f'Review kernel patch order: {path}')
         data = path.read_bytes()
-        if b'/ppe/edma.c' in data or b'/ppe/edma_rx.c' in data:
+        if path.name.startswith(('0371-', '0372-')) or b'/ppe/edma.c' in data or b'/ppe/edma_rx.c' in data:
             entries[path.name] = sha256(data).hexdigest()
     if chain(entries) != EDMA_CHAIN:
         raise ValueError('Review native PPE/EDMA predecessors')
@@ -115,7 +108,7 @@ def install(root, source):
             out.write(data)
         print('Installed', path.name)
     if fresh:
-        makefile.write_bytes(text.replace(b'PKG_RELEASE:=22\n', b'PKG_RELEASE:=23\n'))
+        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=25\n'))
 
 
 if __name__ == '__main__':

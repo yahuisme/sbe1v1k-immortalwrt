@@ -44,25 +44,25 @@ class Drivers(unittest.TestCase):
                 shutil.copytree(Path(os.environ['SBE_SOURCE']) / path, tree / path)
             k = tree / ETH
             d = tree / WIFI
-            # No writes on a mismatched official patch, even with the right ID.
-            first, second = sorted((PAYLOAD / 'qualcommbe').glob('037*.patch'))
-            peer = k / second.name
-            # Upstream may already carry the identical second patch.
-            def peer_state():
-                return (peer.read_bytes(), peer.stat().st_mtime_ns) if peer.exists() else None
+            first, second = sorted(k.glob('037[12]-*.patch'))
+            def native_state():
+                return [(p.read_bytes(), p.stat().st_mtime_ns) for p in (first, second)]
 
-            original_peer = peer_state()
-            conflict = k / first.name
-            conflict.write_text('different')
-            with self.assertRaises(ValueError):
-                install(tree, PAYLOAD)
-            self.assertFalse(list(d.glob('95*.patch')))
-            self.assertEqual(peer_state(), original_peer)
-            shutil.copyfile(first, conflict)
-            before = conflict.stat().st_mtime_ns
+            for path in (first, second):
+                original = path.read_bytes()
+                path.write_bytes(b'different')
+                with self.assertRaisesRegex(ValueError, 'EDMA'):
+                    install(tree, PAYLOAD)
+                self.assertFalse(list(d.glob('95*.patch')))
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, 'EDMA'):
+                    install(tree, PAYLOAD)
+                self.assertFalse(path.exists())
+                path.write_bytes(original)
+            before = native_state()
             bad = d / '101-extra.patch.gz'
             bad.touch()
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, 'native mac80211'):
                 install(tree, PAYLOAD)
             bad.unlink()
             board = tree / 'target/linux/qualcommbe/dts/ipq9570-sbe1v1k.dts'
@@ -77,7 +77,7 @@ class Drivers(unittest.TestCase):
             recipe.write_bytes(original + b'\n')
             with self.assertRaisesRegex(ValueError, 'UCI'):
                 install(tree, PAYLOAD)
-            self.assertEqual(peer_state(), original_peer)
+            self.assertEqual(native_state(), before)
             recipe.write_bytes(original)
             series = tree / UCI / 'patches/series'
             series.parent.mkdir()
@@ -87,9 +87,18 @@ class Drivers(unittest.TestCase):
             self.assertEqual(list(series.parent.iterdir()), [series])
             series.unlink()
             series.parent.rmdir()
-            install(tree, PAYLOAD)
-            install(tree, PAYLOAD)
-            self.assertEqual(conflict.stat().st_mtime_ns, before)
+            mac = tree / MAC / 'Makefile'
+            native = mac.read_bytes()
+            self.assertIn(b'PKG_RELEASE:=24\n', native)
+            mac.write_bytes(native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=26\n'))
+            with self.assertRaisesRegex(ValueError, 'mac80211 recipe'):
+                install(tree, PAYLOAD)
+            self.assertFalse(list(d.glob('95*.patch')))
+            mac.write_bytes(native)
+            for _ in range(2):
+                install(tree, PAYLOAD)
+                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=25\n'))
+            self.assertEqual(native_state(), before)
             for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent)]:
                 for p in (PAYLOAD / group).glob('*.patch'):
                     self.assertEqual(p.read_bytes(), (target / p.name).read_bytes())
