@@ -17,6 +17,27 @@ REQUIRED = {item for a in APPS for item in (f'luci-app-{a}', f'luci-i18n-{a}-zh-
 
 
 class Integration(unittest.TestCase):
+    def test_slow_mirror_policy_only_reaches_kernel_archives(self):
+        flow = (ROOT / '.github/workflows/SBE1V1K.yaml').read_text()
+        step = flow.split('    - name: Download sources\n', 1)[1].split('    - name:', 1)[0]
+        block = step.split('      run: |\n', 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'Makefile').write_text('download:\n\t@$(MAKE) -f child.mk download\n')
+            (root / 'child.mk').write_text(
+                'LINUX_SOURCE := linux-6.18.68.tar.xz\n'
+                'download: $(CURDIR)/dl/$(LINUX_SOURCE) $(CURDIR)/dl/linux-firmware-20261124.tar.xz\n'
+                '$(CURDIR)/dl/%:\n\t@echo "$$CURL_OPTIONS" > $(@F).opts\n')
+            env = dict(os.environ, DK_OPENWRT=tmp, GITHUB_OUTPUT=str(root / 'output'),
+                       RESTORED_DL_KEY='', CURL_OPTIONS='--silent')
+            stubs = 'docker_exec() { shift; "$@"; }; git() { :; }; export -f git\n'
+            result = subprocess.run(['bash', '-e', '-c', stubs + block], cwd=root, env=env,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'linux-firmware-20261124.tar.xz.opts').read_text().strip(), '--silent')
+            self.assertEqual((root / 'linux-6.18.68.tar.xz.opts').read_text().split(),
+                             '--silent --speed-limit 262144 --speed-time 30 --retry-max-time 25'.split())
+
     def test_active_profile(self):
         profile = (PROFILE / 'config.diff').read_text().splitlines()
         for name in APPS:
