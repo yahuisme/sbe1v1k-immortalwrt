@@ -18,7 +18,7 @@
 
 ## 固件特性
 
-- 免拆首装按助手屏幕提示操作，全程只须按住一次 Reset。助手自动校验固件、备份关键分区，确认后写入。也可备份所有分区或改用 [Web U-Boot 手动安装](sbe1v1k-first-flash.md#manual)。
+- 免拆首装默认在刷机助手内完成，无需浏览器。助手自动校验固件、备份关键分区，经确认后安装 Web U-Boot 并刷入固件。全程只需按住一次 Reset，按屏幕提示松手。也可备份所有分区或改用 [Web U-Boot 手动安装](sbe1v1k-first-flash.md#manual)。
 - 默认布局（`mainline`）和大分区布局（`large`）共用同一份固件，首装时[选择分区布局](sbe1v1k-first-flash.md#layout)。
 - 默认开启软件和硬件流量分载，实际效果取决于驱动和流量类型。
 - 预装中文 LuCI 和 Aurora 主题。

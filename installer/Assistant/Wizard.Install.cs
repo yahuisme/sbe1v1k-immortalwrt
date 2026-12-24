@@ -5,8 +5,8 @@ namespace Assistant;
 public partial class Wizard
 {
     void UpdateImpact() => Impact.Text = Expanded.IsChecked == true
-        ? "重建分区表，清空第 27 分区起的全部数据。"
-        : "保留分区表，更新第 40 分区与启动设置，清空系统和配置。";
+        ? "为配置和软件包分配更多空间。重建分区表，清空第 27 分区起的全部数据。"
+        : "配置和软件包共用 512 MiB。保留分区表，更新第 40 分区和启动设置。";
 
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>
     {
@@ -16,12 +16,12 @@ public partial class Wizard
         {
             Recovery.Phase.Check => "正在复核备份与设备",
             Recovery.Phase.Boot => "正在安装 Web U-Boot",
-            Recovery.Phase.Confirm => "正在核对分区和写入锁",
+            Recovery.Phase.Confirm => "正在核对分区和写入权限",
             Recovery.Phase.Erase => "正在擦除系统和配置",
-            Recovery.Phase.Upload => "正在上传并核验固件",
+            Recovery.Phase.Upload => "正在上传固件并等待写入确认",
             _ => throw new InvalidOperationException()
         };
-        Present(Press, text, "请保持供电和连接，勿退出助手或打开恢复页。");
+        Present(Press, text, "请保持供电和连接，勿重启、退出助手或打开恢复页。");
         Log(text);
     });
 
@@ -33,36 +33,51 @@ public partial class Wizard
         bool large = Expanded.IsChecked == true;
         if (MessageBox.Show(this,
             $"仅限未改装的 SBE1V1K 原厂机。\n{imageName}\n布局：{(large ? "大分区（large）" : "默认（mainline）")}\n" +
-            $"{Impact.Text}\n\n备份已核验，但不能整机还原。\n确认安装 Web U-Boot 并刷入固件？",
+            $"{Impact.Text}\n\n将清空系统和配置。备份不能保证整机还原。\n" +
+            "请保持供电和连接，勿手动重启。\n\n确认安装 Web U-Boot 并刷入固件？",
             "确认首次安装", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await RunInstall(() => Task.Run(() => Recovery.Install(link, saved, bytes, large, ReportInstall)));
+    }
+
+    async Task RunInstall(Func<Task> install)
+    {
         installing = true;
+        Notify("");
+        Records.IsExpanded = false;
         Automatic.Visibility = Handoff.Visibility = Visibility.Collapsed;
         Activity.Visibility = Visibility.Visible;
         Activity.IsIndeterminate = true;
         Stop.IsEnabled = false;
         try
         {
-            await Task.Run(() => Recovery.Install(link, saved, bytes, large, ReportInstall));
-            completed = true;
-            Present(Check, "固件写入完成", "等待设备自动重启，勿手动断电。\n看到设备自动重启后再点「完成」。\n自动获取 IP 和 DNS 后登录 192.168.6.1，核对型号与版本。");
-            Log("写入已确认，仍需核对系统版本和独立启动。");
+            await install();
         }
         catch (Exception ex)
         {
             Log(ex.Message);
-            Present(Power, attempted ? "写入结果未确认" : "复核未通过",
-                (attempted ? "请保持供电和连接，勿改网、刷新、重启或重复提交。" : "未发起写入。请核对设备、备份和网络。") +
-                (uploaded ? "\n仅在亲眼看到设备自动重启后才能退出核对。" : ""));
+            Present("M48,25 V54 M48,68 V70", attempted ? "写入结果未确认" : "复核未通过",
+                (attempted ? "请保持供电和连接，勿改网、刷新、重启或重复提交。"
+                           : "尚未发起写入。请核对设备、备份和网络。") +
+                (uploaded ? "\n仅在固件上传后亲眼看到设备自动重启，才可退出核对版本。" : "") +
+                "\n详情请查看下方「运行记录」。");
+            Symbol.Stroke = System.Windows.Media.Brushes.Firebrick;
+            Halo.Fill = System.Windows.Media.Brushes.MistyRose;
+            Stop.Content = attempted ? "退出说明" : "退出助手";
+            Stop.IsEnabled = true;
+            Stop.Visibility = Visibility.Visible;
+            return;
         }
         finally
         {
             firmware = null;
             installing = false;
             Activity.Visibility = Visibility.Collapsed;
-            Stop.Content = attempted && !completed ? "退出说明" : "完成";
-            Stop.IsEnabled = true;
-            Stop.Visibility = Visibility.Visible;
         }
+        // Recovery.Install returns only after the final write length and reboot flag match.
+        completed = true;
+        Records.IsExpanded = false;
+        Navigate(Success);
+        Log("固件写入完成。等待设备自动重启，登录后核对系统版本。");
     }
 
     bool ConfirmReboot()
@@ -77,7 +92,7 @@ public partial class Wizard
         }
         return MessageBox.Show(this,
             (completed ? "设备已报告写入完成。" : "写入结果未确认，退出不代表成功。") +
-            "\n固件上传后，是否已亲眼看到设备自动重启？\n确认后退出并恢复助手临时设置的网卡。未看到重启请选「否」。",
+            "\n固件上传后，是否已亲眼看到设备自动重启？\n未看到自动重启请选「否」继续等待。确认后退出，助手会尝试恢复临时设置的网卡。",
             "确认自动重启", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 }

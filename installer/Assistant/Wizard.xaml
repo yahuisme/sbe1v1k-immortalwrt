@@ -8,6 +8,7 @@
  WindowStartupLocation="CenterScreen" Closing="OnClosing">
  <Window.Resources>
   <SolidColorBrush x:Key="Accent" Color="#0066CC"/>
+  <SolidColorBrush x:Key="SuccessGreen" Color="#167345"/>
   <SolidColorBrush x:Key="Muted" Color="#616167"/>
   <SolidColorBrush x:Key="Line" Color="#D2D2D7"/>
   <SolidColorBrush x:Key="Soft" Color="#F5F5F7"/>
@@ -129,7 +130,7 @@
    <GradientStop Color="#1550C5" Offset="1"/>
   </LinearGradientBrush>
  </Window.Resources>
- <Grid>
+ <Grid x:Name="Shell">
   <Grid.ColumnDefinitions>
    <ColumnDefinition Width="*" MinWidth="152" MaxWidth="224"/>
    <ColumnDefinition Width="3*"/>
@@ -139,13 +140,13 @@
    <RowDefinition Height="Auto"/>
   </Grid.RowDefinitions>
   <Border x:Name="Sidebar" Grid.RowSpan="2" Background="{StaticResource Soft}"
-          BorderBrush="#E5E5EA" BorderThickness="0,0,1,0" Padding="12,24,12,16">
+          BorderBrush="#E5E5EA" BorderThickness="0,0,1,0" Padding="12,16,12,12">
    <DockPanel>
-    <StackPanel DockPanel.Dock="Top" Margin="8,0,8,24">
+    <StackPanel DockPanel.Dock="Top" Margin="8,0,8,16">
      <TextBlock FontWeight="SemiBold" FontSize="23">SBE1V1K</TextBlock>
      <TextBlock Foreground="{StaticResource Muted}" FontSize="14" Margin="0,4,0,0">刷机助手</TextBlock>
     </StackPanel>
-    <Border DockPanel.Dock="Bottom" Margin="8,8,8,0" Padding="0,12,0,0"
+    <Border DockPanel.Dock="Bottom" Margin="8,8,8,0" Padding="0,8,0,0"
             BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}">
      <StackPanel>
       <TextBlock FontSize="14">
@@ -172,14 +173,14 @@
     <ItemsControl x:Name="Steps" AutomationProperties.Name="向导步骤" AutomationProperties.LiveSetting="Polite">
      <ItemsControl.ItemTemplate>
       <DataTemplate>
-       <Border x:Name="Tile" CornerRadius="12" Padding="8" Margin="0,0,0,4" MinHeight="48"
+       <Border x:Name="Tile" CornerRadius="12" Padding="8" Margin="0,0,0,4" MinHeight="44"
                TextElement.Foreground="{StaticResource Muted}" AutomationProperties.Name="{Binding Description}">
         <DockPanel>
          <Grid Width="28" Height="28" Margin="0,0,8,0" VerticalAlignment="Center">
           <Ellipse x:Name="Dot" Stroke="{StaticResource Line}"/>
           <TextBlock x:Name="Number" Text="{Binding Number}" FontSize="13" FontWeight="SemiBold"
                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          <Path x:Name="Done" Visibility="Collapsed" Stroke="{StaticResource Accent}" StrokeThickness="2"
+          <Path x:Name="Done" Visibility="Collapsed" Stroke="{StaticResource SuccessGreen}" StrokeThickness="2"
                 StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M8,14 L12,18 20,10"/>
          </Grid>
          <TextBlock Text="{Binding Label}" FontSize="14" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -189,7 +190,8 @@
         <DataTrigger Binding="{Binding Complete}" Value="True">
          <Setter TargetName="Number" Property="Visibility" Value="Collapsed"/>
          <Setter TargetName="Done" Property="Visibility" Value="Visible"/>
-         <Setter TargetName="Dot" Property="Stroke" Value="{StaticResource Accent}"/>
+         <Setter TargetName="Dot" Property="Stroke" Value="{StaticResource SuccessGreen}"/>
+         <Setter TargetName="Dot" Property="Fill" Value="#E7F6EE"/>
         </DataTrigger>
         <DataTrigger Binding="{Binding Current}" Value="True">
          <Setter TargetName="Tile" Property="Background" Value="#E1EEFF"/>
@@ -224,7 +226,7 @@
       <Rectangle Canvas.Left="200" Canvas.Top="71" Width="6" Height="10" RadiusX="3" RadiusY="3" Fill="#0071E3"/>
      </Canvas>
      <TextBlock Style="{StaticResource TitleText}">连接 SBE1V1K</TextBlock>
-     <TextBlock Style="{StaticResource Note}">直连 LAN1，断开其他网络，关闭共享、网桥和转发。</TextBlock>
+     <TextBlock Style="{StaticResource Note}">电脑直连 LAN1，断开其他网络，关闭共享、网桥和转发。</TextBlock>
      <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="16,12" Margin="0,16,0,12">
       <StackPanel>
        <Grid>
@@ -242,7 +244,7 @@
          </Viewbox>
         </StackPanel>
        </Grid>
-       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">手动设置时，网关和 DNS 留空。也可临时配置使用 DHCP 的专用网卡。</TextBlock>
+       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">有「临时配置此网卡」按钮时，可由助手设置。手动设置时，网关和 DNS 留空。</TextBlock>
       </StackPanel>
      </Border>
      <Grid>
@@ -295,7 +297,7 @@
                 Margin="2,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
      <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
                IsEnabled="False" Checked="UpdateNext" Unchecked="UpdateNext">
-      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已用专用物理网卡直连，不经交换机，期间不换线。</TextBlock>
+      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已用专用物理网卡直连 LAN1，不经交换机，期间不换线。</TextBlock>
      </CheckBox>
      <Button x:Name="Next" Style="{StaticResource Primary}" Click="ContinueSetup" IsEnabled="False">继续</Button>
     </StackPanel>
@@ -309,27 +311,28 @@
             Data="M58,49 V68 M49,59 L58,68 67,59 M47,75 H69"/>
      </Canvas>
      <TextBlock Style="{StaticResource TitleText}">安装准备</TextBlock>
-     <TextBlock Style="{StaticResource Note}">本地固定磁盘 · 不同步 · 至少 256 MiB</TextBlock>
+     <TextBlock x:Name="FolderHint" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite"/>
      <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="12,6,4,6" Margin="0,24,0,16">
       <DockPanel>
        <Button x:Name="Pick" DockPanel.Dock="Right" Style="{StaticResource Plain}" Click="PickBackup">选择目录</Button>
        <Grid>
-        <TextBlock x:Name="EmptyPath" VerticalAlignment="Center" Foreground="{StaticResource Muted}">未选择目录</TextBlock>
+        <TextBlock x:Name="EmptyPath" VerticalAlignment="Center" Foreground="{StaticResource Muted}">请选择备份目录</TextBlock>
         <TextBox x:Name="Output" AutomationProperties.Name="备份目录" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock Style="{StaticResource Note}">默认备份关键分区，含 p40。不能整机还原，请勿公开。</TextBlock>
+     <TextBlock Style="{StaticResource Note}">备份仅供本机使用，请勿公开。即使备份所有分区，也不能保证整机还原。</TextBlock>
      <CheckBox x:Name="FullBackup" Margin="0,16,0,0" HorizontalContentAlignment="Stretch">
-      <TextBlock TextWrapping="Wrap">备份所有分区（预留 9 GiB，耗时较长）</TextBlock>
+      <TextBlock TextWrapping="Wrap">备份所有分区（耗时较长）</TextBlock>
      </CheckBox>
      <StackPanel x:Name="InstallOptions" Margin="0,12,0,0">
       <CheckBox x:Name="UseWeb" HorizontalContentAlignment="Stretch">
        <TextBlock TextWrapping="Wrap">改用网页手动安装</TextBlock>
       </CheckBox>
-      <TextBlock Style="{StaticResource Note}">自动安装优先核验同目录固件，备份后再确认写入。</TextBlock>
+      <TextBlock x:Name="ModeHint" Style="{StaticResource Note}" TextAlignment="Left" Margin="28,4,0,0"
+                 AutomationProperties.LiveSetting="Polite">自动安装：优先校验助手所在目录的固件。备份完成后，需确认才能写入。</TextBlock>
      </StackPanel>
-     <TextBlock x:Name="BootHint" Style="{StaticResource Note}">引导前请断开路由器电源。</TextBlock>
+     <TextBlock x:Name="BootHint" Style="{StaticResource Note}">首次引导：路由器先断电，等助手提示再通电。</TextBlock>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
      <Button x:Name="Resume" Click="Run" Style="{StaticResource Plain}" IsEnabled="False">仅备份（已在恢复页）</Button>
     </StackPanel>
@@ -354,13 +357,14 @@
      <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="14" AutomationProperties.LiveSetting="Polite"/>
      <StackPanel x:Name="Handoff" Visibility="Collapsed">
       <Border x:Name="InstallHint" Background="{StaticResource Soft}" CornerRadius="14" Padding="16" Margin="0,16,0,0">
-       <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">仅限原厂机。安装至自动重启期间，勿退出助手、断电或拔线。</TextBlock>
+       <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">仅限未改装的原厂机。写入会清空系统和配置。确认后至自动重启前，勿退出助手、断电或拔线。</TextBlock>
       </Border>
       <StackPanel x:Name="Automatic" Visibility="Collapsed" Margin="0,12,0,0">
        <TextBlock x:Name="CheckedFile" Style="{StaticResource Note}" TextWrapping="Wrap" FontSize="13"/>
-       <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True" Margin="0,16,0,8">默认（mainline）</RadioButton>
+       <TextBlock FontWeight="SemiBold" Margin="0,16,0,8">分区布局</TextBlock>
+       <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True" Margin="0,0,0,8">默认（mainline）</RadioButton>
        <RadioButton x:Name="Expanded" GroupName="Layout" Margin="0,0,0,8">大分区（large）</RadioButton>
-       <TextBlock x:Name="Impact" TextWrapping="Wrap" Foreground="#944600" FontSize="14"/>
+       <TextBlock x:Name="Impact" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Foreground="#944600" FontSize="14"/>
        <Button x:Name="Write" Click="InstallNow" Style="{StaticResource Primary}">安装引导并刷入固件</Button>
       </StackPanel>
       <Button x:Name="Open" Click="OpenPage" Style="{StaticResource Primary}" Visibility="Collapsed" IsEnabled="False">继续首次安装</Button>
@@ -378,6 +382,26 @@
       </Expander>
      </StackPanel>
      <Button x:Name="Stop" Click="Finish" Margin="0,8,0,0" Style="{StaticResource Plain}" IsEnabled="False">停止</Button>
+    </StackPanel>
+    <StackPanel x:Name="Success" Visibility="Collapsed">
+     <Grid Width="96" Height="96" HorizontalAlignment="Center">
+      <Ellipse Fill="#E7F6EE"/>
+      <Path x:Name="SuccessMark" Stroke="{StaticResource SuccessGreen}" StrokeThickness="5" StrokeLineJoin="Round"
+            StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M26,48 L42,64 71,33"/>
+     </Grid>
+     <TextBlock Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive">刷机完成</TextBlock>
+     <TextBlock Style="{StaticResource Note}" FontSize="16">固件写入完成。请等待路由器自动重启，勿断电或拔线。</TextBlock>
+     <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#1D1D1F">看到自动重启后，再点「完成」退出助手。</TextBlock>
+     <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="16" Margin="0,16,0,0">
+      <StackPanel>
+       <TextBlock TextWrapping="Wrap" FontWeight="SemiBold">退出后首次登录</TextBlock>
+       <TextBlock TextWrapping="Wrap" Margin="0,8,0,0">确认有线网卡已设为自动获取 IP 和 DNS。</TextBlock>
+       <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">管理地址：192.168.6.1</TextBlock>
+       <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">用户名：root，初始密码留空。</TextBlock>
+       <TextBlock TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource Muted}">核对型号和系统版本，设置管理员密码并修改 Wi-Fi 密码。</TextBlock>
+      </StackPanel>
+     </Border>
+     <Button x:Name="FinishInstall" Click="Finish" Style="{StaticResource Primary}">完成</Button>
     </StackPanel>
     <TextBlock x:Name="Notice" Style="{StaticResource Note}" Margin="0,12,0,0" Foreground="#B42318"
                Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive"/>

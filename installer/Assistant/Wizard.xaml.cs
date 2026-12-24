@@ -22,6 +22,7 @@ public partial class Wizard : Window
     byte[]? firmware;
     string imageName = "";
 
+    readonly string automaticHint;
     readonly Func<Link, bool, string?> networkError;
     NetworkInterface[]? refreshing;
 
@@ -38,10 +39,16 @@ public partial class Wizard : Window
     {
         networkError = check ?? Inspect;
         InitializeComponent();
+        automaticHint = ModeHint.Text;
         Standard.Checked += (_, _) => UpdateImpact();
         Expanded.Checked += (_, _) => UpdateImpact();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        UseWeb.Checked += ModeChanged;
+        UseWeb.Unchecked += ModeChanged;
+        FullBackup.Checked += ScopeChanged;
+        FullBackup.Unchecked += ScopeChanged;
+        UpdateFolderHint();
         Step(1);
         if (check == null) Refresh(this, new RoutedEventArgs());
     }
@@ -68,8 +75,10 @@ public partial class Wizard : Window
 
     void Step(int number, bool backupOnly = false)
     {
-        string[] labels = ["连接设备", "安装准备", backupOnly ? "备份分区" : "引导与备份",
-            backupOnly ? "备份完成" : "首次安装"];
+        // Only automatic installation receives the device's final write status.
+        string[] labels = backupOnly ? ["连接设备", "安装准备", "备份分区", "备份完成"]
+            : UseWeb.IsChecked == true ? ["连接设备", "安装准备", "引导与备份", "网页安装"]
+            : ["连接设备", "安装准备", "引导与备份", "刷入固件", "刷机完成"];
         Steps.ItemsSource = labels.Select((label, i) =>
             new Stage(i + 1, label, i + 1 == number, i + 1 < number)).ToArray();
         // Keep the browser dedicated to recovery during a session.
@@ -95,12 +104,12 @@ public partial class Wizard : Window
 
     void Navigate(FrameworkElement page, bool backupOnly = false)
     {
-        foreach (var panel in new[] { Connection, Destination, Session })
+        foreach (var panel in new[] { Connection, Destination, Session, Success })
             panel.Visibility = panel == page ? Visibility.Visible : Visibility.Collapsed;
-        Step(page == Connection ? 1 : page == Destination ? 2 : 3,
+        Step(page == Connection ? 1 : page == Destination ? 2 : page == Success ? 5 : 3,
             backupOnly || Start.Visibility == Visibility.Collapsed);
         // Never fade time-sensitive Reset instructions or errors.
-        if (page != Session && IsVisible && SystemParameters.ClientAreaAnimation)
+        if (page != Session && page != Success && IsVisible && SystemParameters.ClientAreaAnimation)
             page.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, 1, TimeSpan.FromMilliseconds(140))
                 { FillBehavior = FillBehavior.Stop });
         Notify("");
@@ -164,7 +173,7 @@ public partial class Wizard : Window
     {
         if (error != null) Confirmed.IsChecked = false;
         Confirmed.IsEnabled = error == null;
-        NetworkHint.Text = error == null ? "网卡配置正常" : error + " 修改后请刷新。";
+        NetworkHint.Text = error == null ? "网卡配置正常，请确认接线。" : error + " 手动修改后请点「刷新」。";
         NetworkHint.Foreground = error == null ? Brushes.DarkGreen : Brushes.Firebrick;
         NetworkHint.Visibility = Visibility.Visible;
     }
@@ -195,9 +204,27 @@ public partial class Wizard : Window
         Adapters.Focus();
     }
 
+    void ModeChanged(object sender, RoutedEventArgs e)
+    {
+        ModeHint.Text = UseWeb.IsChecked == true
+            ? "网页安装：助手只负责引导和备份，之后需在浏览器中手动刷写。"
+            : automaticHint;
+        if (Destination.Visibility == Visibility.Visible) Step(2, Start.Visibility == Visibility.Collapsed);
+    }
+
+    void UpdateFolderHint() => FolderHint.Text = FullBackup.IsChecked == true
+        ? "选择本地 NTFS 或 exFAT 磁盘上的非同步目录，至少预留 9 GiB。"
+        : "默认备份关键分区。请选择本地固定磁盘上的非同步目录，至少预留 256 MiB。";
+
+    void ScopeChanged(object sender, RoutedEventArgs e)
+    {
+        UpdateFolderHint();
+        if (Output.Text.Length != 0) SelectFolder(Output.Text);
+    }
+
     void PickBackup(object sender, RoutedEventArgs e)
     {
-        var picker = new OpenFolderDialog();
+        var picker = new OpenFolderDialog { Title = "选择本机备份目录" };
         if (picker.ShowDialog(this) == true) SelectFolder(picker.FolderName);
     }
 
@@ -262,7 +289,7 @@ public partial class Wizard : Window
     {
         holdingReset = true;
         Present(Press, step == Tftp.Cue.Ready ? "按住 Reset，接通电源" : "保持按住 Reset",
-            "不要松手，等待屏幕提示。");
+            "请勿松手，等待绿色提示。");
         Gesture(true);
         ProgressLabel.Text = step == Tftp.Cue.Ready ? "等待设备…" : "正在传送引导文件…";
     });
@@ -325,7 +352,9 @@ public partial class Wizard : Window
     {
         backup = saved;
         Step(4, backupOnly);
-        Present(Check, "备份已完成", backupOnly ? Restore : "请松开 Reset。分区备份已核验。");
+        Present(Check, "备份已完成", backupOnly ? "分区备份已核验，本次仅备份。\n" + Restore
+            : firmware != null ? "若仍按住 Reset，请松手。备份已核验，请核对固件和分区布局。"
+            : "若仍按住 Reset，请松手。备份已核验，下一步将在浏览器中安装。");
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
@@ -337,7 +366,7 @@ public partial class Wizard : Window
             Open.IsEnabled = false;
             Open.Visibility = Visibility.Collapsed;
             Automatic.Visibility = Visibility.Visible;
-            CheckedFile.Text = $"SBE1V1K · SHA-256 已核对\n{imageName}";
+            CheckedFile.Text = $"固件 SHA-256 校验通过\n{imageName}";
             UpdateImpact();
         }
         Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;
@@ -366,7 +395,7 @@ public partial class Wizard : Window
             Confirmed.IsChecked = false;
             Navigate(Connection);
         }
-        if (retry && atPage) message += " 请勿刷写。仍在恢复页且未写入时，点「仅备份（已在恢复页）」重试。";
+        if (retry && atPage) message += " 请勿刷写。仍在恢复页且未写入时，请保持供电，点「仅备份（已在恢复页）」重试。";
         Notify(message + "\n" + Restore);
     }
 
@@ -387,7 +416,7 @@ public partial class Wizard : Window
             path = pickFirmware ? null : Images.AdjacentFirmware(AppContext.BaseDirectory);
             if (path == null)
             {
-                var picker = new OpenFileDialog { Filter = "SBE1V1K 固件|*.bin", Title = "选择同版 sysupgrade.bin" };
+                var picker = new OpenFileDialog { Filter = "SBE1V1K 固件|*.bin", Title = "选择同一版本的 *-squashfs-sysupgrade.bin" };
                 if (picker.ShowDialog(this) != true) return;
                 path = picker.FileName;
             }
@@ -496,7 +525,7 @@ public partial class Wizard : Window
         {
             Fallback.IsExpanded = true;
             Log(ex.Message);
-            Notify("未能打开安装页。");
+            Notify("未能启动浏览器。若尚未写入，请复制上方地址，在浏览器中打开。");
         }
     }
 
@@ -507,6 +536,7 @@ public partial class Wizard : Window
         var link = current;
         var session = done;
         Open.IsEnabled = false;
+        Notify("");
         ProgressLabel.Text = "正在复核备份…";
         try
         {
@@ -559,7 +589,11 @@ public partial class Wizard : Window
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
         Stop.IsEnabled = Open.IsEnabled = false;
         if (done != null) done.TrySetResult(true);
-        else active?.Cancel();
+        else
+        {
+            Stop.Content = "正在停止…";
+            active?.Cancel();
+        }
         return true;
     }
     void Finish(object sender, RoutedEventArgs e)

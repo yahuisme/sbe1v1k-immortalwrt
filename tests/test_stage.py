@@ -169,6 +169,24 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(link.get('RequestNavigate'), 'OpenRepository')
         self.assertIn('CopyRepository', [e.get('Click') for e in link.iter()])
 
+    def test_completion_page(self):
+        _, nodes = self.wizard_nodes()
+        self.assertIn('Success', list(nodes))
+        page = nodes['Success']
+        self.assertEqual(page.get('Visibility'), 'Collapsed')
+        self.assertIn(page, nodes['Viewport'].iter())
+        self.assertNotIn(page, nodes['Session'].iter())
+        for cue in ('刷机完成', '固件写入完成', '自动重启', '自动获取 IP 和 DNS', '192.168.6.1', 'root', '核对'):
+            self.assertIn(cue, ''.join(page.itertext()))
+        self.assertEqual([(b.text, b.get('Click')) for b in page.iter() if b.tag.endswith('}Button')],
+                         [('完成', 'Finish')])
+        self.assertEqual(nodes['Done'].get('Stroke'), '{StaticResource SuccessGreen}')
+        self.assertEqual(nodes['SuccessMark'].get('Stroke'), nodes['Done'].get('Stroke'))
+        guide = Path(GUIDE).read_text().split('## 首次免拆安装')[1].split('## 日常升级')[0]
+        headings = [line for line in guide.splitlines() if line.startswith('### 0')]
+        self.assertEqual(headings, [f'### {i:02}　{title}' for i, title in enumerate(
+            ('连接设备', '安装准备', '引导与备份', '刷入固件', '刷机完成'), 1)])
+
     def test_setup_polish(self):
         assistant = Path('installer/Assistant')
         _, nodes = self.wizard_nodes()
@@ -286,8 +304,8 @@ class PublishTests(unittest.TestCase):
             self.assertIn(cue, hint)
         self.assertNotRegex(hint, '选择布局|预检固件|上传同一份固件')
         self.assertNotIn('打开备份文件夹', guide)
-        order = ['### 04　确认自动安装', '备份已完成', '默认（mainline）', '大分区（large）',
-                 '安装引导并刷入固件', '固件写入完成', '### 05　首次登录', '继续首次安装',
+        order = ['### 04　刷入固件', '备份已完成', '默认（mainline）', '大分区（large）',
+                 '安装引导并刷入固件', '### 05　刷机完成', '固件写入完成', '首次登录', '继续首次安装',
                  '选择固件', '已识别双布局固件', '我已完成备份，确认这是原厂机', '核对失败',
                  '就绪', 'Web U-Boot 已安装', '请上传已检查的固件', '上传并刷入固件']
         self.assertEqual(sorted(order, key=guide.index), order)

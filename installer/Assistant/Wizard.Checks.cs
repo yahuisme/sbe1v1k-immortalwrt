@@ -9,15 +9,20 @@ public partial class Wizard
     {
         void LayoutPage()
         {
-            Measure(new Size(MinWidth, MinHeight));
-            Arrange(new Rect(0, 0, MinWidth, MinHeight));
+            // The smoke-test Window is never shown. Lay out its content at a narrow client size.
+            var size = new Size(MinWidth - 16, MinHeight - 40);
+            Shell.Measure(size);
+            Shell.Arrange(new Rect(size));
         }
 
-        void CheckSteps(int current, bool backupOnly = false)
+        void CheckSteps(int current, bool backupOnly = false, bool manual = false)
         {
             var steps = Steps.Items.Cast<Stage>().ToArray();
-            string[] labels = ["连接设备", "安装准备", backupOnly ? "备份分区" : "引导与备份",
-                backupOnly ? "备份完成" : "首次安装"];
+            string[] labels = backupOnly ? ["连接设备", "安装准备", "备份分区", "备份完成"]
+                : manual ? ["连接设备", "安装准备", "引导与备份", "网页安装"]
+                : ["连接设备", "安装准备", "引导与备份", "刷入固件", "刷机完成"];
+            if ((Success.Visibility == Visibility.Visible) != (current == 5))
+                throw new InvalidOperationException("Premature or missing completion page");
             if (steps.Length != labels.Length || Repository.IsEnabled != (current < 3))
                 throw new InvalidOperationException("Wrong wizard route");
             for (int i = 0; i < steps.Length; i++)
@@ -51,6 +56,11 @@ public partial class Wizard
         LayoutPage();
         if (Destination.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled)
             throw new InvalidOperationException("Expected a directory choice");
+        FullBackup.IsChecked = true;
+        if (!FolderHint.Text.Contains("9 GiB") || FolderHint.Text.Contains("256 MiB"))
+            throw new InvalidOperationException("Stale full-backup requirements");
+        FullBackup.IsChecked = false;
+        if (!FolderHint.Text.Contains("256 MiB")) throw new InvalidOperationException("Missing backup requirements");
         GoBack(Back, new RoutedEventArgs());
         CheckSteps(1);
         if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Stale confirmation");
@@ -123,19 +133,65 @@ public partial class Wizard
             await PrepareHandoff()) throw new InvalidOperationException("Automatic and browser routes overlap");
         Expanded.IsChecked = true;
         if (!Impact.Text.Contains("27")) throw new InvalidOperationException("Missing destructive warning");
-        installing = true;
-        if (RequestStop() || automatic.IsCompleted) throw new InvalidOperationException("Stopped a write");
-        ReportInstall(Recovery.Phase.Boot);
-        if (!attempted || uploaded) throw new InvalidOperationException("Migration is not an upload");
-        ReportInstall(Recovery.Phase.Upload);
-        if (!uploaded) throw new InvalidOperationException("Missed upload");
+        CheckSteps(4);
+        // Drive the same async UI boundary as InstallNow. No device calls or modal prompts.
+        foreach (var last in Enum.GetValues<Recovery.Phase>())
+        {
+            var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pendingWrite = RunInstall(() => result.Task);
+            foreach (var phase in Enum.GetValues<Recovery.Phase>())
+            {
+                ReportInstall(phase);
+                CheckSteps(4);
+                if (RequestStop() || automatic.IsCompleted || Handoff.Visibility != Visibility.Collapsed ||
+                    attempted != (phase != Recovery.Phase.Check) || uploaded != (phase == Recovery.Phase.Upload))
+                    throw new InvalidOperationException("Unsafe install progress");
+                if (phase == last) break;
+            }
+            result.SetException(new TimeoutException("offline"));
+            await pendingWrite;
+            CheckSteps(4);
+            if (completed || installing || firmware != null || !Stop.IsEnabled || Equals(Stop.Content, "完成") ||
+                Status.Text != (attempted ? "写入结果未确认" : "复核未通过"))
+                throw new InvalidOperationException("Failure presented as success");
+            done = null;
+            BeginSession(false);
+            firmware = [1];
+            automatic = Published(valid, saved, false);
+        }
+        Notify("stale notice");
+        await RunInstall(() =>
+        {
+            foreach (var phase in Enum.GetValues<Recovery.Phase>()) ReportInstall(phase);
+            CheckSteps(4);
+            return Task.CompletedTask;
+        });
+        LayoutPage();
+        CheckSteps(5);
+        if (!completed || installing || firmware != null || !attempted || !uploaded || automatic.IsCompleted ||
+            Session.Visibility != Visibility.Collapsed || Notice.Visibility != Visibility.Collapsed ||
+            !FinishInstall.IsEnabled || FinishInstall.Visibility != Visibility.Visible ||
+            FinishInstall.ActualWidth <= 0 || FinishInstall.ActualWidth > Success.ActualWidth ||
+            Success.ActualWidth > Viewport.ActualWidth ||
+            !Equals(FinishInstall.Content, "完成") || await PrepareHandoff())
+            throw new InvalidOperationException("Unsafe completion page");
         done = null;
+        ChooseDestination();
+        CheckSteps(2);
+        UseWeb.IsChecked = true;
+        CheckSteps(2, manual: true);
+        if (!ModeHint.Text.Contains("浏览器")) throw new InvalidOperationException("Missing manual instructions");
+        UseWeb.IsChecked = false;
+        CheckSteps(2);
+        if (!ModeHint.Text.Contains("自动安装")) throw new InvalidOperationException("Missing automatic instructions");
+        UseWeb.IsChecked = true;
         BeginSession(false);
+        CheckSteps(3, manual: true);
         if (attempted || installing || uploaded || firmware != null || Standard.IsChecked != true ||
             Automatic.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Stale install");
         var pending = Published(valid, saved, false);
         LayoutPage();
-        CheckSteps(4);
+        CheckSteps(4, manual: true);
         if (Handoff.Visibility != Visibility.Visible || backup != saved)
             throw new InvalidOperationException("Missing backup folder");
         if (!Open.IsEnabled || Open.Visibility != Visibility.Visible || InstallHint.Visibility != Visibility.Visible)
@@ -154,7 +210,7 @@ public partial class Wizard
         if (!await PrepareHandoff() || await PrepareHandoff() || pending.IsCompleted)
             throw new InvalidOperationException("Expected a single handoff");
         LayoutPage();
-        CheckSteps(4);
+        CheckSteps(4, manual: true);
         if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || Handoff.Visibility != Visibility.Collapsed ||
             Stop.Visibility != Visibility.Visible || !Stop.IsEnabled || !Equals(Stop.Content, "完成") ||
             !Cue.Text.Contains("192.168.6.1") || !Cue.Text.Contains("固件写入完成") ||
