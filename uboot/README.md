@@ -4,7 +4,7 @@
 
 ## 自动构建
 
-[构建工作流](https://github.com/yahuisme/sbe1v1k-immortalwrt/blob/main/.github/workflows/SBE1V1K.yaml) 同时开始构建固件和引导。引导通过校验后，再构建刷机助手。
+[构建工作流](https://github.com/yahuisme/sbe1v1k-immortalwrt/blob/main/.github/workflows/SBE1V1K.yaml)并行构建固件和引导。引导校验通过后构建 Windows 助手，发布时再与同版固件配对。
 
 1. **Web U-Boot**：在 Ubuntu 24.04 上构建并校验前置启动器和带中文恢复页的 Web U-Boot。
 2. **刷机助手**：用 .NET 8 直接编译 [C# / WPF 源码](https://github.com/yahuisme/sbe1v1k-immortalwrt/tree/main/installer/Assistant)，生成 Windows x64 应用，内置两份引导文件的长度和 SHA-256，通过自检后打包。
@@ -12,13 +12,17 @@
 
 ## 单独重建引导
 
-在 Ubuntu 24.04 x86_64 上安装依赖后，进入仓库的 `uboot/` 或助手解压后的 `licenses/`，执行：
+此命令只构建引导文件，不生成 Windows 助手或系统固件。
+
+在 Ubuntu 24.04 x86_64 上安装下方依赖，进入仓库的 `uboot/` 或助手解压后的 `licenses/`。确认 `../new-bundle` 不存在后执行：
 
 ```sh
 bash build.sh ../new-bundle
 ```
 
-输出目录须不存在。`boot/` 存放两份引导文件，`licenses/` 存放源码、定制文件、脚本和许可。使用随包源码可离线重建；没有源码包时，脚本会下载并校验固定版本。
+成功后，`../new-bundle/boot/` 包含两份引导文件，`../new-bundle/licenses/` 包含源码、定制文件、脚本和许可。
+
+已安装依赖且目录中有随包源码 `http-uboot-source.tar.gz` 时可离线重建。缺少源码包时，脚本会下载并校验固定版本。
 
 <details>
 <summary>安装构建依赖</summary>

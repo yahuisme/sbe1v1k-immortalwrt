@@ -1,46 +1,52 @@
 # SBE1V1K ImmortalWrt
 
-适用于 Spectrum / Askey SBE1V1K，基于 [ImmortalWrt 官方 master](https://github.com/immortalwrt/immortalwrt/tree/master)，首次安装可选默认（`mainline`）或大分区（`large`），两种布局共用同一份固件。
+适用于 Spectrum / Askey SBE1V1K，基于 [ImmortalWrt 官方 master 分支](https://github.com/immortalwrt/immortalwrt/tree/master)。
 
 ## 固件下载
 
 [下载固件](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [首次免拆安装](sbe1v1k-first-flash.md#first) · [日常升级](sbe1v1k-first-flash.md#upgrade) · [网页恢复](sbe1v1k-first-flash.md#recovery)
 
-首装请下载同版固件和助手，升级或恢复只需固件。先用 `SHA256SUMS` [核对文件](sbe1v1k-first-flash.md#files)。**首装和网页恢复会清空系统和配置。助手默认备份关键分区，可选备份所有分区。**
+首装请下载**同一版本**的固件和刷机助手。日常升级和网页恢复无需助手。操作前请[校验文件](sbe1v1k-first-flash.md#files)。
 
 | 文件 | 用途 |
 | --- | --- |
-| `*-squashfs-sysupgrade.bin` | 系统固件，三种方式通用，无需解压 |
+| `*-squashfs-sysupgrade.bin` | 首装、升级和恢复通用，无需解压 |
 | `SBE1V1K-Assistant-win-x64.zip` | Windows x64 离线刷机助手，完整解压后运行 `SBE1V1K 刷机助手.exe` |
-| `SHA256SUMS` | 固件和助手的 SHA-256 校验值 |
+| `SHA256SUMS` | 核对固件和助手 ZIP 的 SHA-256 |
 
-## 特性
+**首装和网页恢复会清空系统与配置。** 网页恢复要求已安装本项目的 Web U-Boot。
 
-- 中文 LuCI、Aurora 主题，主题和配置应用可通过作者的签名 APK 源更新
-- [无线与网口补丁](user/sbe1v1k-patches/SOURCES.md)：优化三频初始化、漫游、密钥更新、射频地址及以太网收发
-- 默认开启软件和硬件流量分载，实际效果取决于驱动和流量类型
-- 免拆首装按住一次 Reset，按屏幕提示松手。助手校验同版固件、备份分区，确认后自动安装。另保留中文 Web U-Boot 手动安装和恢复入口
+## 固件特性
+
+- 免拆首装按助手屏幕提示操作，全程只须按住一次 Reset。助手自动校验固件、备份关键分区，确认后写入。也可备份所有分区或改用 [Web U-Boot 手动安装](sbe1v1k-first-flash.md#manual)。
+- 默认布局（`mainline`）和大分区布局（`large`）共用同一份固件，首装时[选择分区布局](sbe1v1k-first-flash.md#layout)。
+- 默认开启软件和硬件流量分载，实际效果取决于驱动和流量类型。
+- 预装中文 LuCI 和 Aurora 主题。
 
 ## 预装应用
 
 | 应用 | 功能 |
 | --- | --- |
-| [风扇控制](https://github.com/yahuisme/packages/tree/main/luci-app-sbe1v1k-fancontrol) | 查看温度、PWM 和转速，系统自动／静音／增强／全速（保留高温保护） |
-| [WiFi 7](https://github.com/yahuisme/packages/tree/main/luci-app-wifi7) | 管理三频无线、MLO 与已连接客户端 |
-| [HomeProxy](https://github.com/yahuisme/packages/tree/main/luci-app-homeproxy) | 代理管理，内置 sing-box-tiny，需自行配置 |
-| 网页终端 | 在浏览器中登录终端 |
-| 网络唤醒 | 唤醒局域网设备 |
+| [风扇控制](https://github.com/yahuisme/packages/tree/main/luci-app-sbe1v1k-fancontrol) | 查看温度、PWM 和转速，切换自动、静音、增强或全速模式，保留高温保护 |
+| [WiFi 7](https://github.com/yahuisme/packages/tree/main/luci-app-wifi7) | 管理三频无线、MLO 和已连接客户端 |
+| [HomeProxy](https://github.com/yahuisme/packages/tree/main/luci-app-homeproxy) | 管理代理连接，内置 sing-box-tiny，需自行配置 |
+| Aurora 配置 | 调整主题和界面设置 |
+| 网页终端 | 在浏览器中使用命令行 |
+| 网络唤醒 | 远程唤醒局域网设备 |
+
+Aurora 主题、配置应用和中文包可通过 [Aurora 项目的签名 APK 源](https://github.com/eamonxg/luci-theme-aurora)更新。
 
 ## 默认设置
 
-首次启动或不保留配置升级后生效。
+首次安装或不保留配置升级后生效。登录后请立即设置管理员密码并修改 Wi-Fi 密码。
 
 - 管理地址：[192.168.6.1](http://192.168.6.1/)
+- 登录账号：`root`，初始密码留空
+- Wi-Fi 密码：`12345678`
 - 主机名：`SBE1V1K`
 - LAN IPv6：开启 RA，关闭 DHCPv6 服务端
-- 首次登录后请设置管理员密码并更改 Wi-Fi 密码
 
-完整识别三频后才应用无线预设。默认区域为 US，请按所在地法规调整。
+首启时识别到完整三频布局才会应用无线预设。默认区域为 `US`，请按所在地法规调整。配置功率不代表实测值。
 
 | 项目 | 2.4 GHz | 5 GHz | 6 GHz |
 | --- | --- | --- | --- |
@@ -53,6 +59,6 @@
 
 ## 构建与发布
 
-每日构建 ImmortalWrt，也可手动运行 [Actions](https://github.com/yahuisme/sbe1v1k-immortalwrt/actions/workflows/SBE1V1K.yaml)。仅保留最新一版，构建记录保留 30 天。
+每日构建，也可手动运行 [Actions](https://github.com/yahuisme/sbe1v1k-immortalwrt/actions/workflows/SBE1V1K.yaml)。仅保留最新一版固件，构建记录保留 30 天。
 
-[刷机助手与 Web U-Boot 构建说明](uboot/README.md)
+[刷机助手与 Web U-Boot 构建说明](uboot/README.md) · [补丁说明与来源](user/sbe1v1k-patches/SOURCES.md)
