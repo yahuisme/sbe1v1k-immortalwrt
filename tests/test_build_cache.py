@@ -191,4 +191,4 @@ class BuildCache(unittest.TestCase):
             mutate.assert_not_called()
             with patch.object(cache_helper, 'inv', side_effect=[[old, new], [new]]):
                 self.assertTrue(cache_helper.cleanup(prefix, key, '[1]'))
-            mutate.assert_called_once_with(['gh', 'cache', 'delete', '1'], check=True)
+            mutate.assert_called_once_with(['gh', 'cache', 'delete', '1'], check=True, timeout=30)
