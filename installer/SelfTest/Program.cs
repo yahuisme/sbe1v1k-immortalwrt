@@ -16,6 +16,7 @@ void Reject(Action work, string name)
     throw new Exception($"accepted: {name}");
 }
 
+await LeaseChecks.Run(Check);
 Reject(() => Images.Verify(Images.First, [1, 2]), "wrong image digest");
 if (args.Length == 1)
 {
@@ -158,10 +159,13 @@ foreach (var (name, length) in Layout.Mainline)
 string Table(IEnumerable<object> entries) => System.Text.Json.JsonSerializer.Serialize(new { partitions = entries });
 string json = Table(rows);
 var live = Layout.Parse(json);
-Check(rows.Count == 45 && live.Images.Count == 28 && live.TotalBytes == 62L * 1048576,
-    "validate all 45 entries but select only the two 4 MiB test boots and 54 MiB GPT prefix");
+Check(rows.Count == 45 && live.Images.Count == 29 && live.TotalBytes == 94L * 1048576,
+    "validate all 45 entries but select only the two 4 MiB test boots and 54 MiB GPT prefix plus p40");
+var all = Layout.Parse(json, full: true);
+Check(all.Images.Count == 45 && all.Images[43].Size > uint.MaxValue, "all partitions with 64-bit lengths");
+Reject(() => Layout.Parse(json.Replace("\"start\":360482,", "\"start\":360481,")), "overlap p28");
 Reject(() => Layout.Parse(Table(rows.SkipLast(1))), "missing p43");
-Reject(() => Layout.Parse(json.Replace("rsvd_2", "other")), "wrong unselected p40");
+Reject(() => Layout.Parse(json.Replace("rsvd_2", "other")), "wrong p40");
 Reject(() => Layout.Parse(json.Replace("/backup/partition-2.bin", "/backup/partition-1.bin")), "wrong partition URL");
 Reject(() => Layout.Parse(json.Replace("/backup/boot0.bin", "/reboot")), "wrong boot URL");
 Reject(() => Layout.Parse(Table(rows.Skip(1))), "missing boot0");
@@ -171,15 +175,28 @@ Reject(() => Layout.Parse(json.Replace("\"start\":110626,", "\"start\":110627,")
 Reject(() => Layout.Parse(json.Replace("\"number\":26,", "\"number\":25,")), "duplicate partition");
 Reject(() => Layout.Parse(json.Replace("\"block_size\":512", "\"block_size\":4096")), "wrong block size");
 Reject(() => Layout.Parse(json.Replace("\"size\":4194304", "\"size\":0")), "wrong boot size");
-const string about = """{"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
+const string about = """{"sbe_api":2,"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
 Recovery.CheckProfile(about.Replace("135266304", "134217728"));
 Check(Recovery.IsPage(FakeDevice.Page) && !Recovery.IsPage(FakeDevice.Page.Replace("firmware-actions", "missing")) &&
     !Recovery.IsPage("<html>U-Boot</html>"), "recovery page markers");
 string[] routes = ["/about", "/partitions", "/backup/boot0.bin", "/backup/boot1.bin",
-    .. Enumerable.Range(1, 26).Select(i => $"/backup/partition-{i}.bin")];
+    .. Enumerable.Range(1, 26).Select(i => $"/backup/partition-{i}.bin"), "/backup/partition-40.bin"];
 string[] names = ["emmc-boot0.img", "emmc-boot1.img",
-    .. Layout.Mainline.Take(26).Select((p, i) => $"p{i+1:00}-{p.Name.Replace(':', '_')}.img")];
+    .. Layout.Mainline.Take(26).Select((p, i) => $"p{i+1:00}-{p.Name.Replace(':', '_')}.img"), "p40-rsvd_2.img"];
 Check(live.Images.Select(p => p.FileName).SequenceEqual(names), "canonical image names");
+Reject(() => Layout.Parse(json, large: true), "wrong post-migration map");
+var largeRows = rows.Take(28).ToList();
+sector = 110626;
+foreach (var (label, blocks) in new[] { ("chainloader",8192L), ("kernel",65536L), ("rootfs",2097152L), ("rootfs_data",12988349L) })
+{
+    int number = largeRows.Count - 1;
+    largeRows.Add(new { id = $"partition-{number}", kind = "gpt", path = $"/backup/partition-{number}.bin", number,
+        name = label, start = sector, blocks, block_size = 512, size = blocks * 512 });
+    sector += blocks;
+}
+string largeJson = Table(largeRows);
+Check(Layout.Parse(largeJson, full: true, large: true).Images.Count == 32, "full YYH large map");
+Reject(() => Layout.Parse(Table(largeRows.Append(rows[^1])), large: true), "large stale GPT tail");
 var sandbox = Directory.CreateTempSubdirectory();
 try
 {
@@ -249,10 +266,10 @@ try
             }, () => ready = true, (completed, total) => progress.Add((completed, total)), stop.Token);
             string saved = backup.Folder;
             Check(ready && stop.IsCancellationRequested && Directory.Exists(saved), "cancellation after publish keeps success");
-            Check(progress.SequenceEqual(Enumerable.Range(1, 28).Select(i => (i, 28))), "progress after each saved partition");
+            Check(progress.SequenceEqual(Enumerable.Range(1, 29).Select(i => (i, 29))), "progress after each saved partition");
             Check(fault == "" && device.Calls == routes.Length && !saved.EndsWith(".partial"), "only expected GETs and atomic publish");
             var sums = File.ReadAllLines(Path.Combine(saved, "SHA256SUMS"));
-            Check(sums.Length == 30 && Directory.GetFiles(saved, "*.img").Length == 28, "28 images plus two inventories");
+            Check(sums.Length == 31 && Directory.GetFiles(saved, "*.img").Length == 29, "29 images plus two inventories");
             foreach (var file in names.Append("about.json").Append("partitions.json"))
             {
                 using var input = File.OpenRead(Path.Combine(saved, file));
@@ -261,6 +278,7 @@ try
             }
             await backup.VerifyAsync();
             Check(true, "published backup verifies");
+            await InstallChecks.Run(backup, json, largeJson, about, Check);
             foreach (string file in new[] { "about.json", "partitions.json", names[0], names[^1], "SHA256SUMS" })
             {
                 string path = Path.Combine(saved, file);
@@ -316,7 +334,7 @@ sealed class FakeDevice(string about, string json, string[] routes, string[] nam
         if (n == 1 && fault == "inventory") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
         if (n < 2) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             { Content = new StringContent(n == 0 ? about : json) });
-        int bytes = n < 4 ? 4194304 : checked((int)Layout.Mainline[n - 4].Blocks * 512);
+        int bytes = n < 4 ? 4194304 : checked((int)Layout.Mainline[n == routes.Length - 1 ? 39 : n - 4].Blocks * 512);
         byte[] body = new byte[fault == "short" ? bytes - 1 : bytes];
         body[0] = (byte)n;
         var content = new ByteArrayContent(body);

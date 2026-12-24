@@ -7,17 +7,20 @@
 +	env_set("netmask", "255.255.0.0");
 --- a/net/lwip/httpd_recovery.c
 +++ b/net/lwip/httpd_recovery.c
-@@ -161,5 +161,5 @@
+@@ -128 +128 @@
+-#define RECOVERY_SQUASHFS_HEADER_MIN 48U
++#define RECOVERY_SQUASHFS_HEADER_MIN 96U
+@@ -161,2 +161,2 @@
 -#define RECOVERY_STATIC_IPADDR           "192.168.255.1"
 -#define RECOVERY_STATIC_NETMASK          "255.255.255.0"
 +#define RECOVERY_STATIC_IPADDR           "172.16.252.1"
 +#define RECOVERY_STATIC_NETMASK          "255.255.0.0"
- #define RECOVERY_STATIC_GATEWAY          "0.0.0.0"
+@@ -164,2 +164,2 @@
 -#define RECOVERY_DHCP_CLIENT_IPADDR      "192.168.255.2"
 -#define RECOVERY_DHCP_BROADCAST_IPADDR   "192.168.255.255"
 +#define RECOVERY_DHCP_CLIENT_IPADDR      "172.16.252.252"
 +#define RECOVERY_DHCP_BROADCAST_IPADDR   "172.16.255.255"
-@@ -850 +850,44 @@
+@@ -849,0 +850,43 @@
 +/* The board maps PWM 1 to green. Leave the fan (PWM 3) alone. */
 +bool sbe1v1k_reset_pressed(struct udevice *btn)
 +{
@@ -61,12 +64,282 @@
 +	return pressed;
 +}
 +
- static u32 recovery_status_led_breath_fp(ulong elapsed)
+@@ -2637 +2680 @@
+-	if (!bytes_used || bytes_used > rootfs->size) {
++	if (bytes_used < RECOVERY_SQUASHFS_HEADER_MIN || bytes_used > rootfs->size) {
+@@ -2902,0 +2946,2 @@
++	sha256_context rootfs_sha;
++	bool verifying;
+@@ -2933,0 +2979,2 @@
++static int recovery_check_sbe1v1k_map(enum recovery_sbe1v1k_layout id);
++
+@@ -3003,0 +3051,6 @@
++	ret = recovery_require_sbe1v1k_firmware_layout();
++	if (ret)
++		return ret;
++	ret = recovery_check_sbe1v1k_map(active_sbe1v1k_layout);
++	if (ret)
++		return ret;
+@@ -3005,3 +3057,0 @@
+-		ret = recovery_require_sbe1v1k_firmware_layout();
+-		if (ret)
+-			return ret;
+@@ -3025,0 +3076 @@
++		sha256_starts(&recovery_stream.rootfs_sha);
+@@ -3172,0 +3224,4 @@
++		/* Hash received payload only, never tar padding or sector fill. */
++		if (recovery_stream.target == TARGET_FIRMWARE &&
++		    recovery_stream.part_index == 1)
++			sha256_update(&recovery_stream.rootfs_sha, src, copy);
+@@ -3448,7 +3503,21 @@
+-	u8 *header;
+-	ulong blksz;
+-	int ret;
+-
+-	blksz = part->part.blksz ?: part->desc->blksz;
+-	if (!blksz || part->expected < RECOVERY_SQUASHFS_HEADER_MIN)
+-		return -EINVAL;
++	sha256_context sha;
++	u8 received[SHA256_SUM_LEN], actual[SHA256_SUM_LEN];
++	size_t remaining = part->expected;
++	u8 *buf = recovery_stream.buf;
++	ulong blksz = part->part.blksz ?: part->desc->blksz;
++	lbaint_t blk = part->part.start;
++	int ret;
++
++	if (blksz != 512 || !buf || recovery_stream.buf_size < blksz ||
++	    recovery_stream.buf_size % blksz ||
++	    remaining < RECOVERY_SQUASHFS_HEADER_MIN ||
++	    remaining != part->written ||
++	    remaining > recovery_mmc_part_bytes(&part->part))
++		return -EINVAL;
++
++	sha256_finish(&recovery_stream.rootfs_sha, received);
++	sha256_starts(&sha);
++	blkcache_invalidate(part->desc->uclass_id, part->desc->devnum);
++	while (remaining) {
++		size_t len = min(remaining, recovery_stream.buf_size);
++		lbaint_t blocks = DIV_ROUND_UP(len, blksz);
+@@ -3456,5 +3525,18 @@
+-	header = memalign(ARCH_DMA_MINALIGN, blksz);
+-	if (!header)
+-		return -ENOMEM;
+-	if (blk_dread(part->desc, part->part.start, 1, header) != 1) {
+-		free(header);
++		if (blk_dread(part->desc, blk, blocks, buf) != blocks)
++			return -EIO;
++		if (blk == part->part.start) {
++			rootfs.data = buf;
++			rootfs.size = part->expected;
++			ret = recovery_validate_sbe1v1k_rootfs(&rootfs);
++			if (ret)
++				return ret;
++		}
++		sha256_update(&sha, buf, len);
++		remaining -= len;
++		blk += blocks;
++		recovery_watchdog_poll();
++		recovery_service_runtime(recovery_runtime_status_leds);
++	}
++	sha256_finish(&sha, actual);
++	if (memcmp(received, actual, SHA256_SUM_LEN)) {
++		printf("SBE1V1K rootfs SHA-256 readback mismatch\n");
+@@ -3463,7 +3545 @@
+-
+-	rootfs.data = header;
+-	rootfs.size = part->expected;
+-	ret = recovery_validate_sbe1v1k_rootfs(&rootfs);
+-	free(header);
+-
+-	return ret;
++	return 0;
+@@ -3514 +3590,6 @@
+-	return recovery_mmc_stream_verify_sbe1v1k_firmware();
++	/* Never recurse into lwIP from httpd_post_finished(). Leave /status
++	 * in phase 2 until the main loop has verified both written payloads.
++	 */
++	recovery_stream.verifying = recovery_board_is_sbe1v1k() &&
++		recovery_stream.target == TARGET_FIRMWARE;
++	return 0;
+@@ -4066,0 +4148,110 @@
++/* Read one bounded primary GPT snapshot. part_get_info() alone hides
++ * unreadable or unused slots and may narrow a malformed 64-bit LBA.
++ * The two supported maps are contiguous, including the inactive slots.
++ */
++static int recovery_check_sbe1v1k_map(enum recovery_sbe1v1k_layout id)
++{
++	static const struct recovery_factory_part large_tail[] = {
++		{ "chainloader", RECOVERY_SBE1V1K_CHAINLOADER_START,
++		  RECOVERY_SBE1V1K_CHAINLOADER_SIZE },
++		{ "kernel", RECOVERY_SBE1V1K_KERNEL_START,
++		  RECOVERY_SBE1V1K_KERNEL_SIZE },
++		{ "rootfs", RECOVERY_SBE1V1K_ROOTFS_START,
++		  RECOVERY_SBE1V1K_ROOTFS_SIZE },
++		{ "rootfs_data", RECOVERY_SBE1V1K_DATA_START, 0 },
++	};
++	static const efi_guid_t unused = { 0 };
++	bool large = id == RECOVERY_SBE1V1K_LAYOUT_LARGE;
++	unsigned int count = 26 + (large ? ARRAY_SIZE(large_tail) :
++				   ARRAY_SIZE(sbe1v1k_mainline_tail));
++	struct blk_desc *desc;
++	gpt_header *header;
++	gpt_entry *entries;
++	u64 next = 34, last;
++	unsigned int i, j;
++	u8 *buf;
++	int ret;
++
++	if (!recovery_board_is_sbe1v1k())
++		return 0;
++	if ((!large && id != RECOVERY_SBE1V1K_LAYOUT_MAINLINE &&
++	     id != RECOVERY_SBE1V1K_LAYOUT_QWRT) || strcmp(recovery_mmcdev(), "0"))
++		return -EPERM;
++	ret = blk_get_device_by_str("mmc", "0", &desc);
++	if (ret < 0)
++		return ret;
++	if (blk_dselect_hwpart(desc, EMMC_HWPART_DEFAULT) ||
++	    desc->blksz != 512 || desc->lba <= 67 || desc->lba > 16777216)
++		return -EINVAL;
++	last = desc->lba - 34;
++	buf = memalign(ARCH_DMA_MINALIGN, 34 * 512);
++	if (!buf)
++		return -ENOMEM;
++	ret = -EIO;
++	blkcache_invalidate(desc->uclass_id, desc->devnum);
++	if (blk_dread(desc, 0, 34, buf) != 34)
++		goto out;
++	header = (gpt_header *)(buf + 512);
++	entries = (gpt_entry *)(buf + 1024);
++	ret = -EINVAL;
++	/* Bound every size and offset before the native GPT CRC checks. */
++	if (le32_to_cpu(header->header_size) != sizeof(*header) ||
++	    le64_to_cpu(header->partition_entry_lba) != 2 ||
++	    le32_to_cpu(header->num_partition_entries) != 128 ||
++	    le32_to_cpu(header->sizeof_partition_entry) != sizeof(*entries) ||
++	    le64_to_cpu(header->first_usable_lba) != next ||
++	    le64_to_cpu(header->last_usable_lba) != last ||
++	    le64_to_cpu(header->alternate_lba) != desc->lba - 1 ||
++	    is_valid_gpt_buf(desc, buf))
++		goto out;
++
++	for (i = 0; i < 128; i++) {
++		const gpt_entry *entry = &entries[i];
++		bool empty = !memcmp(&entry->partition_type_guid, &unused,
++				     sizeof(unused));
++		u64 start = le64_to_cpu(entry->starting_lba);
++		u64 end = le64_to_cpu(entry->ending_lba);
++		const char *name;
++		u64 lba, blocks;
++
++		if (i >= count) {
++			if (!empty) /* includes stale p40 after Large p30 */
++				goto out;
++			continue;
++		}
++		if (empty || start != next || end < start || end > last)
++			goto out;
++		if (i < ARRAY_SIZE(sbe1v1k_factory_parts)) {
++			name = sbe1v1k_factory_parts[i].name;
++			lba = sbe1v1k_factory_parts[i].start;
++			blocks = sbe1v1k_factory_parts[i].size;
++		} else if (i == 25) {
++			name = "0:HLOS_1";
++			lba = RECOVERY_SBE1V1K_HLOS_1_START;
++			blocks = RECOVERY_SBE1V1K_HLOS_1_SIZE;
++		} else if (large) {
++			name = large_tail[i - 26].name;
++			lba = large_tail[i - 26].start;
++			blocks = large_tail[i - 26].size;
++		} else {
++			name = sbe1v1k_mainline_tail[i - 26].name;
++			lba = sbe1v1k_mainline_tail[i - 26].start;
++			blocks = sbe1v1k_mainline_tail[i - 26].size;
++		}
++		if (start != lba || (blocks && end - start + 1 != blocks) ||
++		    (!blocks && large && (end != last || end - start + 1 < 1048576)))
++			goto out;
++		for (j = 0; j < ARRAY_SIZE(entry->partition_name); j++) {
++			if (le16_to_cpu(entry->partition_name[j]) != name[j])
++				goto out;
++			if (!name[j])
++				break;
++		}
++		next = end + 1;
++	}
++	ret = 0;
++out:
++	free(buf);
++	return ret;
++}
++
+@@ -4075,0 +4267,4 @@
++	ret = recovery_check_sbe1v1k_map(layout->id);
++	if (ret)
++		return ret;
++
+@@ -5254,3 +5449,7 @@
+-	if (!layout)
+-		return -EINVAL;
+-	if (!recovery_verify_sbe1v1k_gpt(layout, true))
++	/* A failed Mainline probe is never permission to rewrite the GPT. */
++	if (!layout || active_sbe1v1k_layout != RECOVERY_SBE1V1K_LAYOUT_MAINLINE ||
++	    (layout_id != RECOVERY_SBE1V1K_LAYOUT_MAINLINE &&
++	     layout_id != RECOVERY_SBE1V1K_LAYOUT_LARGE) ||
++	    recovery_check_sbe1v1k_map(active_sbe1v1k_layout))
++		return -EPERM;
++	if (layout_id == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
+@@ -6557,0 +6757,6 @@
++	ret = recovery_require_sbe1v1k_firmware_layout();
++	if (ret)
++		return ret;
++	ret = recovery_check_sbe1v1k_map(active_sbe1v1k_layout);
++	if (ret)
++		return ret;
+@@ -7335 +7540 @@
+-			    "{\"u_boot\":\"%s (%s - %s %s)\","
++			    "{\"sbe_api\":2,\"u_boot\":\"%s (%s - %s %s)\","
+@@ -7348 +7553 @@
+-			    "{\"u_boot\":\"%s\",\"layout\":\"%s\","
++			    "{\"sbe_api\":2,\"u_boot\":\"%s\",\"layout\":\"%s\","
+@@ -7902 +8107 @@
+-	if (post_connection) {
++	if (post_connection || recovery_stream.verifying) {
+@@ -8150,0 +8356,8 @@
++	/* Never fall back to the unverified RAM flash path on this board. */
++	if (recovery_board_is_sbe1v1k() && current_target != TARGET_REPARTITION &&
++	    (!stream_enabled || recovery_require_sbe1v1k_firmware_layout())) {
++		prog_phase = -1;
++		strlcpy(response_uri, "/400.html", response_uri_len);
++		return ERR_USE;
++	}
++
+@@ -8184 +8397,2 @@
+-		    recovery_stream.total_expected != recv_total) {
++		    recovery_stream.total_expected != recv_total ||
++		    recovery_check_sbe1v1k_map(active_sbe1v1k_layout)) {
+@@ -8414,0 +8629,4 @@
++		} else if (recovery_stream.verifying) {
++			/* Receipt only: /status is authoritative for success. */
++			strlcpy(response_uri, "/ok", response_uri_len);
++			return;
+@@ -8801,0 +9020,14 @@
++		if (recovery_stream.verifying) {
++			rc = recovery_mmc_stream_verify_sbe1v1k_firmware();
++			recovery_mmc_stream_reset();
++			if (rc) {
++				post_ok = 0;
++				prog_phase = -1;
++				printf("Firmware readback failed: %d\n", rc);
++			} else {
++				recovery_stream_completed = true;
++				prog_phase = 3;
++				prog_reboot = 1;
++				sys_timeout(REBOOT_DELAY_MS, reboot_delay_cb, NULL);
++			}
++		}
 --- a/common/button_cmd.c
 +++ b/common/button_cmd.c
-@@ -11 +11,4 @@
--#include <stdio.h>
-+#include <stdio.h>
+@@ -11,0 +12,3 @@
 +#include <linux/string.h>
 +
 +bool sbe1v1k_reset_pressed(struct udevice *btn);
@@ -83,7 +356,9 @@
 +bootdelay=3
 --- a/configs/sbe1v1k_chainloader_defconfig
 +++ b/configs/sbe1v1k_chainloader_defconfig
-@@ -25 +25 @@
+@@ -19,0 +20 @@
++CONFIG_SHA256=y
+@@ -25 +26 @@
 -CONFIG_BOOTDELAY=8
 +CONFIG_BOOTDELAY=3
 --- a/lib/lwip/httpd/htdocs/index.html
@@ -597,7 +872,7 @@
 +    method:"只读",
 +    limitLabel:"大小",
 +    limit:"正在读取…"
-@@ -694,60 +631,53 @@
+@@ -694,60 +631,102 @@
 -var qwrtRiskWarning=[
 -  "قد يمحو برنامج QWRT الثابت قسم CDT في الجهاز، مما قد يمنع الجهاز من الإقلاع. بتأكيد التهيئة، فإنك تقر بفهم هذا الخطر وقبوله. لا يتحمل المؤلف مسؤولية أي تلف للجهاز أو فقدان للبيانات ينتج عن ذلك.",
 -  "QWRT 固件可能擦除设备的 CDT 分区，导致设备无法启动。确认格式化即表示您已了解并接受此风险；作者不对由此造成的设备损坏或数据丢失承担责任。",
@@ -658,18 +933,55 @@
 -      ["rootfs_data","610338","512 MiB","Persistent data"],
 -      ["rsvd_2","5201954","32 MiB","Chainloader FIT"]
 -    ]
-+// Partition numbers, LBAs and 512-byte block counts for the critical targets.
++// Complete GPT: partition number, name, LBA, 512-byte blocks, optional display label.
 +var layoutSelect=document.getElementById("layout-select");
 +var activeLayout="",installTarget="";
 +var mainlineRows=[
++  [1,"0:SBL1",34,2048],
++  [2,"0:SBL1_1",2082,2048],
++  [3,"0:BOOTCONFIG",4130,1024],
++  [4,"0:BOOTCONFIG1",5154,1024],
++  [5,"0:QSEE",6178,6144],
++  [6,"0:QSEE_1",12322,6144],
++  [7,"0:DEVCFG",18466,1024],
++  [8,"0:DEVCFG_1",19490,1024],
++  [9,"0:APDP",20514,1024],
++  [10,"0:APDP_1",21538,1024],
++  [11,"0:TME",22562,1024],
++  [12,"0:TME_1",23586,1024],
++  [13,"0:RPM",24610,1024],
++  [14,"0:RPM_1",25634,1024],
++  [15,"0:CDT",26658,1024],
++  [16,"0:CDT_1",27682,1024],
++  [17,"0:APPSBLENV",28706,512],
++  [18,"0:APPSBL",29218,4096],
++  [19,"0:APPSBL_1",33314,4096],
++  [20,"0:ART",37410,2048],
++  [21,"0:ETHPHYFW",39458,1024],
++  [22,"0:LICENSE",40482,512],
++  [23,"0:WIFIFW",40994,20480],
++  [24,"0:WIFIFW_1",61474,20480],
 +  [25,"0:HLOS",81954,14336,"系统内核"],
 +  [26,"0:HLOS_1",96290,14336,"备用内核"],
 +  [27,"rootfs",110626,249856,"根文件系统"],
++  [28,"rootfs_1",360482,249856],
 +  [29,"rootfs_data",610338,1048576,"持久数据"],
-+  [40,"rsvd_2",5201954,65536,"二阶段引导"]
++  [30,"rootfs_data_1",1658914,1048576],
++  [31,"econfig",2707490,16384],
++  [32,"edata",2723874,32768],
++  [33,"log",2756642,262144],
++  [34,"persist",3018786,32768],
++  [35,"usr_app",3051554,2097152],
++  [36,"tls",5148706,8192],
++  [37,"backup_tls",5156898,8192],
++  [38,"bypass_cert",5165090,4096],
++  [39,"rsvd_1",5169186,32768],
++  [40,"rsvd_2",5201954,65536,"二阶段引导"],
++  [41,"rsvd_3",5267490,131072],
++  [42,"user_data",5398562,9850846],
++  [43,"ASKEYMFC",15249408,0]
 +];
-+
-+var largeRows=mainlineRows.slice(0,2).concat([
++var largeRows=mainlineRows.slice(0,26).concat([
 +  [27,"chainloader",110626,8192,"二阶段引导"],
 +  [28,"kernel",118818,65536,"系统内核"],
 +  [29,"rootfs",184354,2097152,"根文件系统"],
@@ -677,15 +989,26 @@
 +]);
 +
 +function matchesRows(rows){
-+  // Large ends at p30. Any old tail would overlap rootfs_data.
-+  if(rows===largeRows&&partitions.some(function(p){return p.kind==="gpt"&&p.number>30}))return false;
-+  return rows.every(function(row){
-+    var matches=partitions.filter(function(p){return p.name===row[1]||p.number===row[0]});
-+    var part=matches[0];
-+    return matches.length===1&&part.kind==="gpt"&&part.number===row[0]&&part.name===row[1]&&
-+      part.start===row[2]&&part.block_size===512&&part.size===part.blocks*512&&
-+      (row[3]?part.blocks===row[3]:Number.isSafeInteger(part.blocks)&&part.blocks>=1048576&&part.blocks<16777216-row[2]);
-+  });
++  // /partitions lists two separate boot areas, then the complete GPT in slot order.
++  // Large ends at p30: even a single stale higher slot must lock both operations.
++  if(partitions.length!==rows.length+2)return false;
++  var next=34;
++  for(var i=0;i<partitions.length;i++){
++    var part=partitions[i],blocks=part.blocks;
++    if(part.block_size!==512||!Number.isSafeInteger(blocks)||blocks<=0||blocks>=16777216||
++       part.size!==blocks*512)return false;
++    if(i<2){
++      if(part.kind!=="hardware"||part.id!=="boot"+i||part.name!=="eMMC boot"+i||
++         part.number!==undefined||part.start!==0||blocks!==partitions[0].blocks)return false;
++      continue;
++    }
++    var row=rows[i-2];
++    if(part.kind!=="gpt"||part.number!==row[0]||part.id!=="partition-"+row[0]||part.name!==row[1]||
++       part.start!==row[2]||part.start!==next||blocks>16777216-33-next||
++       (row[3]?blocks!==row[3]:rows===largeRows&&blocks<1048576))return false;
++    next+=blocks;
++  }
++  return true;
 +}
 +
 +function showLayout(){
@@ -701,7 +1024,8 @@
 +    "将清空第 27 分区起的原有数据，助手的关键分区备份不含这些数据。请先另行备份，安装期间不要断电或重启。":
 +    "将覆盖引导和启动设置。关键备份不含第 40 分区及系统数据，请先另行备份。安装期间勿断电、重启或拔线。";
 +  layoutRows.textContent="";
-+  for(var row of (large?largeRows.slice(2):mainlineRows)){
++  for(var row of (large?largeRows.slice(26):mainlineRows)){
++    if(!row[4])continue;
 +    var line=document.createElement("div");
 +    line.className="partition-row";
 +    line.setAttribute("role","row");
@@ -711,9 +1035,9 @@
 +      line.appendChild(cell);
 +    }
 +    layoutRows.appendChild(line);
-@@ -765 +694,0 @@
+@@ -765 +743,0 @@
 -var layoutSelect=document.getElementById("layout-select");
-@@ -771,8 +699,0 @@
+@@ -771,8 +748,0 @@
 -var restoreFileInput=document.getElementById("restore-file-input");
 -var restoreChooseButton=document.getElementById("restore-choose-button");
 -var restoreFileName=document.getElementById("restore-file-name");
@@ -722,16 +1046,16 @@
 -var restoreConfirmInput=document.getElementById("restore-confirm-input");
 -var restoreButton=document.getElementById("restore-button");
 -var restoreToken=document.getElementById("restore-token");
-@@ -782,0 +704 @@
+@@ -782,0 +753 @@
 +var partitionLayout="";
-@@ -784 +705,0 @@
+@@ -784 +754,0 @@
 -function profile(){return profiles[activeView]}
-@@ -793,4 +713,0 @@
+@@ -793,4 +762,0 @@
 -function rawLayoutForProfile(layout){
 -  return layout==="qwrt"?"mainline":layout;
 -}
 -
-@@ -814,14 +731,43 @@
+@@ -814,62 +780,29 @@
 -function inspectTarControl(file,epoch){
 -  var reader=new FileReader();
 -  var limit=Math.min(file.size,128*1024);
@@ -746,8 +1070,103 @@
 -      if(name.split("/").pop().toUpperCase()==="CONTROL"&&off+512+size<=bytes.length){
 -        text=tarText(bytes.slice(off+512,off+512+size));
 -        break;
-+// Read only headers and CONTROL; fwtool may append data after the tar terminator.
-+async function inspectSysupgrade(file){
+-      }
+-      off+=512+Math.ceil(size/512)*512;
+-    }
+-    var board=text.match(/(?:^|\n)BOARD=([A-Za-z0-9,_.:-]+)(?:\r?\n|$)/);
+-    var layout=text.match(/(?:^|\n)SBE1V1K_LAYOUT=(mainline|large|qwrt)(?:\r?\n|$)/);
+-    selectedTarBoard=board?board[1]:"";
+-    selectedTarLayout=layout?layout[1]:"";
+-    selectedFileFormat="tar";
+-    validateFile();
+-  });
+-  reader.addEventListener("error",function(){
+-    if(epoch!==fileInspection||file!==selectedFile)return;
+-    selectedTarBoard="";
+-    selectedTarLayout="";
+-    selectedFileFormat="tar";
+-    validateFile();
+-  });
+-  reader.readAsArrayBuffer(file.slice(0,limit));
+-}
+-
+-function tarBoardIsAskey(){
+-  return selectedTarBoard==="askey_sbe1v1k"||selectedTarBoard==="askey,sbe1v1k";
+-}
+-
+-function tarBoardIsSpectrum(){
+-  return selectedTarBoard==="spectrum_sbe1v1k"||selectedTarBoard==="spectrum,sbe1v1k";
+-}
+-
+-/* mainline, large and qwrt are partitions. An explicit CONTROL pin names one.
+-   askey,sbe1v1k is used by both the mainline and large images, so an unpinned
+-   package needs an operator choice. Unpinned Spectrum packages write 0:HLOS
+-   and are qwrt only while that partition is active. */
+-function imageLayoutIsAmbiguous(){
+-  return activeView==="firmware"&&selectedFileFormat==="tar"&&
+-    !selectedTarLayout&&tarBoardIsAskey();
+-}
+-
+-function effectiveTarLayout(){
+-  if(selectedTarLayout)return selectedTarLayout;
+-  if(tarBoardIsAskey())return selectedImageLayoutChoice;
+-  if(tarBoardIsSpectrum())return activeDiskLayout==="qwrt"?"qwrt":"mainline";
+-  return"";
+-}
+-
+-function updateImageLayoutChoice(){
+-  var ambiguous=imageLayoutIsAmbiguous();
+-  document.getElementById("image-layout-choice").hidden=!ambiguous;
+-  document.getElementById("image-layout-select").disabled=busy||!ambiguous;
++// fwtool covers everything before each FWx0 trailer, including the metadata.
++// It starts with all bits set and stores the CRC without final inversion.
++function checkFwtool(buffer,tarEnd){
++  var bytes=new Uint8Array(buffer),view=new DataView(buffer);
++  var end=bytes.length,checks=[];
++  function invalid(){throw new Error("固件 fwtool 信息缺失或 CRC32 校验失败，请重新下载。");}
++  function trailer(type){
++    var pos=end-16;
++    if(pos<tarEnd||view.getUint32(pos)!==0x46577830||view.getUint32(pos+8)!==type*0x1000000)invalid();
++    var size=view.getUint32(pos+12);
++    if(size<=(type===1?24:16)||size>end-tarEnd)invalid();
++    checks.unshift(pos);
++    end-=size;
++  }
++  if(end>=tarEnd+16&&bytes[end-8]===0)trailer(0); // optional signature, not authenticated here
++  trailer(1);
++  if(end%512)invalid();
++  for(var i=tarEnd;i<end;i++)if(bytes[i])invalid();
++  var table=new Uint32Array(256);
++  for(i=0;i<256;i++){
++    var v=i;
++    for(var bit=0;bit<8;bit++)v=(v>>>1)^((v&1)?0xedb88320:0);
++    table[i]=v;
++  }
++  var crc=0xffffffff,offset=0;
++  for(var stop of checks){
++    while(offset<stop)crc=(crc>>>8)^table[(crc^bytes[offset++])&255];
++    if((crc>>>0)!==view.getUint32(stop+4))invalid();
++  }
+@@ -878,18 +811,43 @@
+-function selectedProfileQuery(){
+-  var query="";
+-  if(selectedUploadProfile)query+="&profile="+encodeURIComponent(selectedUploadProfile);
+-  /* CONTROL board names are restricted to URI-safe punctuation. */
+-  if(selectedTarBoard)query+="&board="+selectedTarBoard;
+-  if(selectedTarLayout)query+="&pin="+encodeURIComponent(selectedTarLayout);
+-  return query;
+-}
+-
+-function setQwrtVisibility(unlocked){
+-  qwrtUnlocked=!!unlocked;
+-  var option=layoutSelect.querySelector('option[value="qwrt"]');
+-  if(qwrtUnlocked){
+-    if(!option){
+-      option=document.createElement("option");
+-      option.value="qwrt";
+-      option.textContent="QWRT factory storage";
+-      layoutSelect.appendChild(option);
++async function inspectSysupgrade(file,buffer){
 +  var prefix="sysupgrade-askey_sbe1v1k/";
 +  var off=0;
 +  async function read(length){
@@ -789,142 +1208,16 @@
 +        if(root.getUint32(0,true)!==0x73717368||root.getUint16(28,true)!==4||
 +           used<96||used>entry.size||root.getUint32(44,true)!==0)
 +          throw new Error("根文件系统 SquashFS 格式或长度异常。");
-@@ -829 +774,0 @@
--      off+=512+Math.ceil(size/512)*512;
-@@ -831,39 +776,3 @@
--    var board=text.match(/(?:^|\n)BOARD=([A-Za-z0-9,_.:-]+)(?:\r?\n|$)/);
--    var layout=text.match(/(?:^|\n)SBE1V1K_LAYOUT=(mainline|large|qwrt)(?:\r?\n|$)/);
--    selectedTarBoard=board?board[1]:"";
--    selectedTarLayout=layout?layout[1]:"";
--    selectedFileFormat="tar";
--    validateFile();
--  });
--  reader.addEventListener("error",function(){
--    if(epoch!==fileInspection||file!==selectedFile)return;
--    selectedTarBoard="";
--    selectedTarLayout="";
--    selectedFileFormat="tar";
--    validateFile();
--  });
--  reader.readAsArrayBuffer(file.slice(0,limit));
--}
--
--function tarBoardIsAskey(){
--  return selectedTarBoard==="askey_sbe1v1k"||selectedTarBoard==="askey,sbe1v1k";
--}
--
--function tarBoardIsSpectrum(){
--  return selectedTarBoard==="spectrum_sbe1v1k"||selectedTarBoard==="spectrum,sbe1v1k";
--}
--
--/* mainline, large and qwrt are partitions. An explicit CONTROL pin names one.
--   askey,sbe1v1k is used by both the mainline and large images, so an unpinned
--   package needs an operator choice. Unpinned Spectrum packages write 0:HLOS
--   and are qwrt only while that partition is active. */
--function imageLayoutIsAmbiguous(){
--  return activeView==="firmware"&&selectedFileFormat==="tar"&&
--    !selectedTarLayout&&tarBoardIsAskey();
--}
--
--function effectiveTarLayout(){
--  if(selectedTarLayout)return selectedTarLayout;
--  if(tarBoardIsAskey())return selectedImageLayoutChoice;
--  if(tarBoardIsSpectrum())return activeDiskLayout==="qwrt"?"qwrt":"mainline";
--  return"";
-+    off+=Math.ceil(entry.size/512)*512;
-+  }
-+  if((await read(1024)).some(function(b){return b!==0}))throw new Error("固件包包含多余或异常条目。");
-@@ -872,4 +781,2 @@
--function updateImageLayoutChoice(){
--  var ambiguous=imageLayoutIsAmbiguous();
--  document.getElementById("image-layout-choice").hidden=!ambiguous;
--  document.getElementById("image-layout-select").disabled=busy||!ambiguous;
-+function selectedProfileQuery(){
-+  return "&profile="+activeLayout+"&board=askey_sbe1v1k";
-@@ -878,22 +785,58 @@
--function selectedProfileQuery(){
--  var query="";
--  if(selectedUploadProfile)query+="&profile="+encodeURIComponent(selectedUploadProfile);
--  /* CONTROL board names are restricted to URI-safe punctuation. */
--  if(selectedTarBoard)query+="&board="+selectedTarBoard;
--  if(selectedTarLayout)query+="&pin="+encodeURIComponent(selectedTarLayout);
--  return query;
--}
--
--function setQwrtVisibility(unlocked){
--  qwrtUnlocked=!!unlocked;
--  var option=layoutSelect.querySelector('option[value="qwrt"]');
--  if(qwrtUnlocked){
--    if(!option){
--      option=document.createElement("option");
--      option.value="qwrt";
--      option.textContent="QWRT factory storage";
--      layoutSelect.appendChild(option);
--    }
++      }
+@@ -897,3 +855 @@
 -  }else{
 -    if(option)option.remove();
 -    if(layoutSelect.value==="qwrt")layoutSelect.value="mainline";
-+function configureActiveLayout(data){
-+  var previousReason=lockReason,previousMax=firmwareMax;
-+  var large=data&&data.layout==="large";
-+  var valid=data&&(large||data.layout==="mainline")&&data.kernel_pad===(large?32:7)*MiB&&
-+    data.rootarg===(large?"PARTLABEL=rootfs":"/dev/mmcblk0p27")&&
-+    data.uboot_part===(large?"0#chainloader":"0#rsvd_2")&&
-+    Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
-+  lockReason=!data?"无法读取设备信息，请停止操作。":
-+    !valid?"设备布局不受支持，请停止操作。":
-+    data.firmware_locked!==0?"设备写入锁未解除，请停止操作。":
-+    (!partitionsLoaded||partitionLayout!==data.layout)?"无法核实设备分区表，请停止操作。":
-+    migrated&&data.layout!==installTarget?"实际分区与所选布局不符，请停止操作。":"";
-+  firmwareLocked=!!lockReason;
-+  firmwareMax=firmwareLocked?0:Math.min(data.firmware_max,129*MiB);
-+  if(!busy&&lockReason===previousReason&&firmwareMax===previousMax&&(firmwareLocked||activeLayout===data.layout))return;
-+  activeLayout=firmwareLocked?"":data.layout;
-+  document.getElementById("device-layout").textContent=lockReason||"当前布局："+(large?"大分区（large）":"默认（mainline）");
-+  profiles.firmware.target=firmwareLocked?"已锁定":large?"kernel + rootfs":"0:HLOS + rootfs";
-+  var installButton=document.querySelector('[data-view="layout"]');
-+  installButton.hidden=activeLayout==="large";
-+  profiles.firmware.limit=firmwareLocked?"不可用":formatBytes(firmwareMax);
-+  if(activeView==="firmware"){
-+    document.getElementById("target-value").textContent=profiles.firmware.target;
-+    document.getElementById("limit-value").textContent=profiles.firmware.limit;
-+  }
-+  if(activeView!=="backup")validateFile();
-+}
-+
-+function clearSelection(){
-+  fileInspection++;
-+  fileInput.value="";
-+  selectedFile=null;
-+  selectedFileFormat="";
-+}
-+
-+async function inspectSelectedFile(file){
-+  if(!canSelectFile())return;
-+  clearSelection();
-+  confirmInput.checked=false;
-+  var epoch=fileInspection;
-+  selectedFile=file;
-+  if(file)selectedFileFormat="pending";
-+  validateFile();
-+  if(!file)return;
-+  try{
-+    // Keep preflight and upload on identical bytes even if the local file disappears.
-+    if(file.size>129*MiB)throw new Error("固件不能超过 129 MiB。");
-+    var bytes=await file.arrayBuffer();
-+    if(epoch!==fileInspection)return;
-+    var snapshot=new Blob([bytes]);
-+    snapshot.name=file.name;
-+    selectedFile=snapshot;
-+    await inspectSysupgrade(selectedFile);
-+    if(epoch!==fileInspection)return;
-+    selectedFileFormat="tar";
-+  }catch(error){
-+    if(epoch!==fileInspection)return;
-+    selectedFileFormat=error.name==="Error"?error.message:"无法读取固件，请重新选择。";
-@@ -900,0 +844 @@
-+  validateFile();
-@@ -903,49 +847,6 @@
++    off+=Math.ceil(entry.size/512)*512;
+@@ -900,0 +857,2 @@
++  if((await read(1024)).some(function(b){return b!==0}))throw new Error("固件包包含多余或异常条目。");
++  checkFwtool(buffer,off+1024);
+@@ -903,80 +861,2 @@
 -function configureActiveLayout(layout,kernelPad,maxSize,locked,unlocked){
 -  activeDiskLayout=(layout==="mainline"||layout==="large"||layout==="qwrt")?layout:(layout==="factory"?"factory":"unknown");
 -  setQwrtVisibility(unlocked);
@@ -974,13 +1267,8 @@
 -    profiles.uboot.warning="chainloader is erased before writing. A failed transfer can break recovery boot.";
 -  }
 -  if(selectedFile)validateFile();
-+function fileError(){
-+  if(!selectedFile)return"";
-+  if(firmwareLocked)return lockReason;
-+  if(selectedFileFormat!=="tar")return selectedFileFormat==="pending"?"":selectedFileFormat;
-+  if(selectedFile.size>firmwareMax)return"固件不能超过 "+formatBytes(firmwareMax)+"。";
-+  return"";
-@@ -954,29 +855,2 @@
+-}
+-
 -function updateLayoutSelection(){
 -  var selected=layoutProfiles[layoutSelect.value]||layoutProfiles.large;
 -  document.getElementById("layout-copy").textContent=selected.copy;
@@ -1010,9 +1298,9 @@
 -    if(!busy)resetProgress("Type the confirmation token to apply this layout.");
 -    validateConfirmation();
 -  }
-+function canSelectFile(){
-+  return !busy&&!migrated&&(activeView==="layout"||activeView==="firmware");
-@@ -985,54 +859,2 @@
++function selectedProfileQuery(){
++  return "&profile="+activeLayout+"&board=askey_sbe1v1k";
+@@ -985,11 +865,42 @@
 -function inspectSelectedFile(){
 -  var file=selectedFile;
 -  var epoch=++fileInspection;
@@ -1024,7 +1312,49 @@
 -  if(!file){selectedFileFormat="";selectedRawLayout="";validateFile();return}
 -  selectedFileFormat="pending";
 -  selectedRawLayout="";
--  validateFile();
++function configureActiveLayout(data){
++  var previousReason=lockReason,previousMax=firmwareMax;
++  var large=data&&data.layout==="large";
++  var valid=data&&data.sbe_api===2&&(large||data.layout==="mainline")&&data.kernel_pad===(large?32:7)*MiB&&
++    data.rootarg===(large?"PARTLABEL=rootfs":"/dev/mmcblk0p27")&&
++    data.uboot_part===(large?"0#chainloader":"0#rsvd_2")&&
++    Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
++  lockReason=!data?"无法读取设备信息，请停止操作。":
++    !valid?"设备布局不受支持，请停止操作。":
++    data.firmware_locked!==0?"设备写入锁未解除，请停止操作。":
++    (!partitionsLoaded||partitionLayout!==data.layout)?"无法核实设备分区表，请停止操作。":
++    migrated&&data.layout!==installTarget?"实际分区与所选布局不符，请停止操作。":"";
++  firmwareLocked=!!lockReason;
++  firmwareMax=firmwareLocked?0:Math.min(data.firmware_max,129*MiB);
++  if(!busy&&lockReason===previousReason&&firmwareMax===previousMax&&(firmwareLocked||activeLayout===data.layout))return;
++  activeLayout=firmwareLocked?"":data.layout;
++  document.getElementById("device-layout").textContent=lockReason||"当前布局："+(large?"大分区（large）":"默认（mainline）");
++  profiles.firmware.target=firmwareLocked?"已锁定":large?"kernel + rootfs":"0:HLOS + rootfs";
++  var installButton=document.querySelector('[data-view="layout"]');
++  installButton.hidden=activeLayout==="large";
++  profiles.firmware.limit=firmwareLocked?"不可用":formatBytes(firmwareMax);
++  if(activeView==="firmware"){
++    document.getElementById("target-value").textContent=profiles.firmware.target;
++    document.getElementById("limit-value").textContent=profiles.firmware.limit;
++  }
++  if(activeView!=="backup")validateFile();
++}
++
++function clearSelection(){
++  fileInspection++;
++  fileInput.value="";
++  selectedFile=null;
++  selectedFileFormat="";
++}
++
++async function inspectSelectedFile(file){
++  if(!canSelectFile())return;
++  clearSelection();
++  confirmInput.checked=false;
++  var epoch=fileInspection;
++  selectedFile=file;
++  if(file)selectedFileFormat="pending";
+@@ -997,37 +908,5 @@
 -  var reader=new FileReader();
 -  reader.addEventListener("load",function(){
 -    if(epoch!==fileInspection||file!==selectedFile)return;
@@ -1062,16 +1392,28 @@
 -    }
 -  });
 -  reader.addEventListener("error",function(){
--    if(epoch!==fileInspection)return;
++  if(!file)return;
++  try{
++    // Keep preflight and upload on identical bytes even if the local file disappears.
++    if(file.size>129*MiB)throw new Error("固件不能超过 129 MiB。");
++    var bytes=await file.arrayBuffer();
+@@ -1035,4 +914,11 @@
 -    selectedFileFormat="unknown";
 -    validateFile();
 -  });
 -  reader.readAsArrayBuffer(file.slice(0,512));
-+function fileReady(){
-+  return !!selectedFile&&selectedFileFormat==="tar"&&!fileError();
-@@ -1041,23 +863,2 @@
--function fileError(){
--  if(!selectedFile)return"";
++    var snapshot=new Blob([bytes]);
++    snapshot.name=file.name;
++    selectedFile=snapshot;
++    await inspectSysupgrade(selectedFile,bytes);
++    if(epoch!==fileInspection)return;
++    selectedFileFormat="tar";
++  }catch(error){
++    if(epoch!==fileInspection)return;
++    selectedFileFormat=error.name==="Error"?error.message:"无法读取固件，请重新选择。";
++  }
++  validateFile();
+@@ -1043,20 +929,3 @@
 -  if(selectedFileFormat==="pending")return"";
 -  if(activeView==="firmware"&&firmwareLocked)return"Firmware upload is locked until a verified eMMC layout migration completes.";
 -  if(selectedFileFormat==="unknown")return"Image must be a FIT-based raw image or an OpenWrt sysupgrade tar.";
@@ -1092,41 +1434,54 @@
 -  if(activeView==="uboot"&&selectedFileFormat!=="raw")return"Chainloader must be a raw FIT image.";
 -  if(activeView==="uboot"&&selectedFile.size>4*1024*1024)return"Chainloader must not exceed 4 MiB.";
 -  if(activeView==="uboot"&&selectedFile.size===0)return"Chainloader image is empty.";
--  return"";
++  if(firmwareLocked)return lockReason;
++  if(selectedFileFormat!=="tar")return selectedFileFormat==="pending"?"":selectedFileFormat;
++  if(selectedFile.size>firmwareMax)return"固件不能超过 "+formatBytes(firmwareMax)+"。";
+@@ -1065,0 +935,12 @@
++function canSelectFile(){
++  return !busy&&!migrated&&(activeView==="layout"||activeView==="firmware");
++}
++
++function fileReady(){
++  return !!selectedFile&&selectedFileFormat==="tar"&&!fileError();
++}
++
 +function canUpload(){
 +  return activeView==="firmware"&&(!firstInstall||migrated)&&fileReady();
-@@ -1067 +868 @@
++}
++
+@@ -1067 +948 @@
 -  state.textContent=label;
 +  if(state.textContent!==label)state.textContent=label;
-@@ -1069 +870 @@
+@@ -1069 +950 @@
 -  if(message!==undefined)statusMessage.textContent=message;
 +  if(message!==undefined&&statusMessage.textContent!==message)statusMessage.textContent=message;
-@@ -1080,2 +881 @@
+@@ -1080,2 +961 @@
 -function resetProgress(message){
 -  operationFailed=false;
 +function resetProgress(){
-@@ -1086 +885,0 @@
+@@ -1086 +965,0 @@
 -  countdownStarted=false;
-@@ -1088 +886,0 @@
+@@ -1088 +966,0 @@
 -  setState("Idle","idle",message||(activeView==="layout"?"Type the confirmation token to continue.":"Select an image to begin."));
-@@ -1092 +889,0 @@
+@@ -1092 +969,0 @@
 -  updateImageLayoutChoice();
-@@ -1096 +893 @@
+@@ -1096 +973 @@
 -    fileName.textContent="No file selected";
 +    fileName.textContent="未选择固件";
-@@ -1099 +896 @@
+@@ -1099 +976 @@
 -    fileHelp.textContent=profile().help;
 +    fileHelp.textContent=lockReason||(firstInstall?"请选择已校验的同版 .bin 文件。":profiles.firmware.help);
-@@ -1105 +902 @@
+@@ -1105 +982 @@
 -      fileHelp.textContent="Inspecting image format.";
 +      fileHelp.textContent="正在检查固件格式…";
-@@ -1107 +904 @@
+@@ -1107 +984 @@
 -      fileHelp.textContent=error;
 +      fileHelp.textContent=error+(firmwareLocked?"":" 请改选同版固件。");
-@@ -1110 +907 @@
+@@ -1110 +987 @@
 -      fileHelp.textContent=selectedFileFormat==="tar"?"OpenWrt sysupgrade tar ready.":"Raw FIT image ready.";
-+      fileHelp.textContent="已识别双布局固件。";
-@@ -1114,10 +911,16 @@
++      fileHelp.textContent="已识别双布局固件，fwtool CRC32 校验通过。";
+@@ -1114,10 +991,16 @@
 -  if(activeView==="firmware"&&selectedFileFormat==="tar")
 -    document.getElementById("action-note").textContent="kernel and root entries are streamed directly to their target partitions.";
 -  else if(activeView==="firmware")
@@ -1153,7 +1508,7 @@
 +function canMigrate(){
 +  return activeView==="layout"&&!busy&&!migrated&&fileReady()&&activeLayout==="mainline"&&
 +    (layoutSelect.value==="mainline"||layoutSelect.value==="large")&&confirmInput.checked;
-@@ -1127,8 +930,11 @@
+@@ -1127,8 +1010,11 @@
 -  var qwrt=layoutSelect.value==="qwrt";
 -  var authorized=!qwrt||qwrtUnlocked;
 -  repartitionButton.disabled=busy||confirmInput.value!=="SBE1V1K_REPARTITION"||!authorized;
@@ -1173,7 +1528,7 @@
 +  else if(!fileReady())setState("预检固件","idle",selectedFileFormat==="pending"?"正在检查固件。":"请先选择已核对 SHA-256 的同版固件。");
 +  else if(!confirmInput.checked)setState("待确认","idle","请确认备份已完成。");
 +  else setState("就绪","success","请点击「安装 Web U-Boot」。");
-@@ -1139,3 +945,12 @@
+@@ -1139,3 +1025,12 @@
 -  chooseButton.disabled=value;
 -  confirmInput.disabled=value;
 -  layoutSelect.disabled=value;
@@ -1189,10 +1544,10 @@
 +  }
 +  chooseButton.disabled=fileInput.disabled=!canSelectFile();
 +  validateConfirmation();
-@@ -1143,2 +957,0 @@
+@@ -1143,2 +1037,0 @@
 -  restoreChooseButton.disabled=value;
 -  restoreConfirmInput.disabled=value;
-@@ -1146,5 +959,2 @@
+@@ -1146,5 +1039,2 @@
 -  for(var i=0;i<buttons.length;i++)buttons[i].disabled=value;
 -  uploadButton.disabled=value||!selectedFile||selectedFileFormat==="pending"||!!fileError();
 -  updateImageLayoutChoice();
@@ -1200,9 +1555,9 @@
 -    (layoutSelect.value==="qwrt"&&!qwrtUnlocked);
 +  for(var i=0;i<buttons.length;i++)buttons[i].disabled=value||blockedView(buttons[i].getAttribute("data-view"));
 +  uploadButton.disabled=busy||!canUpload();
-@@ -1153 +962,0 @@
+@@ -1153 +1042,0 @@
 -  updateRestoreControls();
-@@ -1162,45 +970,0 @@
+@@ -1162,45 +1050,0 @@
 -function restoreConfirmationToken(){
 -  var part=selectedPartition();
 -  return part?"SBE1V1K_RESTORE:"+part.id:"";
@@ -1248,30 +1603,30 @@
 -  updateRestoreControls();
 -}
 -
-@@ -1207,0 +972 @@
+@@ -1207,0 +1052 @@
 +  if(busy||activeView!=="backup")return;
-@@ -1209,2 +974,2 @@
+@@ -1209,2 +1054,2 @@
 -  backupButton.disabled=busy||!part;
 -  backupHelp.className="backup-help";
 +  backupButton.disabled=!part;
 +  backupHelp.className=partitionsLoaded?"backup-help":"backup-help error";
-@@ -1212,2 +977,3 @@
+@@ -1212,2 +1057,3 @@
 -    document.getElementById("target-value").textContent="Select a partition";
 -    document.getElementById("limit-value").textContent=partitionsLoaded?"Not selected":"Loading GPT";
 +    if(!partitionsLoaded)setState("不可用","error",backupHelp.textContent);
 +    document.getElementById("target-value").textContent="请选择分区";
 +    document.getElementById("limit-value").textContent=partitionsLoaded?"未选择":"正在读取分区表";
-@@ -1215,2 +981,2 @@
+@@ -1215,2 +1061,2 @@
 -      backupHelp.textContent="Choose one eMMC area or GPT partition.";
 -      setState("Idle","idle","Choose a partition to download.");
 +      backupHelp.textContent="请选择 eMMC 启动区或 GPT 分区。";
 +      setState("待操作","idle","请选择要下载的分区。");
-@@ -1218 +983,0 @@
+@@ -1218 +1063,0 @@
 -    updateRestoreControls();
-@@ -1224 +989 @@
+@@ -1224 +1069 @@
 -  backupHelp.textContent=(part.kind==="hardware"?"Hardware boot area; ":"Starts at LBA "+part.start+"; ")+part.blocks+" logical blocks.";
 +  backupHelp.textContent=(part.kind==="hardware"?"硬件启动区；":"起始 LBA："+part.start+"; ")+part.blocks+" 个逻辑块。";
-@@ -1226,2 +991,17 @@
+@@ -1226,2 +1071,17 @@
 -  setState("Ready","success","Partition is ready for a read-only download.");
 -  updateRestoreControls();
 +  setState("就绪","success","可以开始只读下载。");
@@ -1291,17 +1646,17 @@
 +      timer=setTimeout(function(){controller.abort();reject(new Error(url))},timeout);
 +    })]);
 +  }finally{clearTimeout(timer)}
-@@ -1232,3 +1012 @@
+@@ -1232,3 +1092 @@
 -    var response=await fetch("/partitions",{cache:"no-store"});
 -    if(!response.ok)throw new Error("partition request failed");
 -    var data=await response.json();
 +    var data=await readJSON("/partitions");
-@@ -1240 +1018 @@
+@@ -1240 +1098 @@
 -    placeholder.textContent=partitions.length?"Choose a partition":"No GPT partitions found";
 +    placeholder.textContent=partitions.length?"请选择分区":"未找到分区";
-@@ -1248,0 +1027 @@
+@@ -1248,0 +1107 @@
 +    partitionLayout=matchesRows(mainlineRows)?"mainline":matchesRows(largeRows)?"large":"";
-@@ -1254,10 +1033 @@
+@@ -1254,10 +1113 @@
 -    partitionsLoaded=false;
 -    partitionSelect.textContent="";
 -    var failed=document.createElement("option");
@@ -1313,7 +1668,7 @@
 -    backupHelp.className="backup-help error";
 -    if(activeView==="backup")setState("Unavailable","error","The eMMC partition table could not be loaded.");
 +    invalidatePartitions();
-@@ -1266,0 +1037,17 @@
+@@ -1266,0 +1117,17 @@
 +function invalidatePartitions(){
 +  partitionsLoaded=false;
 +  partitionLayout="";
@@ -1331,7 +1686,7 @@
 +  return firstInstall&&view!==(migrated?"firmware":"layout");
 +}
 +
-@@ -1268 +1055,11 @@
+@@ -1268 +1135,11 @@
 -  if(busy||!profiles[view])return;
 +  if(busy||blockedView(view)||!Object.prototype.hasOwnProperty.call(profiles,view))return;
 +  if(view==="layout"&&!firstInstall){
@@ -1344,32 +1699,32 @@
 +    clearSelection();
 +  }
 +  confirmInput.checked=false;
-@@ -1270 +1067 @@
+@@ -1270 +1147 @@
 -  var p=profile();
 +  var p=profiles[view];
-@@ -1273,0 +1071 @@
+@@ -1273,0 +1151 @@
 +    buttons[i].disabled=blockedView(buttons[i].getAttribute("data-view"));
-@@ -1289 +1087,4 @@
+@@ -1289 +1167,4 @@
 -  document.getElementById("upload-view").hidden=!upload;
 +  document.getElementById("upload-view").hidden=backup;
 +  chooseButton.hidden=migrated;
 +  document.getElementById("firmware-actions").hidden=!upload;
 +  document.getElementById("layout-options").hidden=!layout;
-@@ -1292 +1093,2 @@
+@@ -1292 +1173,2 @@
 -  document.getElementById("progress-section").hidden=backup&&!restoreInProgress;
 +  document.getElementById("progress-section").hidden=true;
 +  document.getElementById("facts").hidden=firstInstall;
-@@ -1294,0 +1097 @@
+@@ -1294,0 +1177 @@
 +  if(!backup)validateFile();
-@@ -1296,3 +1099,4 @@
+@@ -1296,3 +1179,4 @@
 -    fileHelp.textContent=p.help;
 -    document.getElementById("warning-copy").textContent=p.warning;
 -    document.getElementById("action-note").textContent=p.note;
 +    document.getElementById("warning-copy").textContent=(firstInstall?
 +      "先擦除，再接收固件，无法自动回滚。请保持供电和网线连接。":p.warning)+
-+      "网页未验证文件完整性，请核对 SHA-256 后再刷入。";
++      "CRC32 仅检查意外损坏，未验证固件来源。请核对发布的 SHA-256 后再刷入。";
 +    document.getElementById("action-note").textContent=firstInstall?"固件写入完成后设备将自动重启。":p.note;
-@@ -1300,6 +1104 @@
+@@ -1300,6 +1184 @@
 -    validateFile();
 -  }else if(layout){
 -    updateLayoutSelection();
@@ -1377,17 +1732,19 @@
 -    updateBackupSelection();
 -  }
 +  }else if(backup)updateBackupSelection();
-@@ -1314 +1113 @@
+@@ -1314 +1193 @@
 -    setState("Erasing","working","Target partitions are being erased. Do not disconnect power.");
 +    setState("擦除中","working","正在擦除目标分区，请勿断电。");
-@@ -1318,3 +1117,3 @@
+@@ -1318,3 +1197,5 @@
 -    setState("Writing","working",activeView==="layout"?
 -      (layoutSelect.value==="qwrt"?"Applying QWRT compatibility settings.":"Writing the new partition layout."):
 -      "Streaming image data directly to eMMC.");
 +    setState("写入中","working",activeView==="layout"?
 +      "正在安装 Web U-Boot，请勿断电。":
++      data.write_total&&data.write_done===data.write_total?
++      "固件已传输，正在等待 eMMC 回读校验结果，请勿断电。":
 +      "正在将固件写入 eMMC，请勿断电。");
-@@ -1329,9 +1128,5 @@
+@@ -1329,9 +1210,5 @@
 -function failRestore(label,message){
 -  operationFailed=true;
 -  restoreChunkActive=false;
@@ -1402,7 +1759,7 @@
 +function waitForResult(){
 +  clearTimeout(resultTimer);
 +  resultTimer=setTimeout(function(){unconfirmed("")},30000);
-@@ -1340,39 +1135,4 @@
+@@ -1340,39 +1217,4 @@
 -function sendRestoreChunk(){
 -  var part=selectedPartition();
 -  if(!restoreInProgress||restoreChunkActive||pollOutcome!==0||!part||!restoreFile)return;
@@ -1446,7 +1803,7 @@
 +  clearTimeout(resultTimer);
 +  if(pollTimer)clearInterval(pollTimer);
 +  pollTimer=null;
-@@ -1381,14 +1141,4 @@
+@@ -1381,14 +1223,4 @@
 -function restorePartition(){
 -  var part=selectedPartition();
 -  var token=restoreConfirmationToken();
@@ -1465,7 +1822,7 @@
 +  return (firstInstall?"如助手仍在运行，请点「完成」退出刷机助手。然后":"")+
 +    "将电脑改为自动获取 IP 和 DNS，访问 http://192.168.6.1/ 核对系统。";
 +}
-@@ -1396,17 +1146,4 @@
+@@ -1396,17 +1228,4 @@
 -  var xhr=new XMLHttpRequest();
 -  xhr.addEventListener("load",function(){
 -    if(requestRejected(xhr)){
@@ -1487,7 +1844,7 @@
 +  document.getElementById("view-title").textContent="固件写入完成";
 +  document.getElementById("view-copy").textContent="设备自动重启后，"+afterReboot();
 +  setState("已完成","success","固件写入完成，等待设备自动重启。请保持供电，不要手动重启。");
-@@ -1415,3 +1152,6 @@
+@@ -1415,3 +1234,6 @@
 -function stopPolling(){
 -  if(pollTimer)clearInterval(pollTimer);
 -  pollTimer=null;
@@ -1497,7 +1854,7 @@
 +  document.getElementById("view-copy").textContent="操作已锁定。请保留本页和错误提示，勿断电、拔线或重启。";
 +  stopPolling();
 +  setState(label,"error",message+"请保持供电，勿刷新或重复提交。");
-@@ -1420,8 +1160,5 @@
+@@ -1420,8 +1242,5 @@
 -function startCountdown(seconds){
 -  if(countdownStarted)return;
 -  countdownStarted=true;
@@ -1511,22 +1868,22 @@
 +  document.getElementById("view-title").textContent="写入结果未确认";
 +  if(uploadStarted)document.getElementById("view-copy").textContent=
 +    "请勿手动重启。若已观察到设备自动重启，"+afterReboot();
-@@ -1429,0 +1167 @@
+@@ -1429,0 +1249 @@
 +var readingStatus=false;
-@@ -1431 +1169,2 @@
+@@ -1431 +1251,2 @@
 -  if(epoch!==pollEpoch||pollOutcome!==0)return;
 +  if(epoch!==pollEpoch||pollOutcome!==0||readingStatus)return;
 +  readingStatus=true;
-@@ -1433,2 +1172 @@
+@@ -1433,2 +1254 @@
 -    var response=await fetch("/status",{cache:"no-store"});
 -    var data=await response.json();
 +    var data=await readJSON("/status");
-@@ -1436 +1174,3 @@
+@@ -1436 +1256,3 @@
 -    if(data.prepared){
 +    if(data.error){
 +      failOperation("失败","设备报告写入失败。");
 +    }else if(data.prepared===1&&activeView==="firmware"&&!uploadStarted){
-@@ -1438,7 +1178,2 @@
+@@ -1438,7 +1260,2 @@
 -      if(restoreInProgress){
 -        setState("Prepared","working","Target erase complete. Starting partition restore.");
 -        sendRestoreChunk();
@@ -1536,13 +1893,13 @@
 -      }
 +      setState("已擦除","working","目标分区已擦除，开始上传固件。");
 +      sendUpload();
-@@ -1445,0 +1181 @@
+@@ -1445,0 +1263 @@
 +      if(data.done>lastDone){lastDone=data.done;waitForResult()}
-@@ -1447 +1183,2 @@
+@@ -1447 +1265,2 @@
 -    }else if(data.ok){
 +    }else if(data.ok===1&&(activeView==="layout"?data.reboot===0:uploadStarted&&data.reboot===1)){
 +      // Only a completed firmware write requests a reboot. Do not reuse the other step's result.
-@@ -1450,11 +1186,0 @@
+@@ -1450,11 +1268,0 @@
 -      if(restoreInProgress){
 -        restoreInProgress=false;
 -        restoreChunkActive=false;
@@ -1554,7 +1911,7 @@
 -        setBusy(false);
 -        return;
 -      }
-@@ -1464,21 +1190,8 @@
+@@ -1464,21 +1272,8 @@
 -      if(data.reboot)startCountdown(3);
 -      else{
 -        if(activeView==="layout"){
@@ -1584,7 +1941,7 @@
 +        await refreshAbout();
 +        profiles.firmware.eyebrow="首次安装 · 第 2 步，共 2 步";
 +        profiles.firmware.copy="Web U-Boot 已安装。刷完固件前请勿断电或手动重启。";
-@@ -1486 +1199,6 @@
+@@ -1486 +1281,6 @@
 -      }
 +        setView("firmware");
 +        location.replace("#firmware");
@@ -1592,7 +1949,7 @@
 +      }else finishFirmware();
 +    }else if(data.ok||!uploadStarted){
 +      setState("等待设备","working","正在等待本次操作的确认，请勿断电、刷新或重复提交。");
-@@ -1488 +1206,6 @@
+@@ -1488 +1288,6 @@
 -  }catch(error){}
 +  }catch(error){
 +    if(epoch===pollEpoch&&pollOutcome===0)
@@ -1600,40 +1957,40 @@
 +  }finally{
 +    readingStatus=false;
 +  }
-@@ -1495 +1218,2 @@
+@@ -1495 +1300,2 @@
 -  setTimeout(function(){pollStatus(epoch)},100);
 +  waitForResult();
 +  pollStatus(epoch);
-@@ -1499 +1223 @@
+@@ -1499 +1305 @@
 -  if(uploadStarted||pollOutcome!==0)return;
 +  if(!busy||!canUpload()||uploadStarted||pollOutcome!==0)return;
-@@ -1500,0 +1225 @@
+@@ -1500,0 +1307 @@
 +  waitForResult();
-@@ -1502 +1227 @@
+@@ -1502 +1309 @@
 -  var xhr=new XMLHttpRequest();
 +  var xhr=new XMLHttpRequest(),sent=0;
-@@ -1504 +1229,3 @@
+@@ -1504 +1311,3 @@
 -    if(!event.lengthComputable||event.total<=0)return;
 +    if(pollOutcome!==0||!event.lengthComputable||event.total<=0||event.loaded<=sent)return;
 +    sent=event.loaded;
 +    waitForResult();
-@@ -1508 +1235 @@
+@@ -1508 +1317 @@
 -    if(!complete)setState("Streaming","working","Writing upload data directly to eMMC.");
 +    if(!complete)setState("传输中","working","正在上传固件，请勿断电或拔线。");
-@@ -1510,0 +1238 @@
+@@ -1510,0 +1320 @@
 +    if(pollOutcome!==0)return;
-@@ -1512,5 +1240 @@
+@@ -1512,5 +1322 @@
 -      operationFailed=true;
 -      pollOutcome=-1;
 -      stopPolling();
 -      setState("Rejected","error","The server rejected the operation. Review the serial console.");
 -      setBusy(false);
 +      failOperation("已拒绝","设备拒绝写入固件。");
-@@ -1520 +1244,2 @@
+@@ -1520 +1326,2 @@
 -    setState("Finalizing","working","Upload complete. Waiting for the recovery status.");
 +    waitForResult();
 +    setState("等待结果","working","上传完成，等待设备确认写入结果。");
-@@ -1524,5 +1249,3 @@
+@@ -1524,5 +1331,3 @@
 -    operationFailed=true;
 -    pollOutcome=-1;
 -    stopPolling();
@@ -1642,10 +1999,10 @@
 +    if(pollOutcome!==0)return;
 +    setState("等待结果","working","上传连接中断，正在核实写入结果。请勿断电或重复提交。");
 +    pollStatus(pollEpoch);
-@@ -1530 +1253 @@
+@@ -1530 +1335 @@
 -  xhr.open("POST","/upload/"+activeView+"?format="+selectedUploadFormat+selectedProfileQuery(),true);
 +  xhr.open("POST","/upload/firmware?format=tar"+selectedProfileQuery(),true);
-@@ -1535,9 +1258,2 @@
+@@ -1535,9 +1340,2 @@
 -function upload(){
 -  if(!selectedFile||fileError()||activeView==="layout")return;
 -  selectedUploadFormat=activeView==="firmware"&&selectedFileFormat==="tar"?"tar":"raw";
@@ -1657,45 +2014,45 @@
 -  }
 +function submitAction(url,body,action){
 +  if(busy)return;
-@@ -1545,2 +1261,3 @@
+@@ -1545,2 +1343,3 @@
 -  resetProgress("Preparing destructive upload.");
 -  pollEpoch++;
 +  resetProgress();
 +  setState("准备中","working","正在请求"+action+"，请勿断电。");
 +  var epoch=++pollEpoch;
-@@ -1548,2 +1265,2 @@
+@@ -1548,2 +1347,2 @@
 -  setState("Preparing","working","Requesting a complete target erase before upload.");
 -
 +  lastDone=0;
 +  waitForResult();
-@@ -1551,0 +1269 @@
+@@ -1551,0 +1351 @@
 +    if(epoch!==pollEpoch||pollOutcome!==0||pollTimer)return;
-@@ -1553,5 +1271 @@
+@@ -1553,5 +1353 @@
 -      operationFailed=true;
 -      pollOutcome=-1;
 -      stopPolling();
 -      setState("Rejected","error","The server rejected the erase request. Review the serial console.");
 -      setBusy(false);
 +      failOperation("已拒绝","设备拒绝"+action+"。");
-@@ -1560 +1274 @@
+@@ -1560 +1356 @@
 -    setState("Erasing","working","Target partitions are being erased. Do not disconnect power.");
 +    setState("等待结果","working",action+"请求已提交，等待设备确认。");
-@@ -1562 +1275,0 @@
+@@ -1562 +1357,0 @@
 -    pollStatus(pollEpoch);
-@@ -1565,5 +1278 @@
+@@ -1565,5 +1360 @@
 -    operationFailed=true;
 -    pollOutcome=-1;
 -    stopPolling();
 -    setState("Network error","error","The erase request was interrupted before streaming began.");
 -    setBusy(false);
 +    if(epoch===pollEpoch&&pollOutcome===0&&!pollTimer)unconfirmed(action+"请求中断。");
-@@ -1571 +1280 @@
+@@ -1571 +1362 @@
 -  xhr.open("POST","/action/prepare/"+activeView+"?format="+selectedUploadFormat+selectedProfileQuery(),true);
 +  xhr.open("POST",url,true);
-@@ -1573 +1282 @@
+@@ -1573 +1364 @@
 -  xhr.send(String(selectedFile.size));
 +  xhr.send(body);
-@@ -1576,7 +1285,4 @@
+@@ -1576,7 +1367,4 @@
 -function repartition(){
 -  if(repartitionButton.disabled||busy)return;
 -  setBusy(true);
@@ -1707,7 +2064,7 @@
 +  if(!canUpload())return;
 +  submitAction("/action/prepare/firmware?format=tar"+selectedProfileQuery(),String(selectedFile.size),"擦除目标分区");
 +}
-@@ -1584,24 +1290,4 @@
+@@ -1584,24 +1372,4 @@
 -  var xhr=new XMLHttpRequest();
 -  xhr.addEventListener("load",function(){
 -    if(xhr.status<200||xhr.status>=300){
@@ -1736,17 +2093,17 @@
 +  if(!canMigrate())return;
 +  installTarget=layoutSelect.value;
 +  submitAction("/action/repartition?layout="+installTarget,"SBE1V1K_REPARTITION","安装引导");
-@@ -1619,2 +1305,2 @@
+@@ -1619,2 +1387,2 @@
 -  setState("Downloading","working","The raw partition stream has started. Keep this recovery page open.");
 -  backupHelp.textContent="Streaming "+(part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name)+" to the browser.";
 +  setState("已请求","working","已请求下载分区，请保持页面打开。");
 +  backupHelp.textContent="已请求下载 "+(part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name)+"，请在浏览器中确认下载完成后再继续。";
-@@ -1632,2 +1318,2 @@
+@@ -1632,2 +1400,2 @@
 -  setState("Downloading","working","The full eMMC partition archive has started.");
 -  backupHelp.textContent="Streaming boot0, boot1 and all GPT partitions to one tar archive.";
 +  setState("已请求","working","已请求下载全部分区。");
 +  backupHelp.textContent="已请求全部分区的 tar 归档，请在浏览器中确认下载完成后再继续。";
-@@ -1636,0 +1323,10 @@
+@@ -1636,0 +1405,10 @@
 +var directInstall=location.hash==="#layout";
 +returnButton.addEventListener("click",function(){
 +  if(busy||pollEpoch||activeView!=="layout"||(directInstall&&activeLayout!=="large"))return;
@@ -1757,7 +2114,7 @@
 +  setView("firmware");
 +  location.replace("#firmware");
 +});
-@@ -1643,6 +1339,2 @@
+@@ -1643,6 +1421,2 @@
 -chooseButton.addEventListener("click",function(){if(!busy)fileInput.click()});
 -fileInput.addEventListener("change",function(){selectedFile=this.files[0]||null;inspectSelectedFile()});
 -document.getElementById("image-layout-select").addEventListener("change",function(){
@@ -1766,23 +2123,23 @@
 -});
 +chooseButton.addEventListener("click",function(){if(canSelectFile())fileInput.click()});
 +fileInput.addEventListener("change",function(){return inspectSelectedFile(this.files[0]||null)});
-@@ -1652 +1344 @@
+@@ -1652 +1426 @@
 -  if(!busy&&activeView!=="layout"&&activeView!=="backup")filePicker.classList.add("dragover");
 +  if(canSelectFile())filePicker.classList.add("dragover");
-@@ -1658 +1350 @@
+@@ -1658 +1432 @@
 -  if(busy||activeView==="layout"||activeView==="backup")return;
 +  if(!canSelectFile())return;
-@@ -1660 +1352 @@
+@@ -1660 +1434 @@
 -  if(files&&files[0]){selectedFile=files[0];inspectSelectedFile()}
 +  if(files&&files[0])inspectSelectedFile(files[0]);
-@@ -1663 +1355 @@
+@@ -1663 +1437 @@
 -confirmInput.addEventListener("input",validateConfirmation);
 +confirmInput.addEventListener("change",validateConfirmation);
-@@ -1665,2 +1357 @@
+@@ -1665,2 +1439 @@
 -layoutSelect.addEventListener("change",updateLayoutSelection);
 -partitionSelect.addEventListener("change",function(){clearRestoreFile();updateBackupSelection()});
 +partitionSelect.addEventListener("change",updateBackupSelection);
-@@ -1669,17 +1359,0 @@
+@@ -1669,17 +1441,0 @@
 -restoreChooseButton.addEventListener("click",function(){if(!busy)restoreFileInput.click()});
 -restoreFileInput.addEventListener("change",function(){restoreFile=this.files[0]||null;restoreConfirmInput.value="";updateRestoreControls()});
 -restoreConfirmInput.addEventListener("input",updateRestoreControls);
@@ -1800,11 +2157,11 @@
 -  var files=event.dataTransfer&&event.dataTransfer.files;
 -  if(files&&files[0]){restoreFile=files[0];restoreFileInput.value="";restoreConfirmInput.value="";updateRestoreControls()}
 -});
-@@ -1687 +1361,2 @@
+@@ -1687 +1443,2 @@
 -  if(!busy)return;
 +  if(!busy&&!migrated)return;
 +  if(uploadStarted&&pollOutcome===1)return;
-@@ -1696,2 +1371,6 @@
+@@ -1696,2 +1453,6 @@
 -var aboutInitialized=false;
 -async function refreshAbout(initial){
 +var readingAbout=null;
@@ -1813,7 +2170,7 @@
 +  if(readingAbout===epoch)return;
 +  readingAbout=epoch;
 +  var data=null;
-@@ -1699,4 +1378,7 @@
+@@ -1699,4 +1460,7 @@
 -    var response=await fetch("/about",{cache:"no-store"});
 -    var data=await response.json();
 -    if(!data||!data.u_boot)return;
@@ -1825,7 +2182,7 @@
 +  if(epoch!==pollEpoch)return;
 +  readingAbout=null;
 +  if(data&&data.u_boot){
-@@ -1705,7 +1387,6 @@
+@@ -1705,7 +1469,6 @@
 -    configureActiveLayout(data.layout,Number(data.kernel_pad),Number(data.firmware_max),Boolean(data.firmware_locked),Boolean(data.qwrt_unlocked));
 -    if((initial||(!wasUnlocked&&qwrtUnlocked&&data.layout==="qwrt"))&&
 -       layoutProfiles[data.layout]&&
@@ -1839,7 +2196,7 @@
 +    if(partitionsLoaded&&partitionLayout)invalidatePartitions();
 +  }
 +  configureActiveLayout(data);
-@@ -1716,5 +1397,8 @@
+@@ -1716,5 +1479,8 @@
 -  setView(profiles[requested]?requested:"firmware");
 -  loadPartitions();
 -  await refreshAbout(true);
@@ -1853,7 +2210,7 @@
 +  setView(Object.prototype.hasOwnProperty.call(profiles,requested)?requested:"firmware");
 +  await refreshAbout();
 +  setInterval(function(){if(!busy)return refreshAbout()},1000);
-@@ -1724 +1408 @@
+@@ -1724 +1490 @@
 -</html>
 +</html>
 \ No newline at end of file

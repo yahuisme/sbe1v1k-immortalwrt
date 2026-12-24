@@ -242,7 +242,7 @@
          </Viewbox>
         </StackPanel>
        </Grid>
-       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">记下原设置，手动配置 IPv4，网关和 DNS 留空。</TextBlock>
+       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">手动设置时，网关和 DNS 留空。也可临时配置使用 DHCP 的专用网卡。</TextBlock>
       </StackPanel>
      </Border>
      <Grid>
@@ -290,6 +290,7 @@
       </ComboBox>
       <Button Grid.Column="1" Margin="8,0,0,0" Click="Refresh">刷新</Button>
      </Grid>
+     <Button x:Name="Configure" Click="ConfigureLink" Style="{StaticResource Plain}" Visibility="Collapsed">临时配置此网卡</Button>
      <TextBlock x:Name="NetworkHint" Style="{StaticResource Note}" TextAlignment="Left" FontSize="14"
                 Margin="2,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
      <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
@@ -307,7 +308,7 @@
       <Path Stroke="White" StrokeThickness="3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
             Data="M58,49 V68 M49,59 L58,68 67,59 M47,75 H69"/>
      </Canvas>
-     <TextBlock Style="{StaticResource TitleText}">选择备份目录</TextBlock>
+     <TextBlock Style="{StaticResource TitleText}">安装准备</TextBlock>
      <TextBlock Style="{StaticResource Note}">本地固定磁盘 · 不同步 · 至少 256 MiB</TextBlock>
      <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="12,6,4,6" Margin="0,24,0,16">
       <DockPanel>
@@ -318,21 +319,30 @@
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock Style="{StaticResource Note}">仅备份关键分区，无法完整还原。请勿公开。</TextBlock>
+     <TextBlock Style="{StaticResource Note}">默认备份关键分区，含 p40。不能整机还原，请勿公开。</TextBlock>
+     <CheckBox x:Name="FullBackup" Margin="0,16,0,0" HorizontalContentAlignment="Stretch">
+      <TextBlock TextWrapping="Wrap">备份所有分区（预留 9 GiB，耗时较长）</TextBlock>
+     </CheckBox>
+     <StackPanel x:Name="InstallOptions" Margin="0,12,0,0">
+      <CheckBox x:Name="UseWeb" HorizontalContentAlignment="Stretch">
+       <TextBlock TextWrapping="Wrap">改用网页手动安装</TextBlock>
+      </CheckBox>
+      <TextBlock Style="{StaticResource Note}">自动安装会先核验同版固件，备份后再确认写入。</TextBlock>
+     </StackPanel>
      <TextBlock x:Name="BootHint" Style="{StaticResource Note}">引导前请断开路由器电源。</TextBlock>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
      <Button x:Name="Resume" Click="Run" Style="{StaticResource Plain}" IsEnabled="False">仅备份（已在恢复页）</Button>
     </StackPanel>
     <StackPanel x:Name="Session" Visibility="Collapsed">
      <Grid Width="96" Height="96" HorizontalAlignment="Center">
-      <Ellipse Fill="#EAF4FF"/>
+      <Ellipse x:Name="Halo" Fill="#EAF4FF"/>
       <Path x:Name="Symbol" Stroke="{StaticResource Accent}" StrokeThickness="4" StrokeLineJoin="Round"
             StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
      </Grid>
      <TextBlock x:Name="Status" Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive"/>
      <TextBlock x:Name="Cue" Style="{StaticResource Note}" FontSize="16" AutomationProperties.LiveSetting="Polite"/>
      <ProgressBar x:Name="Activity" Width="210" Height="4" Margin="0,28,0,8" BorderThickness="0"
-                  Foreground="{StaticResource Accent}" Background="#E5E5EA" AutomationProperties.Name="备份进度">
+                  Foreground="{StaticResource Accent}" Background="#E5E5EA" AutomationProperties.Name="操作进度">
       <ProgressBar.Style>
        <Style TargetType="ProgressBar">
         <Style.Triggers>
@@ -346,6 +356,13 @@
       <Border x:Name="InstallHint" Background="{StaticResource Soft}" CornerRadius="14" Padding="16" Margin="0,16,0,0">
        <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">仅限原厂机。安装至自动重启期间，勿退出助手、断电或拔线。</TextBlock>
       </Border>
+      <StackPanel x:Name="Automatic" Visibility="Collapsed" Margin="0,12,0,0">
+       <TextBlock x:Name="CheckedFile" Style="{StaticResource Note}" TextWrapping="Wrap" FontSize="13"/>
+       <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True" Margin="0,16,0,8">默认（mainline）</RadioButton>
+       <RadioButton x:Name="Expanded" GroupName="Layout" Margin="0,0,0,8">大分区（large）</RadioButton>
+       <TextBlock x:Name="Impact" TextWrapping="Wrap" Foreground="#944600" FontSize="14"/>
+       <Button x:Name="Write" Click="InstallNow" Style="{StaticResource Primary}">安装引导并刷入固件</Button>
+      </StackPanel>
       <Button x:Name="Open" Click="OpenPage" Style="{StaticResource Primary}" Visibility="Collapsed" IsEnabled="False">继续首次安装</Button>
       <Button x:Name="ShowBackup" Style="{StaticResource Plain}" Click="OpenBackup" Margin="0,8,0,0">打开备份文件夹</Button>
      </StackPanel>

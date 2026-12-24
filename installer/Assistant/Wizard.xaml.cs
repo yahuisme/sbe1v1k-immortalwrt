@@ -18,16 +18,28 @@ public partial class Wizard : Window
     bool closeAfterStop;
     bool browserOpened;
     bool holdingReset;
+    bool installing, attempted, uploaded, completed;
+    byte[]? firmware;
+    string imageName = "";
 
     readonly Func<Link, bool, string?> networkError;
     NetworkInterface[]? refreshing;
 
-    public Wizard() : this(null) { }
+    public Wizard() : this(null)
+    {
+        Loaded += (_, _) =>
+        {
+            if (Adapters.SelectedItem is Link link && !CheckNetwork(link) && AdapterLease.CanConfigure(link))
+                Configure.Visibility = Visibility.Visible;
+        };
+    }
 
     internal Wizard(Func<Link, bool, string?>? check)
     {
         networkError = check ?? Inspect;
         InitializeComponent();
+        Standard.Checked += (_, _) => UpdateImpact();
+        Expanded.Checked += (_, _) => UpdateImpact();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         Step(1);
@@ -56,8 +68,8 @@ public partial class Wizard : Window
 
     void Step(int number, bool backupOnly = false)
     {
-        string[] labels = ["连接设备", "备份目录", backupOnly ? "备份分区" : "引导与备份",
-            backupOnly ? "备份完成" : "网页安装"];
+        string[] labels = ["连接设备", "安装准备", backupOnly ? "备份分区" : "引导与备份",
+            backupOnly ? "备份完成" : "首次安装"];
         Steps.ItemsSource = labels.Select((label, i) =>
             new Stage(i + 1, label, i + 1 == number, i + 1 < number)).ToArray();
         // Keep the browser dedicated to recovery during a session.
@@ -115,13 +127,19 @@ public partial class Wizard : Window
         Adapters.ItemsSource = links;
         var eligible = links.Where(link => networkError(link, true) == null).Take(2).ToArray();
         if (eligible.Length == 1) Adapters.SelectedItem = eligible[0];
+        else if (links.Length == 1) Adapters.SelectedItem = links[0];
     }
 
     void AdapterChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         Confirmed.IsChecked = false;
         Notify("");
-        if (Adapters.SelectedItem is Link link) CheckNetwork(link);
+        Configure.Visibility = Visibility.Collapsed;
+        if (Adapters.SelectedItem is Link link)
+        {
+            if (!CheckNetwork(link) && temporary == null && IsVisible && AdapterLease.CanConfigure(link))
+                Configure.Visibility = Visibility.Visible;
+        }
         else
         {
             NetworkHint.Visibility = Visibility.Collapsed;
@@ -137,7 +155,7 @@ public partial class Wizard : Window
 
     bool CheckNetwork(Link link, bool allowDown = true)
     {
-        string? error = networkError(link, allowDown);
+        string? error = temporary != null && link != temporary.Adapter ? "请使用本次临时配置的网卡。" : networkError(link, allowDown);
         NetworkResult(error);
         return error == null;
     }
@@ -208,7 +226,7 @@ public partial class Wizard : Window
 
     void PreferBackup(bool retry)
     {
-        BootHint.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
+        InstallOptions.Visibility = BootHint.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
         Resume.Style = (Style)FindResource(retry ? "Primary" : "Plain");
     }
 
@@ -220,26 +238,33 @@ public partial class Wizard : Window
     void Present(string icon, string title, string hint)
     {
         Viewport.ScrollToTop();
+        Symbol.RenderTransform = Transform.Identity;
+        Symbol.Stroke = (Brush)FindResource("Accent");
+        Halo.Fill = Brushes.AliceBlue;
         Symbol.Data = Geometry.Parse(icon);
         Status.Text = title;
         Cue.Text = hint;
     }
 
+    void Gesture(bool hold)
+    {
+        Symbol.Stroke = hold ? Brushes.DarkOrange : Brushes.SeaGreen;
+        Halo.Fill = hold ? Brushes.OldLace : Brushes.Honeydew;
+        if (!SystemParameters.ClientAreaAnimation || !IsVisible) return;
+        var motion = new TranslateTransform();
+        Symbol.RenderTransform = motion;
+        motion.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(0, hold ? 7 : -7, TimeSpan.FromMilliseconds(560))
+                { AutoReverse = true, RepeatBehavior = hold ? RepeatBehavior.Forever : new RepeatBehavior(3) });
+    }
+
     void Prompt(Tftp.Cue step) => Dispatcher.Invoke(() =>
     {
-        holdingReset = step != Tftp.Cue.FirstImage;
-        switch (step)
-        {
-            case Tftp.Cue.Ready:
-                Present(Power, "按住 Reset，接通电源", "等提示再松开。");
-                break;
-            case Tftp.Cue.FirstImage:
-                Present(Release, "松开 Reset", "准备再次按下。");
-                break;
-            case Tftp.Cue.SecondImage:
-                Present(Press, "立即再次按住 Reset", "等提示再松开。");
-                break;
-        }
+        holdingReset = true;
+        Present(Press, step == Tftp.Cue.Ready ? "按住 Reset，接通电源" : "保持按住 Reset",
+            "不要松手，等待屏幕提示。");
+        Gesture(true);
+        ProgressLabel.Text = step == Tftp.Cue.Ready ? "等待设备…" : "正在传送引导文件…";
     });
 
     void WaitingForPage(bool linked) => Dispatcher.Invoke(() =>
@@ -251,7 +276,13 @@ public partial class Wizard : Window
     {
         holdingReset = false;
         ProgressLabel.Text = "";
-        Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset，正在备份", "请保持连接。");
+        Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset", "已识别恢复页，正在备份。请保持连接。");
+        if (!resume)
+        {
+            Gesture(false);
+            // Visual cue is unconditional. Use only the user's Windows notification setting.
+            if (IsVisible) try { System.Media.SystemSounds.Asterisk.Play(); } catch (Exception) { }
+        }
     });
 
     void BackupProgress(int count, int total) => Dispatcher.Invoke(() =>
@@ -266,6 +297,10 @@ public partial class Wizard : Window
     void BeginSession(bool resume)
     {
         browserOpened = holdingReset = false;
+        attempted = installing = uploaded = completed = false;
+        firmware = null;
+        Standard.IsChecked = true;
+        Automatic.Visibility = Visibility.Collapsed;
         Fallback.IsExpanded = false;
         Manual.Visibility = Visibility.Collapsed;
         InstallAddress.Clear();
@@ -290,13 +325,21 @@ public partial class Wizard : Window
     {
         backup = saved;
         Step(4, backupOnly);
-        Present(Check, "备份已完成", backupOnly ? Restore : "关键分区已核验。");
+        Present(Check, "备份已完成", backupOnly ? Restore : "请松开 Reset。分区备份已核验。");
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
         Handoff.Visibility = Visibility.Visible;
         Open.Visibility = InstallHint.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
         Open.IsEnabled = !backupOnly;
+        if (!backupOnly && firmware != null)
+        {
+            Open.IsEnabled = false;
+            Open.Visibility = Visibility.Collapsed;
+            Automatic.Visibility = Visibility.Visible;
+            CheckedFile.Text = $"SBE1V1K · SHA-256 已核对\n{imageName}";
+            UpdateImpact();
+        }
         Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;
         if (backupOnly) Stop.Content = "完成";
     }
@@ -309,7 +352,7 @@ public partial class Wizard : Window
         current = link;
         done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Verified(saved, resume);
-        Log("已核对 28 个关键分区的长度和 SHA-256。");
+        Log($"已核对 {saved.Manifest.Count(row => row.FileName.EndsWith(".img"))} 个分区的长度和 SHA-256。");
         return done.Task;
     }
 
@@ -337,6 +380,15 @@ public partial class Wizard : Window
             return;
         }
         string target = Output.Text;
+        bool full = FullBackup.IsChecked == true;
+        string? path = null;
+        if (!resume && UseWeb.IsChecked != true)
+        {
+            var picker = new OpenFileDialog { Filter = "SBE1V1K 固件|*.bin", Title = "选择同版 sysupgrade.bin" };
+            if (picker.ShowDialog(this) != true) return;
+            path = picker.FileName;
+            imageName = Path.GetFileName(path);
+        }
         using var cts = active = new CancellationTokenSource();
         var token = cts.Token;
         BeginSession(resume);
@@ -346,11 +398,17 @@ public partial class Wizard : Window
         {
             var saved = await Task.Run(async () =>
             {
-                Recovery.CheckFolder(target);
+                if (full) Recovery.CheckFolder(target, 9L << 30);
+                else Recovery.CheckFolder(target);
                 checkingFolder = false;
                 token.ThrowIfCancellationRequested();
                 if (!resume)
                 {
+                    if (path != null)
+                    {
+                        firmware = Images.Firmware(path);
+                        Log("同版固件校验通过：" + imageName);
+                    }
                     var (first, second) = Images.Load(AppContext.BaseDirectory);
                     Log("引导文件已核验。正在检查网卡…");
                     link.Check(allowDown: true);
@@ -365,7 +423,7 @@ public partial class Wizard : Window
                 {
                     atPage = true;
                     PageReady(resume);
-                }, BackupProgress, token);
+                }, BackupProgress, token, full);
             }, token);
             await Published(link, saved, resume);
         }
@@ -388,6 +446,7 @@ public partial class Wizard : Window
         }
         finally
         {
+            firmware = null;
             active = null;
             current = null;
             backup = null;
@@ -478,6 +537,8 @@ public partial class Wizard : Window
 
     bool RequestStop()
     {
+        if (installing || changingAddress) return false;
+        if (attempted && !ConfirmReboot()) return false;
         if (done != null && browserOpened && MessageBox.Show(this,
             "仅以下情况可退出：\n" +
             "• 「固件写入完成」且设备已自动重启。\n" +
@@ -496,10 +557,21 @@ public partial class Wizard : Window
         if (done != null) Close();
         else RequestStop();
     }
-    void OnClosing(object? sender, CancelEventArgs e)
+    async void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (active == null) return;
+        if (changingAddress || installing) { e.Cancel = true; return; }
+        if (active != null)
+        {
+            e.Cancel = true;
+            closeAfterStop = RequestStop();
+            return;
+        }
+        if (temporary == null) return;
         e.Cancel = true;
-        closeAfterStop = RequestStop();
+        var lease = temporary;
+        temporary = null;
+        await FinishAddress(lease);
+        await System.Windows.Threading.Dispatcher.Yield();
+        Close();
     }
 }

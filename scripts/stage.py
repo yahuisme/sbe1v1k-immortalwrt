@@ -52,6 +52,20 @@ def stage(inputs, output, image_sha, zip_sha, boot_sha):
         (output / 'recovery.html').write_bytes(z.read('licenses/index.html'))
     for path in (image, archive):
         shutil.copyfile(path, output / path.name)
+    # Keep the two native builds parallel. Pin the validated image inside the
+    # release ZIP only after checking the original Windows artifact and seal.
+    final = output / ASSISTANT
+    with final.open('rb') as stream:
+        if boot_bundle.digest(stream) != zip_sha:
+            raise ValueError('Assistant staging copy changed')
+    pin = (image_sha + '\n').encode('ascii')
+    with ZipFile(final, 'a') as z:
+        z.writestr('boot/firmware.sha256', pin)
+    with ZipFile(final) as z:
+        if z.read('boot/firmware.sha256') != pin or z.testzip() is not None:
+            raise ValueError('Invalid release assistant')
+    with final.open('rb') as stream:
+        zip_sha = boot_bundle.digest(stream)
     (output / 'SHA256SUMS').write_text(f'{image_sha}  {IMAGE}\n{zip_sha}  {ASSISTANT}\n')
     entries = collect(output)
     digests = {e['name']: e['digest'] for e in entries}

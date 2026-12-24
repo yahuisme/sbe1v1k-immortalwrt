@@ -16,8 +16,8 @@ public partial class Wizard
         void CheckSteps(int current, bool backupOnly = false)
         {
             var steps = Steps.Items.Cast<Stage>().ToArray();
-            string[] labels = ["连接设备", "备份目录", backupOnly ? "备份分区" : "引导与备份",
-                backupOnly ? "备份完成" : "网页安装"];
+            string[] labels = ["连接设备", "安装准备", backupOnly ? "备份分区" : "引导与备份",
+                backupOnly ? "备份完成" : "首次安装"];
             if (steps.Length != labels.Length || Repository.IsEnabled != (current < 3))
                 throw new InvalidOperationException("Wrong wizard route");
             for (int i = 0; i < steps.Length; i++)
@@ -85,27 +85,27 @@ public partial class Wizard
             throw new InvalidOperationException("Unsafe retry");
         BeginSession(false);
         foreach (var (cue, expected) in new[] { (Tftp.Cue.Ready, "按住 Reset，接通电源"),
-                     (Tftp.Cue.FirstImage, "松开 Reset"), (Tftp.Cue.SecondImage, "立即再次按住 Reset") })
+                     (Tftp.Cue.FirstImage, "保持按住 Reset"), (Tftp.Cue.SecondImage, "保持按住 Reset") })
         {
             Prompt(cue);
             LayoutPage();
-            if (Status.Text != expected || Open.IsEnabled || holdingReset != (cue != Tftp.Cue.FirstImage))
+            if (Status.Text != expected || Open.IsEnabled || !holdingReset || Symbol.Stroke != System.Windows.Media.Brushes.DarkOrange)
                 throw new InvalidOperationException("Wrong Reset cue");
         }
         WaitingForPage(false);
-        if (Status.Text != "立即再次按住 Reset" || !ProgressLabel.Text.Contains("链路"))
+        if (Status.Text != "保持按住 Reset" || !ProgressLabel.Text.Contains("链路"))
             throw new InvalidOperationException("Lost hold cue");
         WaitingForPage(true);
-        if (Status.Text != "立即再次按住 Reset" || !ProgressLabel.Text.Contains("识别"))
+        if (Status.Text != "保持按住 Reset" || !ProgressLabel.Text.Contains("识别"))
             throw new InvalidOperationException("Early release");
         PageReady(false);
-        if (holdingReset || Status.Text != "松开 Reset，正在备份" || ProgressLabel.Text != "")
+        if (Symbol.Stroke != System.Windows.Media.Brushes.SeaGreen || holdingReset || Status.Text != "松开 Reset" || ProgressLabel.Text != "")
             throw new InvalidOperationException("Missing release");
-        BackupProgress(1, 28);
+        BackupProgress(1, 29);
         LayoutPage();
-        if (Activity.IsIndeterminate || Activity.Value != 1 || Activity.Maximum != 28)
+        if (Activity.IsIndeterminate || Activity.Value != 1 || Activity.Maximum != 29)
             throw new InvalidOperationException("Missing partition progress");
-        BackupProgress(28, 28);
+        BackupProgress(29, 29);
         if (Open.IsEnabled || !Activity.IsIndeterminate) throw new InvalidOperationException("Unverified backup");
         CheckSteps(3);
         if (Handoff.Visibility != Visibility.Collapsed || backup != null)
@@ -114,6 +114,25 @@ public partial class Wizard
         // Use a real pinned file for the UI gate; the full backup is exercised in SelfTest.
         var saved = new Recovery.Backup(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"),
             [(Images.First, BootPins.FirstSize, BootPins.FirstSha)]);
+        firmware = [1];
+        imageName = "immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin";
+        var automatic = Published(valid, saved, false);
+        LayoutPage();
+        if (Automatic.Visibility != Visibility.Visible || Open.IsEnabled || Open.Visibility == Visibility.Visible ||
+            Standard.IsChecked != true || !CheckedFile.Text.Contains(imageName) || !Impact.Text.Contains("40") ||
+            await PrepareHandoff()) throw new InvalidOperationException("Automatic and browser routes overlap");
+        Expanded.IsChecked = true;
+        if (!Impact.Text.Contains("27")) throw new InvalidOperationException("Missing destructive warning");
+        installing = true;
+        if (RequestStop() || automatic.IsCompleted) throw new InvalidOperationException("Stopped a write");
+        ReportInstall(Recovery.Phase.Boot);
+        if (!attempted || uploaded) throw new InvalidOperationException("Migration is not an upload");
+        ReportInstall(Recovery.Phase.Upload);
+        if (!uploaded) throw new InvalidOperationException("Missed upload");
+        done = null;
+        BeginSession(false);
+        if (attempted || installing || uploaded || firmware != null || Standard.IsChecked != true ||
+            Automatic.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Stale install");
         var pending = Published(valid, saved, false);
         LayoutPage();
         CheckSteps(4);

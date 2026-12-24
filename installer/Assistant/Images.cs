@@ -1,4 +1,5 @@
 using System.IO;
+using System.Formats.Tar;
 using System.Security.Cryptography;
 
 namespace Assistant;
@@ -19,6 +20,51 @@ internal static class Images
         };
         if (!SHA256.HashData(data).AsSpan().SequenceEqual(Convert.FromHexString(expected)))
             throw new InvalidDataException(name + " SHA-256 不符，请重新解压校验通过的助手 ZIP。");
+    }
+
+    internal static void VerifyFirmware(byte[] bytes, string pin)
+    {
+        if (pin.Length != 64 || !string.Equals(pin, Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("固件 SHA-256 不符。请使用同一版的助手和固件。");
+    }
+
+    // Retain the exact checked bytes. The picker path is never reopened for the upload.
+    public static byte[] Firmware(string path, string? directory = null)
+    {
+        string pin = Path.Combine(directory ?? AppContext.BaseDirectory, "boot", "firmware.sha256");
+        if (!File.Exists(pin) || new FileInfo(pin).Length is < 64 or > 66)
+            throw new InvalidDataException("缺少有效的固件校验值。请完整解压正式发布的助手 ZIP。");
+        using var input = File.OpenRead(path);
+        if (input.Length is < 4096 or > (129L << 20)) throw new InvalidDataException("固件大小异常。");
+        byte[] bytes = new byte[(int)input.Length];
+        input.ReadExactly(bytes);
+        VerifyFirmware(bytes, File.ReadAllText(pin).TrimEnd('\r', '\n'));
+        const string prefix = "sysupgrade-askey_sbe1v1k/";
+        using var reader = new TarReader(new MemoryStream(bytes, writable: false));
+        TarEntry Member(string name, long max)
+        {
+            var entry = reader.GetNextEntry();
+            if (entry == null || entry.Name != prefix + name || entry.Length > max ||
+                (name == "" ? entry.EntryType != TarEntryType.Directory :
+                 entry.EntryType != TarEntryType.RegularFile || entry.Length == 0))
+                throw new InvalidDataException("固件结构或分区容量不符：" + name);
+            return entry;
+        }
+        Member("", 0);
+        var control = Member("CONTROL", 4096);
+        using var text = new StreamReader(control.DataStream!);
+        if (text.ReadToEnd() != "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUTS=mainline,large\n")
+            throw new InvalidDataException("请选择本项目的双布局固件。");
+        static void Magic(TarEntry entry, ReadOnlySpan<byte> expected)
+        {
+            Span<byte> header = stackalloc byte[4];
+            entry.DataStream!.ReadExactly(header);
+            if (!header.SequenceEqual(expected)) throw new InvalidDataException("固件内容不符：" + entry.Name);
+        }
+        Magic(Member("kernel", 7L << 20), [0xd0, 0x0d, 0xfe, 0xed]);
+        Magic(Member("root", 122L << 20), "hsqs"u8);
+        if (reader.GetNextEntry() != null) throw new InvalidDataException("固件含额外条目。");
+        return bytes;
     }
 
     // Only serve these verified bytes, never reopen a filename from an RRQ.

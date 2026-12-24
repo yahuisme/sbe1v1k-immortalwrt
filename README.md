@@ -6,7 +6,7 @@
 
 [下载固件](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [首次免拆安装](docs/install.md#first) · [日常升级](docs/install.md#upgrade) · [网页恢复](docs/install.md#recovery)
 
-首装请下载同版固件和助手，升级或恢复只需固件。先用 `SHA256SUMS` [核对文件](docs/install.md#files)。**助手仅备份关键分区，首装和网页恢复会清空系统和配置。**
+首装请下载同版固件和助手，升级或恢复只需固件。先用 `SHA256SUMS` [核对文件](docs/install.md#files)。**首装和网页恢复会清空系统和配置。助手默认备份关键分区，可选备份所有分区。**
 
 | 文件 | 用途 |
 | --- | --- |
@@ -19,7 +19,7 @@
 - 中文 LuCI、Aurora 主题，主题和配置应用可通过作者的签名 APK 源更新
 - [无线与网口补丁](user/sbe1v1k-patches/SOURCES.md)：优化三频初始化、漫游、密钥更新、射频地址及以太网收发
 - 默认开启软件和硬件流量分载，实际效果取决于驱动和流量类型
-- 支持免拆安装，助手自动备份并核验关键分区，Web U-Boot 提供中文刷机和恢复页面
+- 免拆首装按住一次 Reset，按屏幕提示松手。助手校验同版固件、备份分区，确认后自动安装。另保留中文 Web U-Boot 手动安装和恢复入口
 
 ## 预装应用
 

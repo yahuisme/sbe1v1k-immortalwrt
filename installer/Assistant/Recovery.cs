@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace Assistant;
 
-internal static class Recovery
+internal static partial class Recovery
 {
     const string Address = "172.16.252.1";
     public const string Home = "http://" + Address + "/";
@@ -22,19 +22,22 @@ internal static class Recovery
         html.Contains("id=\"firmware-actions\"", StringComparison.Ordinal) &&
         html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
 
-    public static string CheckProfile(string json)
+    public static string CheckProfile(string json) => CheckTarget(json, false, 0);
+
+    static string CheckTarget(string json, bool large, int bytes)
     {
         using var doc = JsonDocument.Parse(json);
         var data = doc.RootElement;
-        // First install starts on the stock map. The web page chooses the target layout later.
+        // Backup-only also works with earlier project recovery pages. Never write to those.
         long max = data.GetProperty("firmware_max").GetInt64();
-        if (string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()) || max <= 0 || max > (129L << 20) ||
-            data.GetProperty("layout").GetString() != "mainline" ||
-            data.GetProperty("kernel_pad").GetInt64() != (7L << 20) ||
-            data.GetProperty("rootarg").GetString() != "/dev/mmcblk0p27" ||
-            data.GetProperty("uboot_part").GetString() != "0#rsvd_2" ||
+        if (string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()) || max <= 0 || max < bytes || max > ((large ? 1024L : 129L) << 20) ||
+            (bytes > 0 && data.GetProperty("sbe_api").GetInt32() != 2) ||
+            data.GetProperty("layout").GetString() != (large ? "large" : "mainline") ||
+            data.GetProperty("kernel_pad").GetInt64() != ((large ? 32L : 7L) << 20) ||
+            data.GetProperty("rootarg").GetString() != (large ? "PARTLABEL=rootfs" : "/dev/mmcblk0p27") ||
+            data.GetProperty("uboot_part").GetString() != (large ? "0#chainloader" : "0#rsvd_2") ||
             data.GetProperty("firmware_locked").GetInt32() != 0)
-            throw new InvalidDataException("不是受支持的 Mainline 恢复环境，停止安装。");
+            throw new InvalidDataException("恢复环境、容量或分区布局不符，停止安装。");
         return json;
     }
 
@@ -87,23 +90,23 @@ internal static class Recovery
     }
 
     public static async Task<Backup> Save(Link link, string folder, Action<string> log, Action pageReady,
-        Action<int, int> progress, CancellationToken token)
+        Action<int, int> progress, CancellationToken token, bool full = false)
     {
         using var client = Client(link);
-        return await Save(client, folder, log, pageReady, progress, token);
+        return await Save(client, folder, log, pageReady, progress, token, full);
     }
 
     internal static async Task<Backup> Save(HttpClient client, string folder, Action<string> log, Action pageReady,
-        Action<int, int> progress, CancellationToken token)
+        Action<int, int> progress, CancellationToken token, bool full = false)
     {
         log("正在识别 " + Home);
         await WaitPage(client, token);
         pageReady();
         log("已识别中文恢复页。");
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
-        lifetime.CancelAfter(TimeSpan.FromMinutes(15));
-        var saved = await SaveCritical(client, folder, log, lifetime.Token, progress);
-        log("关键分区备份已保存：" + saved.Folder);
+        lifetime.CancelAfter(TimeSpan.FromMinutes(full ? 180 : 15));
+        var saved = await SaveCritical(client, folder, log, lifetime.Token, progress, full);
+        log("备份已保存：" + saved.Folder);
         return saved;
     }
 
@@ -162,7 +165,7 @@ internal static class Recovery
     }
 
     internal static async Task<Backup> SaveCritical(HttpClient client, string folder, Action<string> log,
-        CancellationToken token, Action<int, int>? progress = null)
+        CancellationToken token, Action<int, int>? progress = null, bool full = false)
     {
         static T Validate<T>(string data, Func<string, T> parse)
         {
@@ -175,11 +178,13 @@ internal static class Recovery
         }
         string about = Validate(await Read(client, "/about", token), CheckProfile);
         string json = await Read(client, "/partitions", token);
-        var layout = Validate(json, Layout.Parse);
+        var layout = Validate(json, value => Layout.Parse(value, full));
         token.ThrowIfCancellationRequested();
         CheckFolder(folder, Math.Max(256L << 20, layout.TotalBytes + (64L << 20)));
 
-        string final = Path.Combine(folder, $"SBE1V1K-Critical-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
+        if (full && CheckLocation(folder).DriveFormat == "FAT32") throw new IOException("全部分区备份需要支持大文件的磁盘。");
+        string scope = full ? "Partitions" : "Critical";
+        string final = Path.Combine(folder, $"SBE1V1K-{scope}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
         string temp = Directory.CreateDirectory(final + ".partial").FullName;
         var sums = new List<(string FileName, long Size, string Digest)>();
         async Task SaveText(string name, string text)
@@ -188,7 +193,7 @@ internal static class Recovery
             await File.WriteAllBytesAsync(Path.Combine(temp, name), data, token);
             sums.Add((name, data.Length, Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant()));
         }
-        log($"备份 {layout.Images.Count} 个关键分区（{layout.TotalBytes / 1048576d:0.##} MiB）。未完成目录：{temp}");
+        log($"备份 {layout.Images.Count} 个分区（{layout.TotalBytes / 1048576d:0.##} MiB）。未完成目录：{temp}");
         await SaveText("about.json", about);
         await SaveText("partitions.json", json);
 
@@ -208,7 +213,7 @@ internal static class Recovery
             progress?.Invoke(index, layout.Images.Count);
         }
 
-        log("正在回读全部关键分区和清单，核对 SHA-256…");
+        log("正在回读分区和清单，核对 SHA-256…");
         await SaveText("SHA256SUMS", string.Concat(sums.Select(row => $"{row.Digest}  {row.FileName}{Environment.NewLine}")));
         var backup = new Backup(temp, sums.AsReadOnly());
         await backup.VerifyAsync(token);

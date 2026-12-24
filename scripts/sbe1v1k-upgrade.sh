@@ -59,8 +59,27 @@ sbe1v1k_part() {
 	fi
 }
 
+# Check every exposed range, not just the partitions selected by PARTLABEL.
+# sysfs glob order is lexical (p10 before p2), so compare half-open intervals.
+sbe1v1k_ranges() {
+	local path start blocks end range ranges=''
+	for path in /sys/class/block/mmcblk0p*; do
+		read -r start < "$path/start" && read -r blocks < "$path/size" || return 1
+		case "$start:$blocks" in *[!0-9:]*|:*|*:) return 1;; esac
+		[ "$start" -ge 34 ] && [ "$start" -lt 16777216 ] &&
+			[ "$blocks" -gt 0 ] && [ "$blocks" -lt 16777216 ] || return 1
+		end=$((start + blocks))
+		[ "$end" -lt 16777216 ] || return 1
+		for range in $ranges; do
+			[ "$start" -ge "${range#*:}" ] || [ "$end" -le "${range%:*}" ] || return 1
+		done
+		ranges="$ranges $start:$end"
+	done
+}
+
 sbe1v1k_targets() {
 	local part
+	sbe1v1k_ranges || return 1
 	sbe1v1k_part 25 0:HLOS 81954 14336 && sbe1v1k_part 26 0:HLOS_1 96290 14336 || return 1
 	if sbe1v1k_part 27 rootfs 110626 249856 && sbe1v1k_part 29 rootfs_data 610338 1048576 &&
 	   sbe1v1k_part 40 rsvd_2 5201954 65536; then

@@ -280,11 +280,15 @@ class PublishTests(unittest.TestCase):
             self.assertIn(cue, hint)
         self.assertNotRegex(hint, '选择布局|预检固件|上传同一份固件')
         self.assertNotIn('打开备份文件夹', guide)
-        order = ['### 04　安装 Web U-Boot', '备份已完成', '继续首次安装', '默认（mainline）', '大分区（large）',
-                 '选择固件', '已识别双布局固件', '我已完成备份，确认这是原厂机',
-                 '就绪', 'Web U-Boot 已安装', '请上传已检查的固件', '核对失败', '### 05　刷入固件',
-                 '上传并刷入固件', '写入完成']
+        order = ['### 04　确认自动安装', '备份已完成', '默认（mainline）', '大分区（large）',
+                 '安装引导并刷入固件', '固件写入完成', '### 05　首次登录', '继续首次安装',
+                 '选择固件', '已识别双布局固件', '我已完成备份，确认这是原厂机', '核对失败',
+                 '就绪', 'Web U-Boot 已安装', '请上传已检查的固件', '上传并刷入固件']
         self.assertEqual(sorted(order, key=guide.index), order)
+        self.assertIn('备份所有分区', guide)
+        self.assertEqual(nodes['Write'].get('Click'), 'InstallNow')
+        self.assertEqual(nodes['Standard'].get('IsChecked'), 'True')
+        self.assertEqual(nodes['Automatic'].get('Visibility'), 'Collapsed')
 
     def test_wizard_exit_and_login(self):
         wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
@@ -313,12 +317,42 @@ class PublishTests(unittest.TestCase):
         self.assertIn('自动获取 IP 和 DNS', guide)
         self.assertNotIn('退出助手，正常重启', guide)
 
+    def test_one_elevation(self):
+        directory = Path('installer/Assistant')
+        ui = (directory / 'Wizard.Network.cs').read_text()
+        close = (directory / 'Wizard.xaml.cs').read_text()
+        program = (directory / 'Program.cs').read_text()
+        self.assertNotIn('Verb = "runas"', ui)
+        self.assertIn('AdapterLease.Open', ui)
+        self.assertIn('await FinishAddress(lease)', close)
+        self.assertIn('await lease.Finish(!leaveNetwork)', ui)
+        self.assertIn('leaveNetwork = true', (directory / 'Wizard.Install.cs').read_text())
+        self.assertIn('AdapterLease.Run', program)
+        self.assertNotIn('requireAdministrator', (directory / 'Assistant.csproj').read_text())
+        lease = (directory / 'AdapterLease.cs').read_text()
+        self.assertEqual(lease.count('Verb = "runas"'), 1)
+        self.assertIn('GetNamedPipeClientProcessId', lease)
+        self.assertIn('GetNamedPipeServerProcessId', lease)
+        self.assertIn('store=active', lease)
+        self.assertIn('UseShellExecute = false', lease)
+        self.assertIn('一次授权', Path('docs/install.md').read_text())
+
+    def test_hold_until_identified(self):
+        ui = Path('installer/Assistant/Wizard.xaml.cs').read_text()
+        transfer = Path('installer/Assistant/Tftp.cs').read_text()
+        hold = ui.split('void Prompt(')[1].split('void PageReady(')[0]
+        self.assertNotIn('松开 Reset', hold + transfer)
+        self.assertNotIn('再次按', hold + transfer)
+        self.assertIn('松开 Reset', ui.split('void PageReady(')[1].split('void BackupProgress(')[0])
+        self.assertIn('自动安装', Path('installer/Assistant/Wizard.xaml').read_text())
+
     def test_recovery_cues(self):
         guide = Path('docs/install.md').read_text()
-        self.assertIn('暂时关闭 Wi-Fi、VPN 和虚拟网卡，手动设置有线网卡的 IPv4：', guide)
+        self.assertIn('暂时关闭 Wi-Fi、VPN 和虚拟网卡', guide)
         self.assertNotIn('ncpa.cpl', guide)
         first, recovery = guide.split('## 网页恢复 · Web U-Boot')
-        prompts = ['按住 Reset，接通电源', '松开 Reset', '立即再次按住 Reset', '松开 Reset，正在备份']
+        prompts = ['按住 Reset，接通电源', '保持按住 Reset', '松开 Reset']
+        self.assertNotIn('再次按住', first)
         self.assertEqual(sorted(prompts, key=first.index), prompts)
         recovery = recovery.split('## 常见问题')[0]
         self.assertNotIn('二阶段', recovery)
@@ -368,11 +402,16 @@ class PublishTests(unittest.TestCase):
                     stage(root, output, a, b, binding)
             stage(root, output, digest(image), digest(archive), binding)
             self.assertEqual((output / 'recovery.html').read_bytes(), payload['licenses/index.html'])
+            with ZipFile(output / ASSISTANT) as final:
+                self.assertEqual(final.read('boot/firmware.sha256'), (digest(image) + '\n').encode())
+                self.assertEqual(set(final.namelist()), set(payload) | {
+                    'install.md', 'SBE1V1K 刷机助手.exe', 'boot/firmware.sha256'})
+            self.assertNotEqual(digest(output / ASSISTANT), digest(archive))
             proof = output / 'accepted-images.json'
             self.assertEqual({p.name for p in verify(output, proof, digest(proof))}, set(ASSETS))
             self.assertEqual(len(json.loads(proof.read_text())['images']), 3)
             self.assertEqual((output / 'SHA256SUMS').read_text(),
-                             f'{digest(image)}  {IMAGE}\n{digest(archive)}  {ASSISTANT}\n')
+                             f'{digest(image)}  {IMAGE}\n{digest(output / ASSISTANT)}  {ASSISTANT}\n')
             (output / IMAGE).write_bytes(b'changed')
             with self.assertRaises(ValueError):
                 verify(output, proof, digest(proof))
@@ -395,7 +434,7 @@ class PublishTests(unittest.TestCase):
                 with self.subTest(name=name):
                     reject({k: v for k, v in payload.items() if k != name}, 'Missing boot')
                     reject({**payload, name: b'x' * len(data)}, 'Invalid boot')
-            for extra in ('SBE1V1K.exe', 'coreclr.dll', 'zh-Hans/test.dll', 'createdump.exe',
+            for extra in ('boot/firmware.sha256', 'SBE1V1K.exe', 'coreclr.dll', 'zh-Hans/test.dll', 'createdump.exe',
                           'boot.img', 'boot/initramfs.itb', 'backup.bin', 'boot/../x',
                           'boot/' + boot_bundle.FIRST.upper(), 'licenses/extra', 'boot//x'):
                 with self.subTest(extra=extra):

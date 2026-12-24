@@ -1,4 +1,4 @@
-// node tests/recovery.test.js <patched-html> — execute the inline script offline.
+// node tests/recovery.test.js <patched-html> [sysupgrade.bin] — execute the inline script offline.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,12 +11,13 @@ const pin = 'SBE1V1K_LAYOUT=mainline\n';
 const dual = 'SBE1V1K_LAYOUTS=mainline,large\n';
 const token = 'SBE1V1K_REPARTITION';
 const MiB = 1 << 20;
-const about = {u_boot: 'U-Boot test', layout: 'mainline', kernel_pad: 7 * MiB,
+const about = {sbe_api: 2, u_boot: 'U-Boot test', layout: 'mainline', kernel_pad: 7 * MiB,
   firmware_max: 129 * MiB, firmware_locked: 0, rootarg: '/dev/mmcblk0p27', uboot_part: '0#rsvd_2'};
 
 // Independent layout oracle: the installer's complete Mainline map.
 function partitions() {
-  const source = fs.readFileSync(__dirname + '/../installer/Assistant/Layout.cs', 'utf8');
+  const source = fs.readFileSync(__dirname + '/../installer/Assistant/Layout.cs', 'utf8')
+    .match(/\bMainline\s*=\s*\[([\s\S]*?)\];/)[1];
   const rows = [0, 1].map(i => ({kind: 'hardware', name: `eMMC boot${i}`, id: `boot${i}`,
     start: 0, blocks: 8192, block_size: 512, size: 4 * MiB, path: `/backup/boot${i}.bin`}));
   let start = 34;
@@ -57,8 +58,25 @@ function squashfs(used = 96, version = 4) {
   return h;
 }
 function image(control = board + dual, root = squashfs(), kernel = fit()) {
-  return new Blob([...entry('', '', '5'), ...entry('CONTROL', control), ...entry('kernel', kernel),
-    ...entry('root', root), Buffer.alloc(1024), 'fwtool trailer']);
+  const tar = Buffer.concat([...entry('', '', '5'), ...entry('CONTROL', control), ...entry('kernel', kernel),
+    ...entry('root', root), Buffer.alloc(1024)].map(b => Buffer.from(b)));
+  return new Blob([fwtool(tar, 1, Buffer.concat([Buffer.alloc(8), Buffer.from('{}')]))]);
+}
+
+// Bitwise reference independent of the page's lookup table. fwtool stores the uncomplemented CRC.
+function fwtool(input, type, payload) {
+  const data = Buffer.concat([input, payload]);
+  let crc = -1;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  const trailer = Buffer.alloc(16);
+  trailer.write('FWx0');
+  trailer.writeUInt32BE(crc >>> 0, 4);
+  trailer[8] = type;
+  trailer.writeUInt32BE(payload.length + trailer.length, 12);
+  return Buffer.concat([data, trailer]);
 }
 
 const candidate = process.argv[3] ? new Blob([fs.readFileSync(process.argv[3])]) : image();
@@ -220,7 +238,63 @@ async function checkLarge() {
 
 }
 
+async function checkSafety() {
+  const failures = [];
+  async function refuse(label, rows, file, info = {}) {
+    for (const view of ['#firmware', '#layout']) {
+      const p = await page(info, rows, view);
+      await p.select(file);
+      const action = p.get(view === '#layout' ? 'repartition-button' : 'upload-button');
+      p.get('confirm-input').checked = true;
+      p.get('confirm-input').emit('change');
+      action.emit('click');
+      if (!action.disabled || p.posts.length) failures.push(label + view);
+    }
+  }
+  for (const [label, change] of [
+    ['p28 overlaps p27', {start: 360481}], ['zero blocks', {blocks: 0}],
+    ['overflow', {start: Number.MAX_SAFE_INTEGER}], ['wrong block size', {block_size: 4096}],
+    ['duplicate number', {number: 31}], ['bad name', {name: 'rootfs_data_1'}],
+    ['bad kind', {kind: 'hardware'}], ['fraction', {blocks: 249855.5}]
+  ]) {
+    const rows = partitions(), row = rows.find(p => p.number === 28);
+    Object.assign(row, change);
+    row.size = row.blocks * row.block_size;
+    await refuse(label, rows, image());
+  }
+  await refuse('missing p28', partitions().filter(p => p.number !== 28), image());
+  await refuse('extra tail', partitions().concat({...partitions().at(-1), number: 44}), image());
+  await refuse('stale API', partitions(), image(), {sbe_api: undefined});
+  const valid = Buffer.from(await image().arrayBuffer());
+  const signed = fwtool(valid, 0, Buffer.from('signature'));
+  const p = await page();
+  await p.select(new Blob([signed]));
+  assert.equal(p.get('upload-button').disabled, false, 'metadata with signature trailer');
+  function flipped(data, offset) {
+    const copy = Buffer.from(data);
+    copy[offset] ^= 1;
+    return new Blob([copy]);
+  }
+  await refuse('no metadata', partitions(), image().slice(0, -26));
+  await refuse('oversized trailer', partitions(), flipped(valid, valid.length - 4));
+  await refuse('bad CRC', partitions(), flipped(valid, valid.length - 12));
+  await refuse('bad outer CRC', partitions(), flipped(signed, signed.length - 12));
+  const badInner = Buffer.from(valid);
+  badInner[badInner.length - 12] ^= 1;
+  await refuse('bad inner CRC', partitions(), new Blob([fwtool(badInner, 0, Buffer.from('signature'))]));
+  // Change content, leaving both the tar checksum and the filesystem/FIT headers intact.
+  const real = Buffer.from(await candidate.arrayBuffer());
+  for (const [name, skip] of [['kernel', 32], ['root', 90]]) {
+    const header = real.indexOf('sysupgrade-askey_sbe1v1k/' + name);
+    assert.ok(header > 0);
+    const size = parseInt(real.toString('ascii', header + 124, header + 135), 8);
+    await refuse('corrupt ' + name, partitions(), flipped(real, header + 512 + Math.max(skip, Math.floor(size / 2))));
+  }
+  assert.deepEqual(failures, [], 'unsafe files/maps must not enable or submit either action');
+}
+
 async function main() {
+  await checkSafety();
   await checkLarge();
   assert.equal(html.split('<strong>172.16.252.1</strong>').length - 1, 2, 'sidebar and header endpoints');
   assert.ok(!html.includes('192.168.255.'));
@@ -259,6 +333,24 @@ async function main() {
   await flush();
   assert.match(hang.visible('status-message').textContent, /固件写入完成/);
   assert.equal(hang.posts.length, 2);
+
+  const verify = await page();
+  await verify.select(image());
+  verify.get('upload-button').emit('click');
+  verify.status.prepared = 1;
+  verify.posts[0].emit('load');
+  await flush();
+  // All bytes transferred, but readback is still in phase 2: no early success.
+  Object.assign(verify.status, {prepared: 0, phase: 2, in_progress: 1, write_done: 8192, write_total: 8192});
+  verify.posts[1].emit('load');
+  await flush();
+  assert.match(verify.visible('status-message').textContent, /回读/);
+  Object.assign(verify.status, {phase: -1, in_progress: 0, error: 1, reboot: 0});
+  verify.timers[500]();
+  await flush();
+  assert.match(verify.visible('status-message').textContent, /失败.*保持供电/);
+  verify.get('upload-button').emit('click');
+  assert.equal(verify.posts.length, 2);
 
   const missed = await page();
   await missed.select(image());
@@ -346,7 +438,7 @@ async function main() {
   assert.match(p.get('view-copy').textContent, /原厂.*安装 Web U-Boot.*直接.*恢复/);
   await p.select(candidate);
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
-  assert.match(p.visible('warning-copy').textContent, /未验证.*完整性.*SHA-256/);
+  assert.match(p.visible('warning-copy').textContent, /CRC32.*未验证.*来源.*SHA-256/);
   assert.ok(html.indexOf('id="warning-copy"') < html.indexOf('id="upload-button"'));
   assert.equal(p.posts.length, 0);
   p.get('upload-button').emit('click');
@@ -455,7 +547,7 @@ async function main() {
       r.posts[0].emit('load');
       await flush();
     }
-    assert.match(r.visible('warning-copy').textContent, /未验证.*完整性.*SHA-256/);
+    assert.match(r.visible('warning-copy').textContent, /CRC32.*未验证.*来源.*SHA-256/);
     const flash = r.get('upload-button');
     assert.equal(flash.disabled, false);
     const online = r.context.fetch;
@@ -649,6 +741,6 @@ async function main() {
   assert.doesNotMatch(html, /data-view="uboot"|<option[^>]+value="qwrt"/);
   for (const text of ['U-Boot', token, '/partitions', '/about', '/backup/all.tar', '擦除', '上传', '写入'])
     assert.ok(html.includes(text), text);
-  console.log('OK: mainline + large, dual image preflight, refusals, live layout/lock, manual migration, timeout/late events, return, backup and Chinese UI');
+  console.log('OK: full mainline + large GPT, fwtool CRC32, dual image preflight, refusals, live layout/lock, manual migration, timeout/late events, return, backup and Chinese UI');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

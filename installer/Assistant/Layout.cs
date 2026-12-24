@@ -23,17 +23,22 @@ internal sealed class Layout
         ("rsvd_3",131072), ("user_data",9850846), ("ASKEYMFC",0)
     ];
 
+    static readonly (string Name, long Blocks)[] Large = [
+        .. Mainline.Take(26), ("chainloader",8192), ("kernel",65536), ("rootfs",2097152), ("rootfs_data",0)
+    ];
+
     public IReadOnlyList<BackupImage> Images { get; }
     public long TotalBytes => Images.Sum(item => item.Size);
 
     private Layout(List<BackupImage> images) => Images = images.AsReadOnly();
     static InvalidDataException Bad(string what) => new("备份核对失败：" + what);
 
-    public static Layout Parse(string json)
+    public static Layout Parse(string json, bool full = false, bool large = false)
     {
         using var doc = JsonDocument.Parse(json);
         var rows = doc.RootElement.GetProperty("partitions");
-        if (rows.GetArrayLength() != Mainline.Length + 2) throw Bad("不是受支持的完整 Mainline 分区表");
+        var map = large ? Large : Mainline;
+        if (rows.GetArrayLength() != map.Length + 2) throw Bad("分区数量不符");
         var files = new List<BackupImage>();
         long next = 34;
         for (int i = 0; i < rows.GetArrayLength(); i++)
@@ -61,12 +66,13 @@ internal sealed class Layout
                 continue;
             }
             int number = i - 1;
-            var expected = Mainline[i - 2];
+            var expected = map[i - 2];
             if (kind != "gpt" || id != $"partition-{number}" || row.GetProperty("number").GetInt32() != number ||
                 name != expected.Name || start != next || (expected.Blocks != 0 && expected.Blocks != blocks))
-                throw Bad($"p{number:00} 与 Mainline 不符，停止安装");
-            // Check the entire GPT, but back up only YYH's mandatory prefix.
-            if (number <= 26)
+                throw Bad($"p{number:00} 与目标布局不符，停止安装");
+            if (next + blocks >= 16777216 || (large && number == 30 && blocks < 1048576))
+                throw Bad("分区容量超出支持范围");
+            if (full || number <= 26 || (!large && number == 40))
                 files.Add(new(route, $"p{number:00}-{expected.Name.Replace(':', '_')}.img", size));
             next += blocks;
         }

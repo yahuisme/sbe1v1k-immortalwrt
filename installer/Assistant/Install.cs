@@ -1,0 +1,94 @@
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Assistant;
+
+internal static partial class Recovery
+{
+    internal enum Phase { Check, Boot, Confirm, Erase, Upload }
+
+    public static async Task Install(Link link, Backup saved, byte[] image, bool large, Action<Phase> report)
+    {
+        using var client = Client(link);
+        client.Timeout = TimeSpan.FromMinutes(5);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        await Install(client, saved, image, large, report, deadline.Token);
+    }
+
+    // One session, no parallel readers or write retries. Only the exact status of
+    // the previous POST can arm its successor; a lost response locks the wizard.
+    internal static async Task Install(HttpClient client, Backup saved, byte[] image, bool large,
+        Action<Phase> report, CancellationToken token)
+    {
+        string target = large ? "large" : "mainline";
+        string suffix = "?format=tar&profile=" + target + "&board=askey_sbe1v1k";
+        async Task Identify(bool migrated)
+        {
+            bool expanded = migrated && large;
+            CheckTarget(await Read(client, "/about", token), expanded, image.Length);
+            string json = await Read(client, "/partitions", token);
+            var live = Layout.Parse(json, large: expanded);
+            string Expected(string name) => saved.Manifest.Single(row => row.FileName == name).Digest;
+            if (!expanded && !string.Equals(Expected("partitions.json"),
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("当前分区表与备份不符。");
+            // Compare the device's calibration partition without logging its contents.
+            var art = live.Images.Single(p => p.Route == "/backup/partition-20.bin");
+            if (await Download(client, Stream.Null, art, new byte[131072], token) != Expected(art.FileName))
+                throw new InvalidDataException("设备校准数据与本次备份不符。");
+        }
+
+        async Task Post(string path, HttpContent body)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = body };
+            request.Headers.ConnectionClose = true;
+            using var response = await client.SendAsync(request, token);
+            if (response.StatusCode != HttpStatusCode.OK || await response.Content.ReadAsStringAsync(token) != "OK")
+                throw new InvalidDataException("设备未确认本次请求。");
+        }
+
+        async Task Expect(int expected, int reboot = 0)
+        {
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
+            wait.CancelAfter(TimeSpan.FromMinutes(4));
+            while (true)
+            {
+                using var status = JsonDocument.Parse(await Read(client, "/status", wait.Token));
+                int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
+                int phase = Field("phase");
+                if (Field("error") != 0 || phase < 0) throw new InvalidDataException("设备报告操作失败。");
+                if (phase == expected && Field("in_progress") == 0 && Field("reboot") == reboot &&
+                    Field("prepared") == (expected == 4 ? 1 : 0) && Field("ok") == (expected == 3 ? 1 : 0) &&
+                    (expected != 4 || Field("write_total") == image.Length) &&
+                    (reboot == 0 || (Field("write_done") == image.Length && Field("write_total") == image.Length))) return;
+                if (expected == 0 || phase is not (0 or 1 or 2) || Field("reboot") != 0 || Field("ok") != 0)
+                    throw new InvalidDataException("设备状态与本次操作不匹配。");
+                await Task.Delay(350, wait.Token);
+            }
+        }
+
+        report(Phase.Check);
+        await saved.VerifyAsync(token);
+        await Identify(false);
+        await Expect(0);
+        report(Phase.Boot);
+        await Post("/action/repartition?layout=" + target, new StringContent("SBE1V1K_REPARTITION", Encoding.ASCII));
+        await Expect(3);
+        report(Phase.Confirm);
+        await Identify(true);
+        await Expect(3);
+        report(Phase.Erase);
+        await Post("/action/prepare/firmware" + suffix, new StringContent(image.Length.ToString(CultureInfo.InvariantCulture), Encoding.ASCII));
+        await Expect(4);
+        report(Phase.Upload);
+        var upload = new ByteArrayContent(image);
+        upload.Headers.ContentType = new("application/octet-stream");
+        await Post("/upload/firmware" + suffix, upload);
+        await Expect(3, reboot: 1);
+    }
+}

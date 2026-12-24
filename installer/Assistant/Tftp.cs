@@ -86,7 +86,7 @@ internal static class Tftp
         var readers = new List<Socket>(2);
         var buffer = new byte[2048];
         EndPoint any = new IPEndPoint(IPAddress.Any, 0);
-        log("DHCP / TFTP 已就绪。现在按住 Reset 接通电源，看到首个文件开始发送时松开（限时 5 分钟）。");
+        log("DHCP / TFTP 已就绪。现在按住 Reset 接通电源，保持按住，等助手识别恢复页（限时 5 分钟）。");
         prompt(Cue.Ready);
         while (true)
         {
@@ -122,7 +122,7 @@ internal static class Tftp
                 dhcp.Dispose();
                 log($"收到原厂引导请求：{client.Address} → {Link.Boot}，{file}");
             }
-            log("正在发送 " + file + (file == Images.First ? "，请松开 Reset。" : "，请再次按住 Reset，等识别到恢复页后松开。"));
+            log("正在发送 " + file + "，保持按住 Reset。");
             prompt(file == Images.First ? Cue.FirstImage : Cue.SecondImage);
             using var transfer = link.Udp(0);
             transfer.Connect(client); // fixed client address and TID

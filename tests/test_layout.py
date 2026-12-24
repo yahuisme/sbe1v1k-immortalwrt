@@ -153,6 +153,12 @@ echo 'Upgrade completed'
             part(29, 'rootfs_data', 610338, 1048576)
             part(40, 'rsvd_2', 5201954, 65536)
             check((25, 27, 29))
+            for start, size in ((360481, 249856), (360482, 249857), (360482, 0), (360482, 16777216)):
+                with self.subTest(overlap_or_invalid=(start, size)):
+                    part(28, 'rootfs_1', start, size)
+                    check()
+            part(28, 'rootfs_1', 360482, 249856)
+            check((25, 27, 29))
             part(24, 'rootfs_data', 81953, 1)
             with self.subTest(duplicate='rootfs_data'):
                 check()
