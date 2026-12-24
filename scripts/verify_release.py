@@ -28,13 +28,10 @@ def expected_commit():
     return workflow_sha
 
 
-def tag_ref(endpoint, allow_missing):
-    args = ['gh', 'api', endpoint]
-    if not allow_missing:
-        return json.loads(subprocess.check_output(args, timeout=API_TIMEOUT))
+def lookup(endpoint):
     # Only an explicit API 404 means absent; never create on an auth,
     # transport or malformed response. gh --include emits HTTP headers.
-    response = subprocess.run([*args, '--include'], stdout=subprocess.PIPE, timeout=API_TIMEOUT)
+    response = subprocess.run(['gh', 'api', endpoint, '--include'], stdout=subprocess.PIPE, timeout=API_TIMEOUT)
     headers, separator, body = response.stdout.partition(b'\r\n\r\n')
     status = re.fullmatch(rb'HTTP/\d(?:\.\d)? (\d{3})(?: [^\r\n]*)?',
                           headers.splitlines()[0] if headers else b'')
@@ -43,15 +40,33 @@ def tag_ref(endpoint, allow_missing):
         if isinstance(error, dict) and error.get('message') == 'Not Found':
             return None
     if response.returncode or not separator or not status or status[1] != b'200':
-        raise ValueError('Cannot determine exact release tag ref: ' + endpoint)
-    ref = json.loads(body)
-    if not isinstance(ref, dict):
-        raise ValueError('Malformed exact release tag ref: ' + endpoint)
-    return ref
+        raise ValueError('Cannot read GitHub object: ' + endpoint)
+    obj = json.loads(body)
+    if not isinstance(obj, dict):
+        raise ValueError('Malformed GitHub object: ' + endpoint)
+    return obj
 
 
-def verify_tag(tag, repository, workflow_sha, *, allow_missing=False):
-    ref = tag_ref(f'repos/{repository}/git/ref/tags/{quote(tag, safe="")}', allow_missing)
+def read_created(endpoint, kind):
+    # Only exact 404s immediately after creation are retryable. Never repeat writes.
+    for delay in (0, 1, 2, 4, 8):
+        if delay:
+            print(f'Waiting {delay}s for created {kind}: {endpoint}', file=sys.stderr)
+            time.sleep(delay)
+        obj = lookup(endpoint)
+        if obj is not None:
+            return obj
+    raise ValueError(f'Created {kind} not visible: {endpoint}')
+
+
+def verify_tag(tag, repository, workflow_sha, *, allow_missing=False, created=False):
+    endpoint = f'repos/{repository}/git/ref/tags/{quote(tag, safe="")}'
+    if created:
+        ref = read_created(endpoint, 'tag')
+    elif allow_missing:
+        ref = lookup(endpoint)
+    else:
+        ref = json.loads(subprocess.check_output(['gh', 'api', endpoint], timeout=API_TIMEOUT))
     if ref is None and allow_missing:
         return False
     if not isinstance(ref, dict) or ref.get('ref') != f'refs/tags/{tag}':
@@ -87,8 +102,7 @@ def find_draft(repository, url, tag):
     if not url.startswith(prefix) or not re.fullmatch(r'[A-Za-z0-9._-]+', slug) or (
             slug != tag and not re.fullmatch(r'untagged-[0-9a-f]+', slug)):
         raise ValueError('Unexpected uploaded draft URL for ' + tag)
-    release = json.loads(subprocess.check_output([
-        'gh', 'api', f'repos/{repository}/releases/tags/{slug}'], timeout=API_TIMEOUT))
+    release = read_created(f'repos/{repository}/releases/tags/{slug}', 'draft')
     if (not isinstance(release, dict) or not positive_id(release.get('id'))
             or release.get('tag_name') != tag or release.get('draft') is not True
             or release.get('html_url') != url):
@@ -161,16 +175,8 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] in ('--check-tag', '--require-tag', '--wait-tag'):
         option, tag = sys.argv[1:]
         repository, commit = os.environ['GITHUB_REPOSITORY'], expected_commit()
-        if option == '--wait-tag':
-            # Only a just-created ref may be temporarily invisible. Retry exact 404s, never writes.
-            for delay in (0, 1, 2, 4, 8):
-                if delay:
-                    print(f'Waiting {delay}s for created tag: {tag}', file=sys.stderr)
-                    time.sleep(delay)
-                if verify_tag(tag, repository, commit, allow_missing=True):
-                    return
-            raise ValueError('Created tag not visible: ' + tag)
-        if not verify_tag(tag, repository, commit, allow_missing=option == '--check-tag'):
+        if not verify_tag(tag, repository, commit, allow_missing=option == '--check-tag',
+                          created=option == '--wait-tag'):
             print(tag)
         return
     if len(sys.argv) == 4 and sys.argv[1] == '--find-draft':

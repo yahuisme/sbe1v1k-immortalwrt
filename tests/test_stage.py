@@ -420,9 +420,9 @@ class PublishTests(unittest.TestCase):
             archive.parent.mkdir()
             image.write_bytes(b'firmware')
 
-            def package(bundle):
+            def package(bundle, guide=Path(GUIDE).read_bytes()):
                 with ZipFile(archive, 'w') as z:
-                    z.write(GUIDE, GUIDE)
+                    z.writestr(GUIDE, guide)
                     z.writestr('SBE1V1K 刷机助手.exe', b'fixture')
                     for name, data in bundle.items():
                         z.writestr(name, data)
@@ -451,10 +451,15 @@ class PublishTests(unittest.TestCase):
             for a, b in [('1'*64, digest(archive)), (digest(image), '1'*64)]:
                 with self.assertRaises(ValueError):
                     stage(root, output, a, b, binding)
+            package(payload, b'outdated guide')
+            with self.assertRaisesRegex(ValueError, 'assistant guide'):
+                stage(root, output, digest(image), digest(archive), binding)
+            self.assertFalse(output.exists())
+            package(payload, Path(GUIDE).read_text().replace('\n', '\r\n').encode())
             stage(root, output, digest(image), digest(archive), binding)
             self.assertEqual((output / 'recovery.html').read_bytes(), payload[boot_bundle.PAGE])
             with ZipFile(output / ASSISTANT) as final:
-                self.assertEqual(final.read(GUIDE), Path(GUIDE).read_bytes())
+                self.assertEqual(final.read(GUIDE).replace(b'\r\n', b'\n'), Path(GUIDE).read_text().encode())
                 self.assertEqual(final.read('boot/firmware.sha256'), (digest(image) + '\n').encode())
                 self.assertEqual(set(final.namelist()), set(payload) | {
                     GUIDE, 'SBE1V1K 刷机助手.exe', 'boot/firmware.sha256'})

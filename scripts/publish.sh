@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 # Read-only freshness gate; API errors/malformed replies fail closed.
 # Ref checks and Release writes are separate operations, not atomic.
@@ -31,14 +31,18 @@ else
 fi
 current_main
 draft_url=$(gh release create "$VERSION" "${images[@]}" --target "$GITHUB_SHA" \
-  --verify-tag --title "$VERSION" --notes-file firmware/release-notes.md --prerelease=false --draft)
+  --verify-tag --title "$VERSION" --notes-file firmware/release-notes.md --prerelease=false --draft) || {
+  echo "::error::Draft creation or upload unconfirmed for $VERSION ($GITHUB_SHA); inspect before retrying"
+  exit 1
+}
 printf 'Uploaded draft: %s\n' "$draft_url"
 # The Release list can omit drafts. Resolve the returned URL directly.
 draft_id=$(python3 scripts/verify_release.py --find-draft "$draft_url" "$VERSION")
 python3 scripts/verify_release.py --draft-id "$draft_id" "$VERSION" "$proof" "$acceptance"
 current_main
 gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$draft_id" \
-  -F draft=false -f make_latest=true -f target_commitish="$GITHUB_SHA" --silent
+  -F draft=false -f make_latest=true -f target_commitish="$GITHUB_SHA" --silent ||
+  echo "::warning::Publication response uncertain; verifying Release $draft_id ($VERSION) without retrying PATCH"
 release_id=$(python3 scripts/verify_release.py --public-id "$draft_id" "$VERSION" "$proof" "$acceptance")
 # Recheck before pruning, before removing older standard releases.
 current_main
@@ -106,7 +110,7 @@ if refresh_releases; then
     fi
     # The lease protects the ref SHA, not Release writes after the snapshot.
     git push --no-follow-tags "--force-with-lease=refs/tags/$tag:$tag_sha" origin ":refs/tags/$tag" ||
-      echo "::warning::Failed to delete tag $tag"
+      echo "::warning::Failed to delete tag $tag (Release $old_id, ref $tag_sha); review manually"
   done <<< "$older"
 else
   echo "::warning::Release inventory unavailable; retaining all releases"
