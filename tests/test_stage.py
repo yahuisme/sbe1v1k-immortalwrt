@@ -12,6 +12,9 @@ from scripts.stage import stage
 from scripts.verify_staged import ASSETS, ASSISTANT, IMAGE, verify
 
 
+GUIDE = 'sbe1v1k-first-flash.md'
+
+
 class PublishTests(unittest.TestCase):
     def test_firmware_summary(self):
         job = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())['jobs']['firmware']
@@ -100,7 +103,8 @@ class PublishTests(unittest.TestCase):
         exe = 'SBE1V1K 刷机助手.exe'
         self.assertIn(f"-NewName '{exe}' -PassThru", package)
         self.assertIn("Start-Process -FilePath $exe.FullName -ArgumentList '--check-bundle'", package)
-        for doc in ('README.md', 'docs/install.md'):
+        self.assertIn(f'Copy-Item {GUIDE} output/', package.splitlines())
+        for doc in ('README.md', GUIDE):
             self.assertIn(f'`{exe}`', Path(doc).read_text())
         self.assertIn('python3 /cache-scripts/pin_layout.py', str(spec['jobs']['firmware']['steps']))
         prepare += 1
@@ -249,12 +253,12 @@ class PublishTests(unittest.TestCase):
 
     def test_stock_recovery_network(self):
         # Stock Reset checks the /16 lease and requests the first image at a fixed IP.
-        guide = Path('docs/install.md').read_text()
+        guide = Path(GUIDE).read_text()
         wizard, _ = self.wizard_nodes()
         fields = [node.text for node in wizard.iter() if node.tag.endswith('}TextBlock')]
         for label, value in [('电脑 IPv4', '172.16.252.252'), ('子网掩码', '255.255.0.0')]:
             self.assertEqual(fields[fields.index(label) + 1], value)
-        for path in ('README.md', 'docs/install.md', 'installer/Assistant/Link.cs', 'installer/Assistant/Wizard.xaml'):
+        for path in ('README.md', GUIDE, 'installer/Assistant/Link.cs', 'installer/Assistant/Wizard.xaml'):
             self.assertNotIn('/16', Path(path).read_text(), path)
         for value in ('172.16.252.252', '255.255.0.0', 'http://172.16.252.1/', 'http://192.168.6.1/'):
             self.assertIn(value, guide)
@@ -272,7 +276,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Open.IsEnabled = !backupOnly;', wizard)
         self.assertIn('Recovery.Home + "#layout"', wizard)
         self.assertIn('Open.IsEnabled = false;', wizard.split('void OpenPage(')[1].split('bool RequestStop')[0])
-        guide = Path('docs/install.md').read_text().split('## 首次免拆安装')[1].split('## 日常升级')[0]
+        guide = Path(GUIDE).read_text().split('## 首次免拆安装')[1].split('## 日常升级')[0]
         self.assertNotIn('SBE1V1K_REPARTITION', guide)
         _, nodes = self.wizard_nodes()
         hint = ''.join(nodes['InstallHint'].itertext()).strip()
@@ -292,7 +296,7 @@ class PublishTests(unittest.TestCase):
 
     def test_wizard_exit_and_login(self):
         wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
-        guide = Path('docs/install.md').read_text()
+        guide = Path(GUIDE).read_text()
         verified = wizard.split('void Verified(')[1].split('async void Run(')[0]
         self.assertIn('Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;', verified)
         handoff = wizard.split('void BrowserHandoff()')[1].split('bool RequestStop')[0]
@@ -335,7 +339,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('GetNamedPipeServerProcessId', lease)
         self.assertIn('store=active', lease)
         self.assertIn('UseShellExecute = false', lease)
-        self.assertIn('一次授权', Path('docs/install.md').read_text())
+        self.assertIn('一次授权', Path(GUIDE).read_text())
 
     def test_hold_until_identified(self):
         ui = Path('installer/Assistant/Wizard.xaml.cs').read_text()
@@ -347,7 +351,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('自动安装', Path('installer/Assistant/Wizard.xaml').read_text())
 
     def test_recovery_cues(self):
-        guide = Path('docs/install.md').read_text()
+        guide = Path(GUIDE).read_text()
         self.assertIn('暂时关闭 Wi-Fi、VPN 和虚拟网卡', guide)
         self.assertNotIn('ncpa.cpl', guide)
         first, recovery = guide.split('## 网页恢复 · Web U-Boot')
@@ -373,8 +377,8 @@ class PublishTests(unittest.TestCase):
 
             def package(bundle):
                 with ZipFile(archive, 'w') as z:
-                    for name in ('install.md', 'SBE1V1K 刷机助手.exe'):
-                        z.writestr(name, b'fixture')
+                    z.write(GUIDE, GUIDE)
+                    z.writestr('SBE1V1K 刷机助手.exe', b'fixture')
                     for name, data in bundle.items():
                         z.writestr(name, data)
 
@@ -403,9 +407,10 @@ class PublishTests(unittest.TestCase):
             stage(root, output, digest(image), digest(archive), binding)
             self.assertEqual((output / 'recovery.html').read_bytes(), payload['licenses/index.html'])
             with ZipFile(output / ASSISTANT) as final:
+                self.assertEqual(final.read(GUIDE), Path(GUIDE).read_bytes())
                 self.assertEqual(final.read('boot/firmware.sha256'), (digest(image) + '\n').encode())
                 self.assertEqual(set(final.namelist()), set(payload) | {
-                    'install.md', 'SBE1V1K 刷机助手.exe', 'boot/firmware.sha256'})
+                    GUIDE, 'SBE1V1K 刷机助手.exe', 'boot/firmware.sha256'})
             self.assertNotEqual(digest(output / ASSISTANT), digest(archive))
             proof = output / 'accepted-images.json'
             self.assertEqual({p.name for p in verify(output, proof, digest(proof))}, set(ASSETS))

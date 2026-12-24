@@ -4,9 +4,9 @@
 
 ## 固件下载
 
-[下载固件](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [首次免拆安装](docs/install.md#first) · [日常升级](docs/install.md#upgrade) · [网页恢复](docs/install.md#recovery)
+[下载固件](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [首次免拆安装](sbe1v1k-first-flash.md#first) · [日常升级](sbe1v1k-first-flash.md#upgrade) · [网页恢复](sbe1v1k-first-flash.md#recovery)
 
-首装请下载同版固件和助手，升级或恢复只需固件。先用 `SHA256SUMS` [核对文件](docs/install.md#files)。**首装和网页恢复会清空系统和配置。助手默认备份关键分区，可选备份所有分区。**
+首装请下载同版固件和助手，升级或恢复只需固件。先用 `SHA256SUMS` [核对文件](sbe1v1k-first-flash.md#files)。**首装和网页恢复会清空系统和配置。助手默认备份关键分区，可选备份所有分区。**
 
 | 文件 | 用途 |
 | --- | --- |
@@ -55,4 +55,4 @@
 
 每日构建 ImmortalWrt，也可手动运行 [Actions](https://github.com/yahuisme/sbe1v1k-immortalwrt/actions/workflows/SBE1V1K.yaml)。仅保留最新一版，构建记录保留 30 天。
 
-[前置启动器与 Web U-Boot 构建说明](uboot/README.md)
+[刷机助手与 Web U-Boot 构建说明](uboot/README.md)

@@ -23,7 +23,7 @@ def stage(inputs, output, image_sha, zip_sha, boot_sha):
         with path.open('rb') as stream:
             if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
                 raise ValueError('Native output changed: ' + path.name)
-    required = {'install.md', 'SBE1V1K 刷机助手.exe'}
+    required = {'sbe1v1k-first-flash.md', 'SBE1V1K 刷机助手.exe'}
     allowed = boot_bundle.FILES | required
     with ZipFile(archive) as z:
         seen = set()
