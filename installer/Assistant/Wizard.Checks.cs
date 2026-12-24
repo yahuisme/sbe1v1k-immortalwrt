@@ -13,6 +13,13 @@ public partial class Wizard
             var size = new Size(MinWidth - 16, MinHeight - 40);
             Shell.Measure(size);
             Shell.Arrange(new Rect(size));
+            // With unchanged root bounds WPF can skip the subtree that just became visible.
+            // Drain pending child layout before inspecting ActualWidth in this hidden window.
+            double before = FinishInstall.ActualWidth;
+            Shell.UpdateLayout();
+            if (Success.Visibility == Visibility.Visible)
+                Console.Error.WriteLine($"Completion layout: button={before}->{FinishInstall.ActualWidth}, " +
+                    $"page={Success.ActualWidth}, viewport={Viewport.ActualWidth}");
         }
 
         void CheckSteps(int current, bool backupOnly = false, bool manual = false)
@@ -171,10 +178,12 @@ public partial class Wizard
         if (!completed || installing || firmware != null || !attempted || !uploaded || automatic.IsCompleted ||
             Session.Visibility != Visibility.Collapsed || Notice.Visibility != Visibility.Collapsed ||
             !FinishInstall.IsEnabled || FinishInstall.Visibility != Visibility.Visible ||
-            FinishInstall.ActualWidth <= 0 || FinishInstall.ActualWidth > Success.ActualWidth ||
-            Success.ActualWidth > Viewport.ActualWidth ||
             !Equals(FinishInstall.Content, "完成") || await PrepareHandoff())
             throw new InvalidOperationException("Unsafe completion page");
+        if (!FinishInstall.IsMeasureValid || !FinishInstall.IsArrangeValid ||
+            FinishInstall.ActualWidth <= 0 || FinishInstall.ActualWidth > Success.ActualWidth ||
+            Success.ActualWidth > Viewport.ActualWidth)
+            throw new InvalidOperationException("Invalid completion layout");
         done = null;
         ChooseDestination();
         CheckSteps(2);

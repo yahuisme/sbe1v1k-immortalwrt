@@ -160,4 +160,4 @@ certutil -hashfile "文件路径" SHA256
 
 ## 开源许可
 
-[前置启动器](https://github.com/hhaa12321/SBE1V1K-OpenWrt-Flash-Guide/tree/7563171dfa72aa139944b875805859467862d21c)（MIT）和 [YYH HTTP U-Boot](https://github.com/YYH2913/http-uboot/tree/2e22419e8f7e52fed4103543c659ed2947851448)（GPLv2）均由本项目定制构建。源码、定制文件、许可和构建说明见助手的 `licenses` 目录。
+[前置启动器](https://github.com/hhaa12321/SBE1V1K-OpenWrt-Flash-Guide/tree/7563171dfa72aa139944b875805859467862d21c)（MIT）和 [YYH HTTP U-Boot](https://github.com/YYH2913/http-uboot/tree/2e22419e8f7e52fed4103543c659ed2947851448)（GPLv2）均由本项目定制构建。源码、定制文件和许可见助手的 `licenses` 目录。[构建说明与技术致谢](https://github.com/yahuisme/sbe1v1k-immortalwrt/blob/main/uboot/README.md)也随包收录在 `licenses/README.md`。

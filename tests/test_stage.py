@@ -103,6 +103,10 @@ class PublishTests(unittest.TestCase):
         exe = 'SBE1V1K 刷机助手.exe'
         self.assertIn(f"-NewName '{exe}' -PassThru", package)
         self.assertIn("Start-Process -FilePath $exe.FullName -ArgumentList '--check-bundle'", package)
+        self.assertIn('-RedirectStandardError $checkLog', package)
+        self.assertIn('if ($check.ExitCode -ne 0) { throw', package)
+        self.assertLess(package.index('Get-Content -LiteralPath $checkLog'), package.index('$check.ExitCode'))
+        self.assertLess(package.index('$check.ExitCode'), package.index('CreateFromDirectory'))
         self.assertIn(f'Copy-Item {GUIDE} output/', package.splitlines())
         for doc in ('README.md', GUIDE):
             self.assertIn(f'`{exe}`', Path(doc).read_text())
@@ -168,6 +172,16 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(link.get('NavigateUri'), 'https://github.com/yahuisme/sbe1v1k-immortalwrt')
         self.assertEqual(link.get('RequestNavigate'), 'OpenRepository')
         self.assertIn('CopyRepository', [e.get('Click') for e in link.iter()])
+
+    def test_completion_layout_check(self):
+        checks = Path('installer/Assistant/Wizard.Checks.cs').read_text()
+        layout = checks.split('void LayoutPage()', 1)[1].split('void CheckSteps(', 1)[0]
+        self.assertIn('Shell.UpdateLayout();', layout)
+        self.assertLess(layout.index('Shell.Arrange('), layout.index('Shell.UpdateLayout();'))
+        success = checks.split('await RunInstall(', 1)[1].split('done = null;', 1)[0]
+        self.assertLess(success.index('LayoutPage();'), success.index('FinishInstall.ActualWidth <= 0'))
+        self.assertIn('FinishInstall.ActualWidth > Success.ActualWidth', success)
+        self.assertIn('Success.ActualWidth > Viewport.ActualWidth', success)
 
     def test_completion_page(self):
         _, nodes = self.wizard_nodes()

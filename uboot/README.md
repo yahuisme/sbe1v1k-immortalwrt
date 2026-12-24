@@ -38,6 +38,10 @@ sudo apt-get install -y --no-install-recommends \
 
 </details>
 
+## 技术参考与致谢
+
+感谢 aosudh（繁星若尘）分享[《三台 SBE1V1K 刷机全记录》](https://aosudh.github.io/posts/sbe1v1k-openwrt-qwrt-guide)。文中使用 Windows 和 Tftpd64 引导原厂设备，再从内存启动 Web U-Boot，为本项目的免拆安装流程提供了实机参考。刷机助手内置 DHCP 和 TFTP 服务，无需安装 Tftpd64。
+
 ## 源码与许可
 
 - [hhaa12321 前置启动器](https://github.com/hhaa12321/SBE1V1K-OpenWrt-Flash-Guide/tree/7563171dfa72aa139944b875805859467862d21c)（MIT）：仅在下载成功后从内存启动 Web U-Boot。
