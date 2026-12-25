@@ -511,7 +511,7 @@ button{touch-action:manipulation}
             <span class="warning-mark">!</span>
             <div>
               <strong id="layout-warning-title">将永久写入引导和启动设置</strong>
-              <p id="layout-warning-copy">将覆盖引导和启动设置。关键备份不含第 40 分区及系统数据，请先另行备份。安装期间勿断电、重启或拔线。</p>
+              <p id="layout-warning-copy"></p>
             </div>
           </div>
 
@@ -715,9 +715,9 @@ function showLayout(){
   document.getElementById("layout-help").textContent=large?
     "引导：chainloader · 系统：kernel + rootfs":"引导：rsvd_2 · 系统：0:HLOS + rootfs";
   document.getElementById("layout-warning-title").textContent=large?"将重新分区并安装引导":"将永久写入引导和启动设置";
-  document.getElementById("layout-warning-copy").textContent=large?
-    "将清空第 27 分区起的原有数据，助手的关键分区备份不含这些数据。请先另行备份，安装期间不要断电或重启。":
-    "将覆盖引导和启动设置。关键备份不含第 40 分区及系统数据，请先另行备份。安装期间勿断电、重启或拔线。";
+  document.getElementById("layout-warning-copy").textContent=
+    (large?"将清空第 27 分区起的全部数据。":"将覆盖第 40 分区和启动设置。")+
+    "助手的关键备份包含原厂第 40 分区，不含完整系统和用户数据。如需保留全部分区，请先在助手中选择「备份所有分区」。安装期间勿断电、重启或拔线。";
   layoutRows.textContent="";
   for(var row of (large?largeRows.slice(26):mainlineRows)){
     if(!row[4])continue;
@@ -951,7 +951,7 @@ function setState(label,tone,message){
 }
 
 function setProgress(name,pct,rowState){
-  var value=Math.max(0,Math.min(100,Math.round(pct||0)));
+  var value=Math.max(0,Math.min(100,Math.floor(pct||0)));
   var row=document.getElementById("row-"+name);
   row.className="progress-row"+(rowState?" "+rowState:"");
   document.getElementById(name+"-fill").style.width=value+"%";
@@ -1186,14 +1186,15 @@ function setView(view){
 
 function updateServerProgress(data){
   var phase=data.phase||0;
+  if(phase!==1&&phase!==2)return;
+  var erase=data.erase_total?data.erase_done*100/data.erase_total:0;
+  var write=data.write_total?data.write_done*100/data.write_total:0;
+  setProgress("erase",erase,erase===100?"complete":phase===1?"active":"");
+  setProgress("write",write,phase===2?"active":"");
   if(phase===1){
     if(activeView!=="layout")setProgress("upload",0,"");
-    setProgress("erase",data.erase_total?data.erase_done*100/data.erase_total:0,"active");
-    setProgress("write",0,"");
     setState("擦除中","working","正在擦除目标分区，请勿断电。");
-  }else if(phase===2){
-    setProgress("erase",data.erase_total?100:0,data.erase_total?"complete":"");
-    setProgress("write",data.write_total?data.write_done*100/data.write_total:0,"active");
+  }else{
     setState("写入中","working",activeView==="layout"?
       "正在安装 Web U-Boot，请勿断电。":
       data.write_total&&data.write_done===data.write_total?

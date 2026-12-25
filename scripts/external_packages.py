@@ -88,15 +88,15 @@ def digest(path):
 def snapshot(root, apk, repositories=None):
     root, apk = Path(root).resolve(), str(Path(apk).resolve())
     repositories = repositories or REPOSITORIES
+    destination = root / '.external-packages'
+    # Invalidate the previous snapshot even if configuration validation fails.
+    (destination / 'provenance.json').unlink(missing_ok=True)
     config = (root / '.config').read_text()
     for symbol, expected in (('USE_APK', 'y'), ('TARGET_ARCH_PACKAGES', f'"{ARCH}"')):
         values = re.findall(rf'^(?:CONFIG_{symbol}=(.*)|# CONFIG_{symbol} is not set)$', config, re.M)
         if values != [expected]:
             raise ValueError('Aurora APK feed requires APK and ' + ARCH)
-    destination = root / '.external-packages'
     destination.mkdir(exist_ok=True)
-    # No valid provenance survives a failed refresh or a truncated download.
-    (destination / 'provenance.json').unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='external-apk-', dir=root) as directory:
         stage = Path(directory)
         keys = stage / 'keys'
@@ -173,9 +173,14 @@ def verify_root(root, provenance):
         raise ValueError('Incomplete or ambiguous external APK provenance')
     installed = {}
     for block in (root / 'lib/apk/db/installed').read_text().split('\n\n'):
-        fields = dict(line.split(':', 1) for line in block.splitlines() if ':' in line)
-        if 'P' in fields:
-            installed[fields['P']] = fields.get('V')
+        if not block:
+            continue
+        fields = [line for line in block.splitlines() if line.startswith(('P:', 'V:'))]
+        identity = {line[0]: line[2:] for line in fields}
+        name, version = identity.get('P'), identity.get('V')
+        if len(fields) != 2 or not name or not version or name in installed:
+            raise ValueError('Incomplete or duplicate installed APK: ' + str(name))
+        installed[name] = version
     world = (root / 'etc/apk/world').read_text().splitlines()
     for row in record['packages']:
         if installed.get(row['name']) != row['version']:

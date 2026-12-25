@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -59,6 +60,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(steps[-1]['if'], "${{ !cancelled() && github.ref == 'refs/heads/main' && steps.stage.outcome == 'success' }}")
         self.assertFalse(steps[0]['with']['persist-credentials'])
         self.assertEqual(steps[-2]['env']['BOOT_SHA'], '${{ needs.installer.outputs.binding }}')
+        self.assertIn('build-record/immortalwrt.txt', upload['with']['path'].splitlines())
         self.assertEqual(steps[-2]['id'], 'stage')
         block = steps[-2]['run']
         self.assertLess(block.index('python3 scripts/stage.py'), block.index('node tests/recovery.test.js'))
@@ -68,6 +70,28 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(jobs[name].get('permissions', spec['permissions'])['contents'], 'read')
             self.assertIn('${{ needs.' + name + '.outputs.artifact }}',
                           [s.get('with', {}).get('artifact-ids') for s in jobs['release']['steps']])
+
+    def test_release_source(self):
+        jobs = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())['jobs']
+        block = jobs['release']['steps'][-2]['run']
+        script = block[block.index('core=$('):block.index('echo "acceptance=')]
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = Path(tmp, 'inputs/firmware')
+            inputs.mkdir(parents=True)
+            output = Path(tmp, 'firmware')
+            output.mkdir()
+            core = 'abcdef12' * 5
+            (inputs / 'immortalwrt.txt').write_text(core + '\n')
+            for revision in ('r51-abcdef12', 'r51-12345678', 'r51-a'):
+                (inputs / 'metadata.json').write_text(json.dumps({'version': {'revision': revision}}))
+                result = subprocess.run(['bash', '-ec', script], cwd=tmp, capture_output=True, text=True)
+                if revision == 'r51-abcdef12':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('/immortalwrt/commit/' + core, (output / 'release-notes.md').read_text())
+                    self.assertTrue((output / 'version.txt').read_text().startswith('SBE1V1K-ImmortalWrt-r51-'))
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Firmware revision does not match', result.stdout)
 
     def test_offline_assistant(self):
         assistant = Path('installer/Assistant')
@@ -381,6 +405,7 @@ class PublishTests(unittest.TestCase):
         hold = ui.split('void Prompt(')[1].split('void PageReady(')[0]
         self.assertNotIn('松开 Reset', hold + transfer)
         self.assertNotIn('再次按', hold + transfer)
+        self.assertIn('引导传输限时 5 分钟', transfer)
         self.assertIn('松开 Reset', ui.split('void PageReady(')[1].split('void BackupProgress(')[0])
         self.assertIn('自动安装', Path('installer/Assistant/Wizard.xaml').read_text())
 
@@ -392,6 +417,9 @@ class PublishTests(unittest.TestCase):
         prompts = ['按住 Reset，接通电源', '保持按住 Reset', '松开 Reset']
         self.assertNotIn('再次按住', first)
         self.assertEqual(sorted(prompts, key=first.index), prompts)
+        handoff = first.split('仅备份后继续首装', 1)[-1].split('1. 在网页', 1)[0]
+        steps = ['退出助手', '手动设置', '打开[安装页]']
+        self.assertEqual(sorted(steps, key=handoff.index), steps)
         recovery = recovery.split('## 常见问题')[0]
         self.assertNotIn('二阶段', recovery)
         self.assertNotIn('安装 Web U-Boot', recovery)

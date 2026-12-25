@@ -106,7 +106,7 @@ public partial class Wizard
         {
             Prompt(cue);
             LayoutPage();
-            if (Status.Text != expected || Open.IsEnabled || !holdingReset || Symbol.Stroke != System.Windows.Media.Brushes.DarkOrange)
+            if (Status.Text != expected || Open.IsEnabled || !resetPrompted || Symbol.Stroke != System.Windows.Media.Brushes.DarkOrange)
                 throw new InvalidOperationException("Wrong Reset cue");
         }
         WaitingForPage(false);
@@ -116,8 +116,16 @@ public partial class Wizard
         if (Status.Text != "保持按住 Reset" || !ProgressLabel.Text.Contains("识别"))
             throw new InvalidOperationException("Early release");
         PageReady(false);
-        if (Symbol.Stroke != System.Windows.Media.Brushes.SeaGreen || holdingReset || Status.Text != "松开 Reset" || ProgressLabel.Text != "")
+        if (Symbol.Stroke != System.Windows.Media.Brushes.SeaGreen || Status.Text != "松开 Reset" || ProgressLabel.Text != "")
             throw new InvalidOperationException("Missing release");
+        ReturnToSetup(valid, StopMessage("不兼容，已停止。"), false, true);
+        if (!Notice.Text.Contains("若仍按住 Reset，请松手")) throw new InvalidOperationException("Missing release on failure");
+        BeginSession(true);
+        PageReady(true);
+        if (StopMessage("已停止。") != "已停止。") throw new InvalidOperationException("Unexpected Reset cue");
+        BeginSession(false);
+        Prompt(Tftp.Cue.Ready);
+        PageReady(false);
         BackupProgress(1, 29);
         LayoutPage();
         if (Activity.IsIndeterminate || Activity.Value != 1 || Activity.Maximum != 29)

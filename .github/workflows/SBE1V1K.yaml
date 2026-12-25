@@ -307,6 +307,7 @@ jobs:
         path: |
           build-record/*.bin
           build-record/metadata.json
+          build-record/immortalwrt.txt
         compression-level: 0
         if-no-files-found: error
         retention-days: 1
@@ -451,16 +452,20 @@ jobs:
         python3 scripts/stage.py
         node tests/recovery.test.js firmware/recovery.html firmware/immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin
         acceptance=$(sha256sum firmware/accepted-images.json)
-        revision=$(jq -er '.version.revision | capture("^(?<revision>r[0-9]+)-[0-9a-f]+$").revision' inputs/firmware/metadata.json)
+        core=$(<inputs/firmware/immortalwrt.txt)
+        revision=$(jq -er '.version.revision' inputs/firmware/metadata.json)
+        [[ "$core" =~ ^[0-9a-f]{40}$ && "$revision" =~ ^r[0-9]+-[0-9a-f]{7,40}$ && "$core" == "${revision#*-}"* ]] || {
+          echo '::error::Firmware revision does not match the ImmortalWrt commit'; exit 1;
+        }
         timestamps=$(TZ=Asia/Hong_Kong date +'%y.%m.%d_%H.%M.%S|%Y-%m-%d %H:%M:%S %Z')
         IFS='|' read -r stamp build_time <<< "$timestamps"
-        VERSION="SBE1V1K-ImmortalWrt-${revision}-${stamp}"
+        VERSION="SBE1V1K-ImmortalWrt-${revision%%-*}-${stamp}"
         echo "$VERSION" > firmware/version.txt
         RELEASE_NOTES="firmware/release-notes.md"
         cat > "$RELEASE_NOTES" <<EOF
         ## Spectrum / Askey SBE1V1K · ImmortalWrt
 
-        - 上游源码：[ImmortalWrt master](https://github.com/immortalwrt/immortalwrt/tree/master)
+        - 上游源码：[ImmortalWrt master](https://github.com/immortalwrt/immortalwrt/tree/master) · [${revision}](https://github.com/immortalwrt/immortalwrt/commit/${core})
         - 构建时间：${build_time} · [构建详情](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})
         - [首次免拆安装](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#first)：先下载并校验固件和 Windows x64 离线助手。首装可选默认（mainline）或大分区（large），共用同一份固件。
         - [日常升级](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#upgrade)：在 LuCI 上传校验后的 \`squashfs-sysupgrade.bin\`。

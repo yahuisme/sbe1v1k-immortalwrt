@@ -359,6 +359,7 @@ class RetentionTests(unittest.TestCase):
             ('invalid-draft-id', 'Unexpected release identity/state'),
             ('wrong-draft-tag', 'Unexpected release identity/state'),
             ('draft-prerelease', 'Unexpected release identity/state'),
+            ('draft-notes', 'Release notes mismatch'),
             ('draft-replaced-assets', 'Draft assets changed during verification'),
             ('tag-moved-before-public', 'tag commit does not match'),
             ('advance-before-public', 'Obsolete build'),
@@ -376,13 +377,13 @@ class RetentionTests(unittest.TestCase):
 
     def test_public_readback_must_still_match_same_id_state_and_assets(self):
         pages = [[release(OLD, 1), release(CURRENT, 3)]]
-        for fault in ('patch-error', 'wrong-public-id', 'public-still-draft', 'public-digest'):
+        for fault in ('patch-error', 'wrong-public-id', 'public-still-draft', 'public-digest', 'public-notes'):
             with self.subTest(fault=fault):
                 result, calls = self.replay(pages, fault=fault, success=False, with_calls=True)
                 self.assertIn(PUBLIC, calls)
                 self.assertNotIn(API, calls, 'no retention inventory before public readback')
-                self.assertIn('Release asset digest mismatch' if fault == 'public-digest'
-                              else 'Unexpected release identity/state', result.stderr)
+                errors = {'public-digest': 'Release asset digest mismatch', 'public-notes': 'Release notes mismatch'}
+                self.assertIn(errors.get(fault, 'Unexpected release identity/state'), result.stderr)
 
     def test_missing_or_unusable_old_tag_ref_does_not_block_release_delete(self):
         for fault in ('old-ref-error', 'invalid-old-ref'):

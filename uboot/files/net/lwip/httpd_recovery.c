@@ -4013,30 +4013,6 @@ err:
 	return ret;
 }
 
-static int recovery_verify_factory_gpt(
-	struct recovery_status_led_ctrl *status_leds, bool *has_hlos_1p)
-{
-	int ret;
-
-	prog_phase = 1;
-	prog_erase_done = 0;
-	prog_erase_total = ARRAY_SIZE(sbe1v1k_factory_parts);
-	prog_write_done = 0;
-	prog_write_total = 0;
-	prog_total = prog_erase_total;
-	prog_done = 0;
-
-	ret = recovery_check_sbe1v1k_prefix(NULL, has_hlos_1p);
-	if (ret)
-		return ret;
-
-	prog_erase_done = prog_erase_total;
-	prog_done = prog_erase_done;
-	recovery_service_runtime(status_leds);
-
-	return 0;
-}
-
 static int recovery_clone_sbe1v1k_hlos_1(
 	struct recovery_status_led_ctrl *status_leds, size_t progress_base)
 {
@@ -4622,7 +4598,7 @@ static int
 recovery_install_chainloader_fit(const struct recovery_sbe1v1k_layout_desc *layout,
 				 struct recovery_status_led_ctrl *status_leds,
 				 const void *fit, size_t fit_size,
-				 u32 erase_progress_base, size_t write_progress_base)
+				 size_t write_progress_base)
 {
 	struct disk_partition part;
 	struct blk_desc *desc;
@@ -4656,8 +4632,7 @@ recovery_install_chainloader_fit(const struct recovery_sbe1v1k_layout_desc *layo
 		return -ENOMEM;
 
 	prog_phase = 1;
-	ret = recovery_mmc_erase_part(layout->uboot_part, status_leds,
-				      erase_progress_base);
+	ret = recovery_mmc_erase_part(layout->uboot_part, status_leds, 0);
 	if (ret)
 		goto out;
 	prog_phase = 2;
@@ -5269,7 +5244,7 @@ recovery_select_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 	recovery_service_runtime(status_leds);
 
 	ret = recovery_install_chainloader_fit(layout, status_leds,
-					       chainloader_fit, chainloader_size, 0, 0);
+					       chainloader_fit, chainloader_size, 0);
 	if (ret)
 		goto out;
 	ret = recovery_write_appsblenv(status_leds, chainloader_size, layout);
@@ -5302,7 +5277,6 @@ static int recovery_repartition_factory(
 	size_t hlos_clone_size;
 	size_t write_progress;
 	char *repartition_gpt;
-	u32 erase_progress_base;
 	bool has_hlos_1;
 	int ret;
 
@@ -5334,9 +5308,19 @@ static int recovery_repartition_factory(
 		}
 	}
 
-	ret = recovery_verify_factory_gpt(status_leds, &has_hlos_1);
+	ret = recovery_check_sbe1v1k_prefix(NULL, &has_hlos_1);
 	if (ret)
 		return ret;
+
+	/* Stay busy while servicing requests. GPT writes precede the only erase. */
+	prog_phase = 2;
+	prog_erase_done = 0;
+	prog_erase_total = RECOVERY_MMC_ERASE_PROGRESS_STEPS;
+	prog_write_done = 0;
+	prog_write_total = 0;
+	prog_total = prog_erase_total;
+	prog_done = 0;
+	recovery_service_runtime(status_leds);
 
 	ret = recovery_preserve_chainloader_fit(&chainloader_fit, &chainloader_size);
 	if (ret)
@@ -5351,17 +5335,11 @@ static int recovery_repartition_factory(
 
 	recovery_debug_printf("Factory anchors verified. Writing SBE1V1K '%s' GPT layout...\n",
 			      layout->name);
-	prog_phase = 2;
-	prog_erase_done = prog_erase_total;
-	erase_progress_base = prog_erase_total;
-	prog_erase_total += RECOVERY_MMC_ERASE_PROGRESS_STEPS;
-	prog_write_done = 0;
 	hlos_clone_size = has_hlos_1 ? 0 :
 		RECOVERY_SBE1V1K_HLOS_1_SIZE * 512ULL;
 	prog_write_total = hlos_clone_size + 2 + chainloader_size +
 		RECOVERY_APPSBLENV_SIZE;
 	prog_total = prog_erase_total + prog_write_total;
-	prog_done = prog_erase_done;
 	recovery_service_runtime(status_leds);
 	write_progress = 0;
 
@@ -5412,7 +5390,7 @@ static int recovery_repartition_factory(
 
 	ret = recovery_install_chainloader_fit(layout, status_leds,
 					       chainloader_fit, chainloader_size,
-					       erase_progress_base, write_progress + 2);
+					       write_progress + 2);
 	if (ret)
 		goto out;
 

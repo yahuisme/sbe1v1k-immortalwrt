@@ -17,7 +17,7 @@ public partial class Wizard : Window
     Recovery.Backup? backup;
     bool closeAfterStop;
     bool browserOpened;
-    bool holdingReset, pickFirmware;
+    bool resetPrompted, pickFirmware;
     bool installing, attempted, uploaded, completed;
     byte[]? firmware;
     string imageName = "";
@@ -287,7 +287,7 @@ public partial class Wizard : Window
 
     void Prompt(Tftp.Cue step) => Dispatcher.Invoke(() =>
     {
-        holdingReset = true;
+        resetPrompted = true;
         Present(Press, step == Tftp.Cue.Ready ? "按住 Reset，接通电源" : "保持按住 Reset",
             "请勿松手，等待绿色提示。");
         Gesture(true);
@@ -301,7 +301,6 @@ public partial class Wizard : Window
 
     void PageReady(bool resume) => Dispatcher.Invoke(() =>
     {
-        holdingReset = false;
         ProgressLabel.Text = "";
         Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset", "已识别恢复页，正在备份。请保持连接。");
         if (!resume)
@@ -323,7 +322,7 @@ public partial class Wizard : Window
 
     void BeginSession(bool resume)
     {
-        browserOpened = holdingReset = false;
+        browserOpened = resetPrompted = false;
         attempted = installing = uploaded = completed = false;
         firmware = null;
         Standard.IsChecked = true;
@@ -350,6 +349,7 @@ public partial class Wizard : Window
 
     void Verified(Recovery.Backup saved, bool backupOnly)
     {
+        resetPrompted = false;
         backup = saved;
         Step(4, backupOnly);
         Present(Check, "备份已完成", backupOnly ? "分区备份已核验，本次仅备份。\n" + Restore
@@ -384,6 +384,10 @@ public partial class Wizard : Window
         Log($"已核对 {saved.Manifest.Count(row => row.FileName.EndsWith(".img"))} 个分区的长度和 SHA-256。");
         return done.Task;
     }
+
+    // A backup error can replace the green cue before Windows paints it.
+    string StopMessage(string message) => resetPrompted && message.Length != 0
+        ? "若仍按住 Reset，请松手。" + message : message;
 
     void ReturnToSetup(Link link, string message, bool retry, bool atPage)
     {
@@ -492,7 +496,7 @@ public partial class Wizard : Window
             done = null;
             Open.IsEnabled = Stop.IsEnabled = false;
             Activity.IsIndeterminate = false;
-            if (holdingReset && message.Length != 0) message = "请松开 Reset。" + message;
+            message = StopMessage(message);
             if (closeAfterStop)
             {
                 if (message.Length != 0) MessageBox.Show(this, message + "\n" + Restore, "结束助手");

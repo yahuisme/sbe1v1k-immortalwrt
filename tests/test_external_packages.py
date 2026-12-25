@@ -89,6 +89,12 @@ echo '{"packages":[]}'
             # Even matching rootfs and snapshot bytes must agree with the configured key.
             feeds.write_text(valid_feed)
             provenance.write_text(json.dumps(dict(packages=rows, repositories=repositories)))
+            original = installed.read_text()
+            for record in ('P:curl\n', 'P:curl\nV:\n', f'P:{packages[0]}\nV:1\n'):
+                installed.write_text(original + record)
+                with self.assertRaisesRegex(ValueError, 'installed APK'):
+                    module.verify_root(root, provenance)
+            installed.write_text(original)
             repo['key_sha256'] = '0' * 64
             with self.assertRaisesRegex(ValueError, 'runtime signing key'):
                 module.verify_root(root, provenance)
@@ -131,6 +137,12 @@ echo '{"packages":[]}'
                 with self.assertRaisesRegex(ValueError, 'requires APK'):
                     module.snapshot(root, 'unused')
                 self.assertFalse((root / '.external-packages').exists())
+                stale = root / '.external-packages/provenance.json'
+                stale.parent.mkdir()
+                stale.write_text('{}')
+                with self.assertRaisesRegex(ValueError, 'requires APK'):
+                    module.snapshot(root, 'unused')
+                self.assertFalse(stale.exists())
 
     @unittest.skipUnless(os.environ.get('AURORA_APK_FIXTURE'), 'needs verified native APK fixture')
     def test_official_snapshot_and_updatable_rootfs(self):

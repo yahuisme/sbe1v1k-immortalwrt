@@ -175,17 +175,30 @@ async function checkLarge() {
     const rows = partitions(), p = await page({}, rows, '#layout');
     const select = p.visible('layout-select'), check = p.get('confirm-input');
     assert.equal(select.value, 'mainline');
+    const warning = p.visible('layout-warning-copy');
+    const original = warning.textContent;
+    assert.match(original, /关键备份包含.*第 40 分区.*不含完整系统和用户数据/);
     await p.select(candidate);
     check.checked = true; check.emit('change');
     select.value = 'large'; select.emit('change');
     assert.equal(check.checked, false);
-    assert.match(p.visible('layout-warning-copy').textContent, /清空.*数据/);
+    assert.match(warning.textContent, /清空第 27 分区.*关键备份包含.*第 40 分区/);
+    select.value = 'mainline'; select.emit('change');
+    assert.equal(warning.textContent, original);
+    select.value = 'large'; select.emit('change');
     p.get('repartition-button').emit('click');
     assert.equal(p.posts.length, 0);
     check.checked = true; check.emit('change');
     p.get('repartition-button').emit('click');
     assert.equal(p.posts[0].url, '/action/repartition?layout=large');
     assert.equal(select.disabled, true);
+    for (const [phase, erase_done, write_done, erase, write] of [
+      [2, 0, 0, 0, 0], [2, 0, 20, 0, 20], [1, 500, 20, 50, 20],
+      [1, 999, 20, 99, 20], [2, 1000, 80, 100, 80]]) {
+      p.context.updateServerProgress({phase, erase_done, write_done, erase_total: 1000, write_total: 100});
+      assert.equal(p.get('erase-percent').textContent, `${erase}%`);
+      assert.equal(p.get('write-percent').textContent, `${write}%`);
+    }
     if (move !== 'stale') Object.assign(p.info, largeInfo);
     if (move === 'success') rows.splice(0, rows.length, ...largeRows());
     Object.assign(p.status, {ok: 1, reboot: 0});
@@ -572,13 +585,11 @@ async function main() {
     flash.emit('click');
     assert.equal(r.posts.length, Number(first));
   }
-  let scans = 0;
-  const counts = partitions();
-  counts.filter = function(...args) { scans++; return Array.prototype.filter.apply(this, args); };
-  const steady = await page({}, counts);
-  const initial = scans;
+  const steady = await page();
+  const initial = steady.reads.length;
+  steady.context.matchesRows = () => assert.fail('unchanged partition map rescanned');
   await steady.timers[1000]();
-  assert.equal(scans, initial, 'unchanged partition map should not be rescanned');
+  assert.deepEqual(steady.reads.slice(initial), ['/about']);
   const rows = partitions();
   rows.find(row => row.name === 'rsvd_2').start++;
   const mismatch = await page({}, rows);

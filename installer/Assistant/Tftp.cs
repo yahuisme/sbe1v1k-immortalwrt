@@ -86,7 +86,7 @@ internal static class Tftp
         var readers = new List<Socket>(2);
         var buffer = new byte[2048];
         EndPoint any = new IPEndPoint(IPAddress.Any, 0);
-        log("DHCP / TFTP 已就绪。现在按住 Reset 接通电源，保持按住，等助手识别恢复页（限时 5 分钟）。");
+        log("DHCP / TFTP 已就绪。按住 Reset，接通电源。引导传输限时 5 分钟，传输完成后请继续按住，等待绿色松手提示。");
         prompt(Cue.Ready);
         while (true)
         {

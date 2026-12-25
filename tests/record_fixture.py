@@ -116,6 +116,7 @@ def current_release_call(args, fault):
             image = snapshot / next(name for name in names if name.endswith('sysupgrade.bin'))
             raw = image.read_bytes()
             image.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+        state['body'] = Path('firmware/release-notes.md').read_text()
         state.setdefault('uploads', {})[draft_key] = names
         urls = {'foreign-draft-url': draft_url.replace('/fixture/repo/', '/other/repo/'),
                 'malformed-draft-url': draft_url + '?query=1'}
@@ -171,6 +172,9 @@ def current_release_call(args, fault):
             assets.append(dict(id=i, name=name, size=len(data), state='uploaded',
                                digest='sha256:' + hashlib.sha256(data).hexdigest()))
         row = dict(id=CURRENT_ID, tag_name=tag, name=tag, draft=draft, prerelease=False, assets=assets)
+        row['body'] = state['body']
+        if (fault == 'draft-notes' and draft and state['draft_reads'] == 2) or (fault == 'public-notes' and not draft):
+            row['body'] += '\\n'
         if draft:
             changes = {'title': ('name', 'wrong-title'), 'already-public': ('draft', False),
                        'wrong-draft-tag': ('tag_name', 'wrong-tag'), 'draft-prerelease': ('prerelease', True),
