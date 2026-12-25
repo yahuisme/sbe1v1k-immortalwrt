@@ -8,10 +8,10 @@ from zipfile import ZipFile
 
 if __package__:
     from . import boot_bundle
-    from .verify_staged import ASSISTANT, IMAGE, collect
+    from .verify_staged import ASSISTANT, IMAGE, WEB_UBOOT, collect
 else:
     import boot_bundle
-    from verify_staged import ASSISTANT, IMAGE, collect
+    from verify_staged import ASSISTANT, IMAGE, WEB_UBOOT, collect
 
 
 def stage(inputs, output, image_sha, zip_sha, boot_sha):
@@ -56,6 +56,9 @@ def stage(inputs, output, image_sha, zip_sha, boot_sha):
             raise ValueError('Missing assistant program or guide')
         output.mkdir()
         (output / 'recovery.html').write_bytes(z.read(boot_bundle.PAGE))
+        loader = 'boot/' + boot_bundle.SECOND
+        with z.open(loader) as src, (output / WEB_UBOOT).open('xb') as dest:
+            shutil.copyfileobj(src, dest)
     for path in (image, archive):
         shutil.copyfile(path, output / path.name)
     # Keep the two native builds parallel. Pin the validated image inside the
@@ -72,10 +75,12 @@ def stage(inputs, output, image_sha, zip_sha, boot_sha):
             raise ValueError('Invalid release assistant')
     with final.open('rb') as stream:
         zip_sha = boot_bundle.digest(stream)
-    (output / 'SHA256SUMS').write_text(f'{image_sha}  {IMAGE}\n{zip_sha}  {ASSISTANT}\n')
+    # Bind the standalone copy to the sealed member, not a new hash of the copy.
+    expected = {IMAGE: image_sha, ASSISTANT: zip_sha, WEB_UBOOT: hashes[loader]}
+    (output / 'SHA256SUMS').write_text(''.join(f'{sha}  {name}\n' for name, sha in expected.items()))
     entries = collect(output)
     digests = {e['name']: e['digest'] for e in entries}
-    if digests[IMAGE] != 'sha256:' + image_sha or digests[ASSISTANT] != 'sha256:' + zip_sha:
+    if any(digests[name] != 'sha256:' + sha for name, sha in expected.items()):
         raise ValueError('Staging copy differs from native outputs')
     proof = dict(version=1, images=entries)
     (output / 'accepted-images.json').write_text(json.dumps(proof, sort_keys=True) + '\n')

@@ -16,7 +16,7 @@ public partial class Wizard : Window
     Link? current;
     Recovery.Backup? backup;
     bool closeAfterStop;
-    bool browserOpened;
+    bool retryBackup;
     bool resetPrompted, pickFirmware;
     bool installing, attempted, uploaded, completed;
     byte[]? firmware;
@@ -43,11 +43,10 @@ public partial class Wizard : Window
         Expanded.Checked += (_, _) => UpdateImpact();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
-        UseWeb.Checked += ModeChanged;
-        UseAssistant.Checked += ModeChanged;
         BackupOnly.Checked += ModeChanged;
+        BackupOnly.Unchecked += ModeChanged;
+        CriticalBackup.Checked += ScopeChanged;
         FullBackup.Checked += ScopeChanged;
-        FullBackup.Unchecked += ScopeChanged;
         UpdateFolderHint();
         Step(1);
         if (check == null) Refresh(this, new RoutedEventArgs());
@@ -75,13 +74,10 @@ public partial class Wizard : Window
 
     void Step(int number, bool backupOnly = false)
     {
-        // Only automatic installation receives the device's final write status.
-        string[] labels = backupOnly || BackupOnly.IsChecked == true ? ["连接设备", "安装准备", "备份分区", "备份完成"]
-            : UseWeb.IsChecked == true ? ["连接设备", "安装准备", "引导与备份", "网页安装"]
+        string[] labels = backupOnly ? ["连接设备", "备份准备", "备份分区", "备份完成"]
             : ["连接设备", "安装准备", "引导与备份", "刷入固件", "刷机完成"];
         Steps.ItemsSource = labels.Select((label, i) =>
             new Stage(i + 1, label, i + 1 == number, i + 1 < number)).ToArray();
-        // Keep the browser dedicated to recovery during a session.
         Repository.IsEnabled = number < 3;
     }
 
@@ -102,12 +98,12 @@ public partial class Wizard : Window
         }
     }
 
-    void Navigate(FrameworkElement page, bool backupOnly = false)
+    void Navigate(FrameworkElement page)
     {
         foreach (var panel in new[] { Connection, Destination, Session, Success })
             panel.Visibility = panel == page ? Visibility.Visible : Visibility.Collapsed;
         Step(page == Connection ? 1 : page == Destination ? 2 : page == Success ? 5 : 3,
-            backupOnly || Start.Visibility == Visibility.Collapsed);
+            BackupMode);
         // Never fade time-sensitive Reset instructions or errors.
         if (page != Session && page != Success && IsVisible && SystemParameters.ClientAreaAnimation)
             page.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, 1, TimeSpan.FromMilliseconds(140))
@@ -199,20 +195,37 @@ public partial class Wizard : Window
     {
         if (active != null) return;
         Confirmed.IsChecked = false;
-        PreferBackup(false);
+        SetRetry(false);
         Navigate(Connection);
         if (Adapters.SelectedItem is Link selected) CheckNetwork(selected);
         Adapters.Focus();
     }
 
-    void ModeChanged(object sender, RoutedEventArgs e)
+    bool BackupMode => retryBackup || BackupOnly.IsChecked == true;
+
+    void SetRetry(bool retry)
     {
-        if (Destination.Visibility == Visibility.Visible) Step(2, Start.Visibility == Visibility.Collapsed);
+        retryBackup = retry;
+        BackupOnly.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
+        Resume.Style = (Style)FindResource(retry ? "Primary" : "Plain");
+        Resume.Content = retry ? "重新备份" : "仅备份（已在恢复页）";
+        UpdatePreparation();
+    }
+
+    void ModeChanged(object sender, RoutedEventArgs e) => UpdatePreparation();
+
+    void UpdatePreparation()
+    {
+        PrepTitle.Text = BackupMode ? "备份准备" : "安装准备";
+        Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
+        BootHint.Text = retryBackup ? "保持供电和连接。本次仅备份。"
+            : BackupMode ? "断电启动请等提示再通电；已在恢复页请保持供电。" : "请先断电，按提示通电。";
+        if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
     }
 
     void UpdateFolderHint() => FolderHint.Text = FullBackup.IsChecked == true
-        ? "所有分区 · NTFS 或 exFAT · 至少 9 GiB"
-        : "关键分区 · 本地非同步目录 · 至少 256 MiB";
+        ? "本地非同步目录 · NTFS 或 exFAT · 至少 9 GiB"
+        : "本地非同步目录 · 至少 256 MiB";
 
     void ScopeChanged(object sender, RoutedEventArgs e)
     {
@@ -247,12 +260,6 @@ public partial class Wizard : Window
         bool selected = folder.Length != 0;
         EmptyPath.Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
         Start.IsEnabled = Resume.IsEnabled = selected;
-    }
-
-    void PreferBackup(bool retry)
-    {
-        Modes.Visibility = BootHint.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
-        Resume.Style = (Style)FindResource(retry ? "Primary" : "Plain");
     }
 
     const string Power = "M48,24 V48 M35,31 A22,22 0 1 0 61,31";
@@ -320,22 +327,17 @@ public partial class Wizard : Window
 
     void BeginSession(bool resume)
     {
-        browserOpened = resetPrompted = false;
+        resetPrompted = false;
         attempted = installing = uploaded = completed = false;
         firmware = null;
         Standard.IsChecked = true;
-        Automatic.Visibility = Visibility.Collapsed;
-        Fallback.IsExpanded = false;
-        Manual.Visibility = Visibility.Collapsed;
-        InstallAddress.Clear();
+        InstallOptions.Visibility = ShowBackup.Visibility = Visibility.Collapsed;
         backup = null;
-        Open.IsEnabled = false;
         Records.IsExpanded = false;
-        Navigate(Session, resume);
+        Navigate(Session);
         Stop.Visibility = Visibility.Visible;
         Stop.Content = "停止";
         Stop.IsEnabled = true;
-        Open.Visibility = Handoff.Visibility = Visibility.Collapsed;
         Activity.Visibility = Visibility.Visible;
         Activity.IsIndeterminate = true;
         ProgressLabel.Text = "";
@@ -349,23 +351,21 @@ public partial class Wizard : Window
     {
         resetPrompted = false;
         backup = saved;
-        bool blocked = !backupOnly && (!saved.Device.Paired || (firmware == null && UseWeb.IsChecked != true));
+        bool blocked = !backupOnly && (!saved.Device.Paired || firmware == null);
         backupOnly |= blocked;
         Step(4, backupOnly);
         string layout = saved.Device.Large ? "大分区" : "默认布局";
-        Present(Check, "备份已完成", blocked ? "引导或启动设置不匹配，仅可备份。"
-            : backupOnly ? Restore : $"{layout} · {(saved.Device.Ready ? "已识别 Web U-Boot" : "需安装 Web U-Boot")}");
+        string hint = blocked ? (saved.Device.Paired ? "缺少已校验的固件。" : "恢复环境与助手不匹配。") + "仅可备份，请勿刷写。"
+            : backupOnly ? "未刷入固件。退出后请核对网卡设置。"
+            : $"{layout} · {(saved.Device.Ready ? "已识别 Web U-Boot" : "需安装 Web U-Boot")}";
+        Present(Check, backupOnly ? "备份完成" : "备份已完成", hint);
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
-        Handoff.Visibility = Visibility.Visible;
-        Open.Visibility = InstallHint.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
-        Open.IsEnabled = !backupOnly && UseWeb.IsChecked == true;
-        if (!backupOnly && firmware != null)
+        ShowBackup.Visibility = Visibility.Visible;
+        InstallOptions.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
+        if (!backupOnly)
         {
-            Open.IsEnabled = false;
-            Open.Visibility = Visibility.Collapsed;
-            Automatic.Visibility = Visibility.Visible;
             CheckedFile.Text = $"已校验 · {imageName}";
             KeepBoot.Visibility = saved.Device.Ready ? Visibility.Visible : Visibility.Collapsed;
             Standard.Visibility = saved.CanMainline ? Visibility.Visible : Visibility.Collapsed;
@@ -394,7 +394,7 @@ public partial class Wizard : Window
 
     void ReturnToSetup(Link link, string message, bool retry, bool atPage)
     {
-        PreferBackup(retry && atPage);
+        SetRetry(retry && atPage);
         bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected, allowDown: !atPage) && selected == link;
         if (retry && valid && Connected) ChooseDestination();
         else
@@ -402,14 +402,16 @@ public partial class Wizard : Window
             Confirmed.IsChecked = false;
             Navigate(Connection);
         }
-        if (retry && atPage) message += " 请勿刷写。仍在恢复页且未写入时，请保持供电，点「仅备份（已在恢复页）」重试。";
+        if (retry && atPage) message += " 仍在恢复页且尚未写入时，可点「重新备份」。";
         Notify(message + "\n" + Restore);
     }
 
     async void Run(object sender, RoutedEventArgs e)
     {
         bool resume = sender == Resume;
-        if (active != null || Destination.Visibility != Visibility.Visible || (!resume && Start.Visibility != Visibility.Visible)) return;
+        bool backupOnly = BackupMode;
+        if (active != null || Destination.Visibility != Visibility.Visible ||
+            (resume ? !backupOnly : retryBackup)) return;
         if (Adapters.SelectedItem is not Link link || !Connected || Output.Text.Length == 0)
         {
             Notify("请确认接线、网卡和备份目录。");
@@ -418,8 +420,7 @@ public partial class Wizard : Window
         string target = Output.Text;
         bool full = FullBackup.IsChecked == true;
         string? path = null;
-        bool backupOnly = resume || BackupOnly.IsChecked == true;
-        if (!backupOnly && UseAssistant.IsChecked == true)
+        if (!backupOnly)
         {
             path = pickFirmware ? null : Images.AdjacentFirmware(AppContext.BaseDirectory);
             if (path == null)
@@ -498,7 +499,7 @@ public partial class Wizard : Window
             current = null;
             backup = null;
             done = null;
-            Open.IsEnabled = Stop.IsEnabled = false;
+            Stop.IsEnabled = false;
             Activity.IsIndeterminate = false;
             message = StopMessage(message);
             if (closeAfterStop)
@@ -521,81 +522,11 @@ public partial class Wizard : Window
         catch (Exception ex) { Notify(ex.Message); }
     }
 
-    const string InstallUrl = Recovery.Home + "#layout";
-
-    async void OpenPage(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (await PrepareHandoff()) Process.Start(new ProcessStartInfo(InstallUrl) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            Fallback.IsExpanded = true;
-            Log(ex.Message);
-            Notify("未能启动浏览器。若尚未写入，请复制上方地址，在浏览器中打开。");
-        }
-    }
-
-    async Task<bool> PrepareHandoff()
-    {
-        if (!Open.IsEnabled || current == null || backup == null || !backup.Device.Paired || done == null || done.Task.IsCompleted) return false;
-        var saved = backup;
-        var link = current;
-        var session = done;
-        Open.IsEnabled = false;
-        Notify("");
-        ProgressLabel.Text = "正在复核备份…";
-        try
-        {
-            await Task.Run(() => saved.VerifyAsync());
-            if (session != done || session.Task.IsCompleted) return false;
-            if (networkError(link, false) is string error) throw new IOException(error);
-            BrowserHandoff();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            if (session == done && !session.Task.IsCompleted)
-            {
-                Open.IsEnabled = true;
-                Status.Text = "暂不能安装";
-                Cue.Text = "请核对备份和网卡。";
-                Notify("复核失败，请勿刷写。" + ex.Message + "\n" + Restore);
-            }
-            return false;
-        }
-        finally { ProgressLabel.Text = ""; }
-    }
-
-    void BrowserHandoff()
-    {
-        browserOpened = true;
-        Open.IsEnabled = false;
-        Open.Visibility = Handoff.Visibility = Visibility.Collapsed;
-        Notify("");
-        InstallAddress.Text = InstallUrl;
-        Manual.Visibility = Visibility.Visible;
-        Present("M24,48 H72 M52,28 L72,48 52,68", "请在浏览器中继续",
-            "「固件写入完成」且设备自动重启后，点「完成」。\n" +
-            "重启后登录：192.168.6.1（自动获取 IP 和 DNS）");
-        Stop.Visibility = Visibility.Visible;
-        Stop.Content = "完成";
-    }
-
     bool RequestStop()
     {
         if (installing || changingAddress) return false;
         if (attempted && !ConfirmReboot()) return false;
-        if (done != null && browserOpened && MessageBox.Show(this,
-            "仅以下情况可退出：\n" +
-            "• 「固件写入完成」且设备已自动重启。\n" +
-            "• 「写入结果未确认」但在固件上传后亲眼看到设备自动重启。\n" +
-            "• 从未开始写入，决定放弃。退出后恢复原网络设置。\n\n" +
-            "不确定请选「否」，保持供电和连接，勿改网、刷新或重复提交。\n" +
-            "退出不代表写入成功。确认退出？", "结束助手",
-            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
-        Stop.IsEnabled = Open.IsEnabled = false;
+        Stop.IsEnabled = false;
         if (done != null) done.TrySetResult(true);
         else
         {

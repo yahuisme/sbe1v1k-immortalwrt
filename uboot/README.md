@@ -8,7 +8,7 @@
 
 1. **Web U-Boot**：在 Ubuntu 24.04 上构建并校验前置启动器和带中文恢复页的 Web U-Boot。
 2. **刷机助手**：用 .NET 8 直接编译 [C# / WPF 源码](https://github.com/yahuisme/sbe1v1k-immortalwrt/tree/main/installer/Assistant)，生成 Windows x64 应用，内置两份引导文件的长度和 SHA-256，通过自检后打包。
-3. **发布**：将同版固件的 SHA-256 写入助手 ZIP 的 `boot/firmware.sha256`，再生成 `SHA256SUMS`。
+3. **发布**：将同版固件的 SHA-256 写入助手 ZIP 的 `boot/firmware.sha256`。从已校验的 ZIP 中原样提取 `boot/sbe1v1k-chainloader.itb`，以 `SBE1V1K-Web-U-Boot.itb` 发布。`SHA256SUMS` 覆盖固件、助手和独立引导文件。
 
 ## 单独重建引导
 
@@ -33,7 +33,7 @@ sudo apt-get install -y --no-install-recommends \
   build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross \
   bison flex bc swig libssl-dev libgnutls28-dev libncurses-dev python3-dev \
   python3-setuptools python3-pyelftools python3-pycryptodome device-tree-compiler \
-  u-boot-tools uuid-dev curl
+  u-boot-tools uuid-dev curl patch
 ```
 
 </details>
@@ -45,4 +45,4 @@ sudo apt-get install -y --no-install-recommends \
 ## 源码与许可
 
 - [hhaa12321 前置启动器](https://github.com/hhaa12321/SBE1V1K-OpenWrt-Flash-Guide/tree/7563171dfa72aa139944b875805859467862d21c)（MIT）：仅在下载成功后从内存启动 Web U-Boot。
-- [YYH HTTP U-Boot](https://github.com/YYH2913/http-uboot/tree/2e22419e8f7e52fed4103543c659ed2947851448)（GPLv2）：直接维护 `files/` 下的定制文件。构建前按 `upstream.sha256` 核对上游原文件，全部匹配才覆盖。
+- [YYH HTTP U-Boot](https://github.com/YYH2913/http-uboot/tree/2e22419e8f7e52fed4103543c659ed2947851448)（GPLv2）：构建前按 `upstream.sha256` 核对上游原文件，全部匹配才用 `files/` 覆盖。`build.sh` 另修正 lwIP 对末行 `Content-Length` 的解析，补丁不匹配时停止构建。

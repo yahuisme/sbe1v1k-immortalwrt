@@ -32,12 +32,22 @@ while read -r _ file || [[ -n $file ]]; do
     install -Dm644 "$src" "$licenses/files/$file"
     cp "$licenses/files/$file" "$file"
 done < "$licenses/upstream.sha256"
+# Content-Length may be the last header. Include its CRLF, not the body.
+patch -s -f -F0 lib/lwip/lwip/src/apps/http/httpd.c <<'PATCH'
+@@ -1866,3 +1866,3 @@
+       char *scontent_len_end = lwip_strnstr(content_len_num, CRLF,
+-                                            LWIP_MIN((size_t)(crlfcrlf - content_len_num),
++                                            LWIP_MIN((size_t)(crlfcrlf - content_len_num + 2),
+                                                      (size_t)(HTTP_HDR_CONTENT_LEN_DIGIT_MAX_LEN + 8)));
+PATCH
 python3 lib/lwip/httpd/makefsdata.py
 export CROSS_COMPILE=aarch64-linux-gnu-
 make sbe1v1k_chainloader_defconfig
 make -j"$(nproc)"
 bash board/qualcomm/sbe1v1k-chainloader-fit/build-chainloader-fit.sh --payload u-boot.bin --outdir fit
 cp fit/sbe1v1k-chainloader.itb "$second"
+# A format identifier for in-place updates, not a signature. Tag once before sealing.
+fdtput -t s "$second" / sbe1v1k,update yahuisme,sbe1v1k-web-uboot-v1
 (cd "$licenses" && mkimage -f auto.its "$first")
 
 # Validate the FITs that will actually be served, including the compiled HTML.
@@ -88,6 +98,8 @@ for address in (b'172.16.252.1', b'255.255.0.0', b'172.16.252.252', b'172.16.255
     expect(address + b'\0' in code, 'recovery network: ' + address.decode())
 expect('SBE1V1K 恢复中心'.encode() in html and b'172.16.252.1' in html and html in payload, 'recovery page')
 expect(second.stat().st_size <= 4 << 20, 'rsvd_2 capacity')
+expect(prop(second, '/', 'sbe1v1k,update') == 'yahuisme,sbe1v1k-web-uboot-v1' and
+       b'yahuisme,sbe1v1k-web-uboot-v1\0' in second.read_bytes()[:4096], 'web update format')
 check(second, {
     'fdt-1': ('flat_dt', Path('fit/sbe1v1k-chainloader-control.dtb').read_bytes()),
     'kernel-1': ('kernel', Path('fit/sbe1v1k-chainloader-shim.bin').read_bytes()),

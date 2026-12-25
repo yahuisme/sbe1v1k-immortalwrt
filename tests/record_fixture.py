@@ -100,14 +100,15 @@ def current_release_call(args, fault):
     if args[:2] == ['release', 'create']:
         if fault in ('create', 'create-error', 'publish', 'Publish firmware and prune releases'):
             sys.exit(17)
-        # The workflow passes the three attachment paths between tag and flags.
-        if args[2:3] != [tag] or args[6:] != [
+        # The workflow passes the attachment paths between tag and flags.
+        flags = args.index('--target')
+        if args[2:3] != [tag] or args[flags:] != [
                 '--target', commit, '--verify-tag', '--title', tag, '--notes-file',
                 'firmware/release-notes.md', '--prerelease=false', '--draft'] or uploaded:
             sys.exit(19)
-        attachments = [Path(arg) for arg in args[3:6]]
+        attachments = [Path(arg) for arg in args[3:flags]]
         names = sorted(path.name for path in attachments)
-        if len(set(names)) != 3 or any(not path.is_file() for path in attachments):
+        if len(names) != 4 or len(set(names)) != 4 or any(not path.is_file() for path in attachments):
             sys.exit(19)
         snapshot.mkdir(parents=True)
         for path in attachments:
@@ -198,10 +199,15 @@ def current_release_call(args, fault):
             assets.append(dict(assets[0], name='extra.itb'))
         if fault == 'missing':
             assets.pop()
+        phase = 'draft' if draft else 'public'
+        if fault == phase + '-missing-web':
+            assets.remove(next(a for a in assets if a['name'] == 'SBE1V1K-Web-U-Boot.itb'))
+        if fault == phase + '-changed-web':
+            fault = 'digest-chainloader'
         if fault == 'name':
             assets[0]['name'] = 'wrong.itb'
         if fault in ('digest', 'digest-installer', 'digest-chainloader', 'public-digest', 'draft-replaced-assets'):
-            suffix = {'digest-installer': 'installer', 'digest-chainloader': 'chainload-uboot'}.get(fault)
+            suffix = {'digest-installer': 'installer', 'digest-chainloader': 'SBE1V1K-Web-U-Boot.itb'}.get(fault)
             asset = next(a for a in assets if suffix in a['name']) if suffix else assets[0]
             if fault == 'draft-replaced-assets':
                 if draft and state['draft_reads'] > 1:

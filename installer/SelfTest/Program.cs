@@ -22,7 +22,7 @@ if (args.Length == 1)
 {
     var images = Images.Load(args[0]);
     Check(images.First.Length == BootPins.FirstSize && images.Second.Length == BootPins.SecondSize, "offline boot bundle");
-    Check(Recovery.IsPage(File.ReadAllText(Path.Combine(args[0], BootPins.Page))), "bundled install page");
+    Check(Recovery.IsPage(File.ReadAllText(Path.Combine(args[0], BootPins.Page))), "bundled recovery page");
     images.Second[^1] ^= 1;
     Reject(() => Images.Verify(Images.Second, images.Second), "modified offline chainloader");
 }
@@ -180,6 +180,7 @@ Check(!Recovery.CheckProfile(profileJson).Paired, "older recovery is backup only
 string about = profileJson[..^1] + ",\"boot_ready\":1,\"boot_sha256\":\"" + BootPins.SecondSha + "\"}";
 Check(Recovery.CheckProfile(about.Replace("135266304", "134217728")) == new Recovery.Device(false, true, true), "paired mainline");
 Check(Recovery.IsPage(FakeDevice.Page) && !Recovery.IsPage(FakeDevice.Page.Replace("firmware-actions", "missing")) &&
+    !Recovery.IsPage(FakeDevice.Page.Replace("backup-button", "missing")) &&
     !Recovery.IsPage("<html>U-Boot</html>"), "recovery page markers");
 string[] routes = ["/about", "/partitions", "/backup/boot0.bin", "/backup/boot1.bin",
     .. Enumerable.Range(1, 26).Select(i => $"/backup/partition-{i}.bin"), "/backup/partition-40.bin"];
@@ -307,10 +308,14 @@ try
                     File.WriteAllBytes(path, data);
                     data[0] ^= 1;
                 }
-                try { await backup.VerifyAsync(); throw new Exception("accepted changed backup: " + file); }
+                try
+                {
+                    await Recovery.Install(client, backup, [1], Recovery.Plan.Mainline, _ => { }, CancellationToken.None);
+                    throw new Exception("accepted changed backup: " + file);
+                }
                 catch (Exception ex) when (ex is InvalidDataException or FileNotFoundException)
                 {
-                    Check(ex.Message.Contains(file), "handoff blocked: " + file);
+                    Check(device.Calls == routes.Length && ex.Message.Contains(file), "changed backup blocked install: " + file);
                 }
                 File.WriteAllBytes(path, data);
             }
@@ -330,7 +335,7 @@ Console.WriteLine($"{count} offline checks passed");
 
 sealed class FakeDevice(string about, string json, string[] routes, string[] names, string fault) : HttpMessageHandler
 {
-    public const string Page = """SBE1V1K 恢复中心 U-Boot SBE1V1K_REPARTITION id="layout-options" id="firmware-actions" /partitions /about""";
+    public const string Page = """SBE1V1K 恢复中心 U-Boot id="partition-select" id="backup-button" id="firmware-actions" /partitions /about""";
     public int Calls { get; private set; }
     public int Probes { get; private set; }
 
@@ -340,7 +345,7 @@ sealed class FakeDevice(string about, string json, string[] routes, string[] nam
         {
             if (++Probes == 1 && fault == "inventory")
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-            string page = fault == "old-page" ? Page.Replace("layout-options", "missing") : Page;
+            string page = fault == "old-page" ? Page.Replace("partition-select", "missing") : Page;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(page) });
         }
         int n = Calls++;

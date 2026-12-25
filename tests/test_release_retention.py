@@ -223,8 +223,7 @@ class RetentionTests(unittest.TestCase):
             if success and PUBLIC in calls:
                 self.assertEqual(calls.count(API), 1 + raw_ref_reads + post_lists)
             self.assertEqual(create[2], CURRENT)
-            expected_images = ASSETS
-            self.assertEqual({Path(arg).name for arg in create[3:6]}, set(expected_images))
+            self.assertCountEqual(create[3:create.index('--target')], ['firmware/' + name for name in ASSETS])
             self.assertEqual(create[create.index('--target') + 1], 'a' * 40)
             self.assertEqual(create[create.index('--title') + 1], CURRENT)
             if API in calls:
@@ -254,7 +253,21 @@ class RetentionTests(unittest.TestCase):
                 self.assertNotIn(API, calls[:calls.index(PUBLIC)])
 
     def test_current_plus_one_old_deletes_exact_release_and_tag(self):
-        self.replay([[release(OLD, 1), release(CURRENT, 3)]], [1], checked=[1])
+        old = release(OLD, 1)
+        old['assets'] = [{'name': name} for name in ASSETS if name != 'SBE1V1K-Web-U-Boot.itb']
+        self.assertEqual(len(old['assets']), 3)
+        self.replay([[old, release(CURRENT, 3)]], [1], checked=[1])
+
+    def test_missing_or_changed_web_uboot_blocks_publication_or_pruning(self):
+        pages = [[release(OLD, 1), release(CURRENT, 3)]]
+        for phase in ('draft', 'public'):
+            for fault, diagnostic in (('missing-web', 'Release asset count mismatch'),
+                                      ('changed-web', 'Release asset digest mismatch: SBE1V1K-Web-U-Boot.itb')):
+                with self.subTest(phase=phase, fault=fault):
+                    result, calls = self.replay(pages, fault=f'{phase}-{fault}', success=False, with_calls=True)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertEqual(PUBLIC in calls, phase == 'public')
+                    self.assertNotIn(API, calls)
 
     def test_rest_list_omitting_verified_publication_does_not_block_retention(self):
         self.replay([[release(OLD, 1), release(CURRENT, 3)]], [1], checked=[1], fault='rest-omits-current')
@@ -268,7 +281,7 @@ class RetentionTests(unittest.TestCase):
             staged_images(base)
             (base / 'firmware/unselected.itb').write_bytes(b'not attached')
             paths = sorted(base / 'firmware' / name for name in ASSETS)
-            self.assertEqual(len(paths), 3)
+            self.assertEqual(len(paths), 4)
             (base / 'upload inputs').mkdir()
             uploaded = {p.name: b'\x00\xffuploaded-' + p.name.encode() for p in paths}
             for name, data in uploaded.items():
@@ -361,6 +374,7 @@ class RetentionTests(unittest.TestCase):
             ('draft-prerelease', 'Unexpected release identity/state'),
             ('draft-notes', 'Release notes mismatch'),
             ('draft-replaced-assets', 'Draft assets changed during verification'),
+            ('extra', 'Release asset count mismatch'),
             ('tag-moved-before-public', 'tag commit does not match'),
             ('advance-before-public', 'Obsolete build'),
         ):

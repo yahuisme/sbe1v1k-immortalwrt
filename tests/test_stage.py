@@ -1,16 +1,18 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from unittest.mock import patch
 from zipfile import BadZipFile, ZipFile
 
 import yaml
 from scripts import boot_bundle
 from scripts.stage import stage
-from scripts.verify_staged import ASSETS, ASSISTANT, IMAGE, verify
+from scripts.verify_staged import ASSETS, ASSISTANT, IMAGE, collect, verify
 
 
 GUIDE = 'sbe1v1k-first-flash.md'
@@ -46,6 +48,7 @@ class PublishTests(unittest.TestCase):
         install, = (line for step in jobs['uboot']['steps'] for line in step.get('run', '').splitlines()
                     if line.startswith('sudo apt-get install '))
         self.assertIn('libc6-dev-arm64-cross', install.split())
+        self.assertIn('patch', install.split())
         upload, = (s for s in jobs['firmware']['steps'] if s.get('id') == 'artifact')
         self.assertEqual(upload.get('if'), "${{ !cancelled() && steps.formal.outcome == 'success' }}")
         self.assertEqual(jobs['firmware']['outputs']['artifact'],
@@ -87,7 +90,12 @@ class PublishTests(unittest.TestCase):
                 result = subprocess.run(['bash', '-ec', script], cwd=tmp, capture_output=True, text=True)
                 if revision == 'r51-abcdef12':
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn('/immortalwrt/commit/' + core, (output / 'release-notes.md').read_text())
+                    notes = (output / 'release-notes.md').read_text()
+                    self.assertIn('/immortalwrt/commit/' + core, notes)
+                    self.assertIn('`SBE1V1K-Web-U-Boot.itb`', notes)
+                    self.assertIn('/sbe1v1k-first-flash.md#web-uboot)', notes)
+                    self.assertIn('已安装本项目', notes)
+                    self.assertIn('不改变分区布局和系统', notes)
                     self.assertTrue((output / 'version.txt').read_text().startswith('SBE1V1K-ImmortalWrt-r51-'))
                 else:
                     self.assertNotEqual(result.returncode, 0)
@@ -158,9 +166,9 @@ class PublishTests(unittest.TestCase):
         self.assertNotEqual(project.findtext('PropertyGroup/PublishTrimmed'), 'true')
         window, names = self.wizard_nodes()
         self.assertEqual(window.get('Title'), 'SBE1V1K 刷机助手')
-        for name, handler in [('Start', 'Run'), ('Resume', 'Run'), ('Open', 'OpenPage'), ('Stop', 'Finish')]:
+        for name, handler in [('Start', 'Run'), ('Resume', 'Run'), ('ShowBackup', 'OpenBackup'), ('Stop', 'Finish')]:
             self.assertEqual(names[name].get('Click'), handler)
-        for name in ('Open', 'Stop'):
+        for name in ('Start', 'Resume', 'Stop'):
             self.assertEqual(names[name].get('IsEnabled'), 'False')
         self.assertEqual(names['Adapters'].get('SelectionChanged'), 'AdapterChanged')
         self.assertEqual(window.get('Closing'), 'OnClosing')
@@ -170,7 +178,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Connection', list(nodes))
         for panel, controls in [('Connection', ('Adapters', 'Confirmed', 'Next')),
                                 ('Destination', ('Output', 'Start', 'Resume', 'Back')),
-                                ('Session', ('Status', 'Cue', 'Open', 'Stop'))]:
+                                ('Session', ('Status', 'Cue', 'InstallOptions', 'ShowBackup', 'Stop'))]:
             self.assertEqual(nodes[panel].get('Visibility', 'Visible'),
                              'Visible' if panel == 'Connection' else 'Collapsed')
             for control in controls:
@@ -180,7 +188,7 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn(nodes['Cue'], nodes['Records'].iter())
         self.assertEqual(nodes['Next'].get('Click'), 'ContinueSetup')
         self.assertEqual(nodes['Back'].get('Click'), 'GoBack')
-        self.assertEqual(nodes['Open'].get('Visibility'), 'Collapsed')
+        self.assertEqual(nodes['ShowBackup'].get('Visibility'), 'Collapsed')
 
     def test_wizard_sidebar(self):
         _, nodes = self.wizard_nodes()
@@ -240,6 +248,23 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(headings, [f'### {i:02}　{title}' for i, title in enumerate(
             ('连接设备', '安装准备', '引导与备份', '刷入固件', '刷机完成'), 1)])
 
+    def test_backup_scope_and_intent(self):
+        _, nodes = self.wizard_nodes()
+        choices = [e for e in nodes['Destination'].iter() if e.tag.endswith('}RadioButton')]
+        self.assertEqual([''.join(e.itertext()).strip() for e in choices],
+                         ['备份关键分区（推荐）', '备份所有分区（耗时较长）'])
+        critical, full = choices
+        self.assertTrue(critical.get('GroupName'))
+        self.assertEqual(critical.get('GroupName'), full.get('GroupName'))
+        self.assertEqual(critical.get('IsChecked'), 'True')
+        self.assertNotEqual(full.get('IsChecked'), 'True')
+        only, = [e for e in nodes['Destination'].iter() if e.tag.endswith('}CheckBox')]
+        self.assertIs(only, nodes['BackupOnly'])
+        self.assertNotEqual(only.get('IsChecked'), 'True')
+        self.assertEqual(''.join(only.itertext()).strip(), '仅备份，不刷入固件')
+        self.assertEqual(nodes['Start'].text, '引导并备份')
+        self.assertEqual(nodes['Resume'].get('Visibility'), 'Collapsed')
+
     def test_setup_polish(self):
         assistant = Path('installer/Assistant')
         _, nodes = self.wizard_nodes()
@@ -249,14 +274,6 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(nodes['ManualAddress'].get('Visibility'), 'Collapsed')
         self.assertIn('172.16.252.252', ''.join(nodes['ManualAddress'].itertext()))
         self.assertNotIn('自动安装', ''.join(nodes['Destination'].itertext()))
-        self.assertEqual(nodes['UseAssistant'].get('IsChecked'), 'True')
-        for option in ('UseWeb', 'BackupOnly'):
-            self.assertIn(nodes[option], nodes['Modes'].iter())
-            self.assertEqual(nodes[option].get('GroupName'), nodes['UseAssistant'].get('GroupName'))
-        actions = list(nodes['Handoff'])
-        self.assertLess(actions.index(nodes['Open']), actions.index(nodes['ShowBackup']))
-        self.assertEqual(nodes['ShowBackup'].get('Click'), 'OpenBackup')
-        self.assertEqual(nodes['Handoff'].get('Visibility'), 'Collapsed')
         self.assertIn('Steps', nodes)
         project = ET.parse(assistant / 'Assistant.csproj')
         icon = (assistant / project.findtext('PropertyGroup/ApplicationIcon')).read_bytes()
@@ -311,7 +328,7 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn('大分区不能切回', Path(GUIDE).read_text())
         for key in ('boot_ready', 'boot_sha256'):
             self.assertIn(key, Path('installer/Assistant/Recovery.cs').read_text())
-            self.assertEqual(source.count(r'\"' + key + r'\"'), 2)
+            self.assertEqual(source.count(r'\"' + key + r'\"'), 1)
 
     def test_assistant_profile(self):
         source = Path('installer/Assistant/Recovery.cs').read_text()
@@ -331,7 +348,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Recovery.CheckFolder(target, full)', preflight)
         self.assertIn('Images.AdjacentFirmware(', preflight)
         self.assertIn('firmware = Images.Firmware(path)', preflight)
-        selection = source.split('void PickBackup(')[1].split('void PreferBackup(')[0]
+        selection = source.split('void PickBackup(')[1].split('void SetFolder(')[0]
         self.assertIn('SetFolder("")', selection.split('catch (Exception ex)')[1])
         self.assertIn('if (checkingFolder) SetFolder("");', run)
         committed = run.split('await Recovery.Save(')[1].split('catch (')[0]
@@ -350,27 +367,62 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Task<Backup> Save(HttpClient', recovery)
         self.assertIn('await WaitPage(client, token);', recovery.split('Task<Backup> Save(HttpClient')[1])
         self.assertIn('await Recovery.Save(client,', Path('installer/SelfTest/Program.cs').read_text())
-        handoff = source.split('Task<bool> PrepareHandoff(')[1].split('void BrowserHandoff(')[0]
-        self.assertLess(handoff.index('VerifyAsync('), handoff.index('BrowserHandoff();'))
-        self.assertIn('if (await PrepareHandoff())', source)
+        install = Path('installer/Assistant/Install.cs').read_text().split('report(Phase.Check);')[1]
+        self.assertLess(install.index('await saved.VerifyAsync(token);'), install.index('await Identify(false);'))
+        self.assertLess(install.index('await Identify(false);'), install.index('await Post('))
 
-    def test_assistant_browser_fallback(self):
+    def test_assistant_recovery_probe(self):
+        source = Path('installer/Assistant/Recovery.cs').read_text()
+        probe = source.split('bool IsPage(')[1].split('internal sealed record Device')[0]
+        self.assertNotRegex(probe, 'layout-options|SBE1V1K_REPARTITION')
+        page = Path('uboot/files/lib/lwip/httpd/htdocs/index.html').read_text()
+        fixture = Path('installer/SelfTest/Program.cs').read_text().split('const string Page = """')[1].split('"""')[0]
+        for marker in ('SBE1V1K 恢复中心', 'U-Boot', 'id="firmware-actions"', 'id="partition-select"',
+                       'id="backup-button"',
+                       '/partitions', '/about'):
+            self.assertIn(marker, probe.replace('\\"', '"'))
+            self.assertIn(marker, fixture)
+            self.assertIn(marker, page)
+        save = source.split('Task<Backup> Save(HttpClient')[1]
+        self.assertLess(save.index('await WaitPage('), save.index('pageReady();'))
+        self.assertLess(save.index('pageReady();'), save.index('await SaveCritical('))
+
+    def test_assistant_backup_route(self):
+        wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
+        self.assertIn('["连接设备", "备份准备", "备份分区", "备份完成"]', wizard)
+        self.assertIn('BackupMode => retryBackup || BackupOnly.IsChecked == true;', wizard)
+        self.assertIn('SetRetry(retry && atPage);', wizard)
+        self.assertIn('Resume.Content = retry ? "重新备份" : "仅备份（已在恢复页）";', wizard)
+        run = wizard.split('async void Run(')[1].split('void OpenBackup(')[0]
+        self.assertIn('bool backupOnly = BackupMode;', run)
+        self.assertIn('resume ? !backupOnly : retryBackup', run)
+        pick = run.split('if (!backupOnly)')[1].split('using var cts')[0]
+        self.assertIn('Images.AdjacentFirmware(', pick)
+        self.assertIn('new OpenFileDialog', pick)
+        self.assertIn('if (!resume)', run.split('await Tftp.BootAsync')[0])
         _, nodes = self.wizard_nodes()
-        self.assertIn('InstallAddress', nodes)
-        self.assertIn(nodes['InstallAddress'], nodes['Session'].iter())
-        self.assertNotIn(nodes['InstallAddress'], nodes['Handoff'].iter())
-        self.assertTrue(nodes['InstallAddress'].tag.endswith('}TextBox'))
-        self.assertEqual(nodes['InstallAddress'].get('IsReadOnly'), 'True')
-        self.assertEqual(nodes['Manual'].get('Visibility'), 'Collapsed')
-        self.assertIn(nodes['InstallAddress'], nodes['Manual'].iter())
-        fallback = nodes['Fallback']
-        self.assertTrue(fallback.tag.endswith('}Expander'))
-        self.assertEqual(fallback.get('IsExpanded'), 'False')
-        self.assertIn(nodes['InstallAddress'], fallback.iter())
-        self.assertIn('尚未写入', ''.join(fallback.itertext()))
-        warnings = ''.join(node.text or '' for node in nodes['Manual'] if node is not fallback)
-        for cue in ('状态不明', '断电', '拔线', '改网', '刷新', '重启', '重复提交'):
-            self.assertIn(cue, warnings)
+        self.assertEqual([e.get('Click') for e in nodes['Session'].iter() if e.tag.endswith('}Button')],
+                         ['InstallNow', 'OpenBackup', 'Finish'])
+        self.assertIn(nodes['Write'], nodes['InstallOptions'].iter())
+        self.assertIn(nodes['InstallHint'], nodes['InstallOptions'].iter())
+        self.assertNotIn(nodes['ShowBackup'], nodes['InstallOptions'].iter())
+
+    def test_firmware_uses_verified_layout(self):
+        source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        prepare = source.split('static int recovery_mmc_stream_prepare(', 1)[1].split('\n}', 1)[0]
+        self.assertIn('recovery_check_sbe1v1k_map(layout->id)', source)
+        for check in ('recovery_verify_sbe1v1k_gpt(layout, true)', 'recovery_boot_ready()'):
+            self.assertLess(prepare.index(check), prepare.index('recovery_mmc_erase_part('))
+        for part in ('kernel', 'rootfs', 'data'):
+            self.assertIn(f'recovery_mmc_erase_part(layout->{part}_part,', prepare)
+        self.assertNotIn('"recovery_part_', source)
+        self.assertRegex(source, r'marker == RECOVERY_SBE1V1K_LAYOUT_QWRT\)\s+return -EPERM;')
+        for layout in ('mainline', 'large'):
+            self.assertIn(f'"?format=tar&profile={layout}&board=askey_sbe1v1k"', source)
+        self.assertIn('recovery_stream.total_expected != content_len', source)
+        self.assertIn('recv_off != recv_total', source)
+        self.assertLess(source.index('rc = recovery_mmc_stream_verify_sbe1v1k_firmware();'),
+                        source.index('prog_reboot = 1;'))
 
     def test_delayed_flash_reserves_storage(self):
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
@@ -379,8 +431,8 @@ class PublishTests(unittest.TestCase):
         self.assertRegex(source, r'post_delay_cb\(void \*arg\)[^}]+flash_request = 1;')
         self.assertRegex(source, r'if \(flash_request > 0\) \{[^}]+flash_image\(&status_leds\);\s+flash_request = 0;')
         busy = source.split('static bool recovery_storage_busy(void)', 1)[1].split('\n}', 1)[0]
-        for flag in ('post_connection', 'flash_request', 'prepare_request', 'restore_prepare_request'):
-            self.assertRegex(busy, rf'\b{flag}\b')
+        for flag in ('post_connection', 'flash_request', 'prepare_request', 'recovery_stream.verifying', 'prog_reboot', 'reboot_request'):
+            self.assertRegex(busy, rf'\b{re.escape(flag)}\b')
         for entry, before in [('httpd_post_begin', 'post_ok = 0'), ('recovery_open_backup', 'blk_get_device_by_str'),
                               ('recovery_open_partitions', 'blk_get_device_by_str')]:
             body = source.split(entry + '(', 1)[1].split('\n}', 1)[0]
@@ -402,14 +454,14 @@ class PublishTests(unittest.TestCase):
                            ('DHCP_CLIENT_IPADDR', '172.16.252.252'), ('DHCP_BROADCAST_IPADDR', '172.16.255.255')]:
             self.assertIn(['#define', 'RECOVERY_' + key, f'"{value}"'], [line.split() for line in source])
 
-    def test_first_install_handoff(self):
-        wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
-        page = Path('installer/Assistant/Wizard.xaml').read_text()
-        self.assertIn('打开网页安装', page)
-        self.assertIn('Verified(saved, backupOnly);', wizard)
-        self.assertIn('Open.IsEnabled = !backupOnly && UseWeb.IsChecked == true;', wizard)
-        self.assertIn('Recovery.Home + "#layout"', wizard)
-        self.assertIn('Open.IsEnabled = false;', wizard.split('void OpenPage(')[1].split('bool RequestStop')[0])
+    def test_first_install_in_assistant(self):
+        assistant = Path('installer/Assistant')
+        source = ''.join(p.read_text() for p in assistant.glob('Wizard.*'))
+        self.assertNotRegex(source, 'UseWeb|UseAssistant|Handoff|OpenPage|InstallAddress|Fallback|browserOpened|#layout|网页安装')
+        self.assertIn('Verified(saved, backupOnly);', source)
+        self.assertIn('!saved.Device.Paired || firmware == null', source)
+        self.assertIn('InstallOptions.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;', source)
+        self.assertIn('Recovery.Install(link, saved, bytes, plan, ReportInstall)', source)
         guide = Path(GUIDE).read_text().split('## 免拆安装与重装')[1].split('## 日常升级')[0]
         self.assertNotIn('SBE1V1K_REPARTITION', guide)
         _, nodes = self.wizard_nodes()
@@ -417,39 +469,37 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(hint, '将清空系统和配置。')
         self.assertIn('勿断电、拔线、重启或退出助手', Path('installer/Assistant/Wizard.Install.cs').read_text())
         self.assertNotRegex(hint, '选择布局|预检固件|上传同一份固件')
-        self.assertNotIn('打开备份文件夹', guide)
-        order = ['### 04　刷入固件', '备份已完成', '默认（mainline）', '大分区（large）',
-                 '仅重装系统', '完整安装', '### 05　刷机完成', '固件写入完成', '首次登录', '打开网页安装',
-                 '选择固件', '已识别双布局固件', '已备份，确认保留原厂底层引导', '核对失败',
-                 '就绪', 'Web U-Boot 已安装', '请上传已检查的固件', '上传并刷入固件']
+        order = ['备份关键分区（推荐）', '256 MiB', '备份所有分区（耗时较长）', '9 GiB', '选择目录',
+                 '引导并备份', '仅备份，不刷入固件', '备份准备', '打开备份文件夹',
+                 '### 04　刷入固件', '备份已完成', '默认（mainline）', '大分区（large）',
+                 '仅重装系统', '完整安装', '### 05　刷机完成', '固件写入完成', '首次登录']
         self.assertEqual(sorted(order, key=guide.index), order)
-        self.assertIn('备份所有分区', guide)
         self.assertEqual(nodes['Write'].get('Click'), 'InstallNow')
         self.assertEqual(nodes['Standard'].get('IsChecked'), 'True')
-        self.assertEqual(nodes['Automatic'].get('Visibility'), 'Collapsed')
+        self.assertEqual(nodes['InstallOptions'].get('Visibility'), 'Collapsed')
 
     def test_wizard_exit_and_login(self):
         wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
         guide = Path(GUIDE).read_text()
         verified = wizard.split('void Verified(')[1].split('async void Run(')[0]
         self.assertIn('Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;', verified)
-        handoff = wizard.split('void BrowserHandoff()')[1].split('bool RequestStop')[0]
-        self.assertIn('Stop.Visibility = Visibility.Visible;', handoff)
-        self.assertIn('Stop.Content = "完成";', handoff)
+        self.assertIn('if (backupOnly) Stop.Content = "完成";', verified)
         self.assertIn('结束助手', wizard)
-        for cue in ('自动获取 IP 和 DNS', '192.168.6.1', '恢复原网络设置', '改网'):
-            self.assertIn(cue, wizard)
+        self.assertIn('恢复原网络设置', wizard)
         self.assertIn('Recovery.CheckFolder(', wizard.split('void PickBackup(')[1].split('void Present(')[0])
-        self.assertNotIn('「写入完成」', wizard)
         stop = wizard.split('bool RequestStop()')[1].split('void Finish(')[0]
-        self.assertRegex(handoff, '固件写入完成.*自动重启.*点「完成」')
-        self.assertIn('固件写入完成', stop)
-        for text in (stop, guide.split('**写入报错或状态不明？**')[1]):
-            self.assertRegex(text, '写入结果未确认.*固件上传后.*亲眼看到设备自动重启')
-        self.assertIn('退出不代表写入成功', stop)
-        self.assertIn('MessageBoxResult.No', stop)
-        self.assertIn('从未开始写入', stop)
-        self.assertRegex(stop, '刷新.*重复提交')
+        self.assertIn('if (installing || changingAddress) return false;', stop)
+        self.assertIn('if (attempted && !ConfirmReboot()) return false;', stop)
+        install = Path('installer/Assistant/Wizard.Install.cs').read_text()
+        confirm = install.split('bool ConfirmReboot()')[1]
+        self.assertIn('if (!uploaded)', confirm)
+        self.assertIn('leaveNetwork = true;', confirm)
+        self.assertIn('退出不代表成功', confirm)
+        self.assertEqual(confirm.count('MessageBoxResult.No'), 2)
+        for text in (confirm, guide.split('**写入报错或状态不明？**')[1]):
+            self.assertRegex(text, r'(?s)写入结果未确认.*固件上传后.*亲眼看到设备自动重启')
+        self.assertRegex(install, '勿改网.*重启.*重复提交')
+        self.assertIn('重新备份', guide)
         self.assertIn('仅备份（已在恢复页）', guide)
         self.assertNotRegex(guide + wizard, '另存|仅结束备份|复制到另一块磁盘')
         self.assertIn('自动获取 IP 和 DNS', guide)
@@ -511,15 +561,54 @@ class PublishTests(unittest.TestCase):
         prompts = ['按住 Reset，接通电源', '保持按住 Reset', '松开 Reset']
         self.assertNotIn('再次按住', first)
         self.assertEqual(sorted(prompts, key=first.index), prompts)
-        handoff = first.split('仅备份后继续首装', 1)[-1].split('1. 在网页', 1)[0]
-        steps = ['退出助手', '手动设置', '打开[安装页]']
-        self.assertEqual(sorted(steps, key=handoff.index), steps)
+        readme = Path('README.md').read_text()
+        self.assertNotRegex(guide + readme, r'网页(?:手动)?安装|手动安装|#manual|/#layout|下载全部分区|\.tar')
+        anchors = re.findall(r'<a id="([^"]+)"></a>', guide)
+        self.assertEqual(len(set(anchors)), len(anchors))
+        self.assertTrue({'files', 'first', 'layout', 'upgrade', 'recovery'} <= set(anchors))
+        for target in re.findall(r'\((?:sbe1v1k-first-flash\.md)?#([^)]+)\)', guide + readme):
+            self.assertIn(target, anchors)
+        self.assertIn('下载所选分区', recovery)
         recovery = recovery.split('## 常见问题')[0]
         self.assertNotIn('二阶段', recovery)
         self.assertNotIn('安装 Web U-Boot', recovery)
         cues = ['接通电源', '绿灯', '5 秒', '按住 Reset', '彩色', '松开 Reset',
                 'http://172.16.252.1/', '选择固件', '固件写入完成', 'http://192.168.6.1/']
         self.assertEqual(sorted(cues, key=recovery.index), cues)
+
+    def test_lwip_post_header_boundary(self):
+        # Exercise the build-time correction against the pinned lwIP expression.
+        script = Path('uboot/build.sh').read_text().split('done < "$licenses/upstream.sha256"')[1]
+        script = script.split('python3 lib/lwip/httpd/makefsdata.py')[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            httpd = Path(tmp, 'lib/lwip/lwip/src/apps/http/httpd.c')
+            httpd.parent.mkdir(parents=True)
+            httpd.write_text('      char *scontent_len_end = lwip_strnstr(content_len_num, CRLF,\n'
+                             '                                            LWIP_MIN((size_t)(crlfcrlf - content_len_num),\n'
+                             '                                                     (size_t)(HTTP_HDR_CONTENT_LEN_DIGIT_MAX_LEN + 8)));\n')
+            subprocess.run(['bash', '-ec', script], cwd=tmp, check=True)
+            expr = re.search(r'crlfcrlf - content_len_num(?: \+ (\d+))?\)', httpd.read_text())
+            extra = int(expr[1] or 0)
+            for tail in (b'\r\nConnection: close', b''):
+                data = b'18' + tail + b'\r\n\r\n'
+                end = data.index(b'\r\n\r\n')
+                self.assertEqual(data.find(b'\r\n', 0, min(end + extra, 18)), 2, tail)
+            self.assertEqual(extra, 2, 'include only the final header CRLF')
+
+    def test_web_update_contract(self):
+        from scripts.verify_staged import WEB_UBOOT
+        guide = Path(GUIDE).read_text().split('<a id="web-uboot"></a>')[1].split('## 常见问题')[0]
+        html = Path('uboot/files/lib/lwip/httpd/htdocs/index.html').read_text()
+        for label in (WEB_UBOOT, '选择更新文件', '确认更新', 'Web U-Boot 更新完成', '校验未通过，未写入'):
+            self.assertIn(label, guide)
+            self.assertIn(label, html)
+        server = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        for text in (html, server, Path('uboot/build.sh').read_text()):
+            self.assertIn('yahuisme,sbe1v1k-web-uboot-v1', text)
+        for path in ('installer/Assistant/Install.cs', 'installer/SelfTest/InstallChecks.cs'):
+            app = Path(path).read_text()
+            self.assertIn('update_sha256', app)
+            self.assertNotIn('/upload/uboot', app)
 
     def test_boot_sources(self):
         root = Path('uboot/files')
@@ -580,20 +669,50 @@ class PublishTests(unittest.TestCase):
             package(payload, Path(GUIDE).read_text().replace('\n', '\r\n').encode())
             stage(root, output, digest(image), digest(archive), binding)
             self.assertEqual((output / 'recovery.html').read_bytes(), payload[boot_bundle.PAGE])
+            web = output / 'SBE1V1K-Web-U-Boot.itb'
+            member = 'boot/sbe1v1k-chainloader.itb'
+            self.assertEqual(web.read_bytes(), payload[member])
             with ZipFile(output / ASSISTANT) as final:
+                self.assertEqual(final.read(member), web.read_bytes())
                 self.assertEqual(final.read(GUIDE).replace(b'\r\n', b'\n'), Path(GUIDE).read_text().encode())
                 self.assertEqual(final.read('boot/firmware.sha256'), (digest(image) + '\n').encode())
                 self.assertEqual(set(final.namelist()), set(payload) | {
                     GUIDE, 'SBE1V1K 刷机助手.exe', 'boot/firmware.sha256'})
             self.assertNotEqual(digest(output / ASSISTANT), digest(archive))
             proof = output / 'accepted-images.json'
-            self.assertEqual({p.name for p in verify(output, proof, digest(proof))}, set(ASSETS))
-            self.assertEqual(len(json.loads(proof.read_text())['images']), 3)
+            self.assertCountEqual([p.name for p in verify(output, proof, digest(proof))],
+                                  [IMAGE, ASSISTANT, web.name, 'SHA256SUMS'])
             self.assertEqual((output / 'SHA256SUMS').read_text(),
-                             f'{digest(image)}  {IMAGE}\n{digest(output / ASSISTANT)}  {ASSISTANT}\n')
-            (output / IMAGE).write_bytes(b'changed')
-            with self.assertRaises(ValueError):
+                             f'{digest(image)}  {IMAGE}\n{digest(output / ASSISTANT)}  {ASSISTANT}\n'
+                             f'{digest(web)}  {web.name}\n')
+            for name in ASSETS:
+                with self.subTest(changed=name):
+                    path = output / name
+                    data = path.read_bytes()
+                    path.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+                    with self.assertRaisesRegex(ValueError, 'differs from native acceptance'):
+                        verify(output, proof, digest(proof))
+                    path.write_bytes(data)
+
+            # Corruption during extraction must not be blessed by a new proof.
+            def corrupt_copy(directory):
+                (directory / web.name).write_bytes(b'x' * web.stat().st_size)
+                return collect(directory)
+
+            with patch('scripts.stage.collect', side_effect=corrupt_copy):
+                with self.assertRaisesRegex(ValueError, 'Staging copy differs'):
+                    stage(root, root / 'corrupt', digest(image), digest(archive), binding)
+            self.assertFalse((root / 'corrupt/accepted-images.json').exists())
+            web.unlink()
+            with self.assertRaisesRegex(ValueError, 'unexpected staged assets'):
                 verify(output, proof, digest(proof))
+            # Even a correctly bound legacy proof cannot authorize a new release.
+            legacy = json.loads(proof.read_text())
+            legacy['images'] = [e for e in legacy['images'] if e['name'] != web.name]
+            proof.write_text(json.dumps(legacy))
+            with self.assertRaisesRegex(ValueError, 'invalid native acceptance inventory'):
+                verify(output, proof, digest(proof))
+
             def reject(bundle, reason):
                 package(bundle)
                 with self.assertRaisesRegex(ValueError, reason):

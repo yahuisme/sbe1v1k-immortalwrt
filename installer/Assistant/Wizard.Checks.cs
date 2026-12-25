@@ -22,11 +22,10 @@ public partial class Wizard
                     $"page={Success.ActualWidth}, viewport={Viewport.ActualWidth}");
         }
 
-        void CheckSteps(int current, bool backupOnly = false, bool manual = false)
+        void CheckSteps(int current, bool backupOnly = false)
         {
             var steps = Steps.Items.Cast<Stage>().ToArray();
-            string[] labels = backupOnly ? ["连接设备", "安装准备", "备份分区", "备份完成"]
-                : manual ? ["连接设备", "安装准备", "引导与备份", "网页安装"]
+            string[] labels = backupOnly ? ["连接设备", "备份准备", "备份分区", "备份完成"]
                 : ["连接设备", "安装准备", "引导与备份", "刷入固件", "刷机完成"];
             if ((Success.Visibility == Visibility.Visible) != (current == 5))
                 throw new InvalidOperationException("Premature or missing completion page");
@@ -64,13 +63,31 @@ public partial class Wizard
         ChooseDestination();
         CheckSteps(2);
         LayoutPage();
-        if (Destination.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled)
-            throw new InvalidOperationException("Expected a directory choice");
+        if (Destination.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled ||
+            Start.Visibility != Visibility.Visible || Resume.Visibility != Visibility.Collapsed ||
+            Start.ActualWidth <= 0 || Start.ActualWidth > Destination.ActualWidth ||
+            PrepTitle.Text != "安装准备" || BackupMode || CriticalBackup.IsChecked != true ||
+            FullBackup.IsChecked != false || !FolderHint.Text.Contains("256 MiB"))
+            throw new InvalidOperationException("Unexpected default preparation");
         FullBackup.IsChecked = true;
-        if (!FolderHint.Text.Contains("9 GiB") || FolderHint.Text.Contains("256 MiB"))
+        if (CriticalBackup.IsChecked != false || !FolderHint.Text.Contains("9 GiB") ||
+            !FolderHint.Text.Contains("NTFS") || !FolderHint.Text.Contains("exFAT") || FolderHint.Text.Contains("256 MiB"))
             throw new InvalidOperationException("Stale full-backup requirements");
-        FullBackup.IsChecked = false;
-        if (!FolderHint.Text.Contains("256 MiB")) throw new InvalidOperationException("Missing backup requirements");
+        BackupOnly.IsChecked = true;
+        CheckSteps(2, true);
+        LayoutPage();
+        if (!BackupMode || PrepTitle.Text != "备份准备" || FullBackup.IsChecked != true ||
+            Start.Visibility != Visibility.Visible || Resume.Visibility != Visibility.Visible ||
+            !Equals(Resume.Content, "仅备份（已在恢复页）") || Resume.Style != FindResource("Plain") ||
+            Resume.ActualWidth <= 0 || Resume.ActualWidth > Destination.ActualWidth)
+            throw new InvalidOperationException("Missing independent backup entry");
+        CriticalBackup.IsChecked = true;
+        if (!BackupMode || FullBackup.IsChecked != false || !FolderHint.Text.Contains("256 MiB") || FolderHint.Text.Contains("9 GiB"))
+            throw new InvalidOperationException("Scope changed the backup route or kept stale requirements");
+        BackupOnly.IsChecked = false;
+        CheckSteps(2);
+        if (PrepTitle.Text != "安装准备" || Resume.Visibility != Visibility.Collapsed || CriticalBackup.IsChecked != true)
+            throw new InvalidOperationException("Stale backup mode");
         GoBack(Back, new RoutedEventArgs());
         CheckSteps(1);
         if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Stale confirmation");
@@ -85,14 +102,19 @@ public partial class Wizard
         CheckSteps(2, true);
         LayoutPage();
         if (Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory || !Connected ||
-            Modes.Visibility != Visibility.Collapsed || BootHint.Visibility != Visibility.Collapsed ||
+            !BackupMode || BackupOnly.Visibility != Visibility.Collapsed || !BootHint.Text.Contains("保持供电") ||
+            Resume.Visibility != Visibility.Visible || !Equals(Resume.Content, "重新备份") ||
             !Resume.IsEnabled || Resume.Style != FindResource("Primary") || Start.Visibility != Visibility.Collapsed ||
-            !Notice.Text.Contains("仅备份（已在恢复页）") || !Notice.Text.Contains(Restore))
+            !Notice.Text.Contains("重新备份") || !Notice.Text.Contains(Restore))
             throw new InvalidOperationException("Missing backup retry or network instructions");
+        BeginSession(true);
+        CheckSteps(3, true);
+        PageReady(true);
+        if (resetPrompted || Status.Text != "正在备份") throw new InvalidOperationException("Retry requested Reset");
         ReturnToSetup(valid, "目录不可用", true, false);
         CheckSteps(2);
         if (Destination.Visibility != Visibility.Visible || !Connected || Output.Text != AppContext.BaseDirectory ||
-            Modes.Visibility != Visibility.Visible || BootHint.Visibility != Visibility.Visible ||
+            BackupMode || BackupOnly.Visibility != Visibility.Visible || Resume.Visibility != Visibility.Collapsed ||
             Start.Visibility != Visibility.Visible || Resume.Style != FindResource("Plain"))
             throw new InvalidOperationException("Pre-boot directory failure lost settings");
         Adapters.SelectedIndex = 0;
@@ -111,7 +133,7 @@ public partial class Wizard
         {
             Prompt(cue);
             LayoutPage();
-            if (Status.Text != expected || Open.IsEnabled || !resetPrompted || Symbol.Stroke != System.Windows.Media.Brushes.DarkOrange)
+            if (Status.Text != expected || !Stop.IsEnabled || !resetPrompted || Symbol.Stroke != System.Windows.Media.Brushes.DarkOrange)
                 throw new InvalidOperationException("Wrong Reset cue");
         }
         WaitingForPage(false);
@@ -136,12 +158,10 @@ public partial class Wizard
         if (Activity.IsIndeterminate || Activity.Value != 1 || Activity.Maximum != 29)
             throw new InvalidOperationException("Missing partition progress");
         BackupProgress(29, 29);
-        if (Open.IsEnabled || !Activity.IsIndeterminate) throw new InvalidOperationException("Unverified backup");
         CheckSteps(3);
-        if (Handoff.Visibility != Visibility.Collapsed || backup != null)
-            throw new InvalidOperationException("Early handoff");
-        if (Manual.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Early install link");
-        // Use a real pinned file for the UI gate; the full backup is exercised in SelfTest.
+        if (!Activity.IsIndeterminate || InstallOptions.Visibility != Visibility.Collapsed ||
+            ShowBackup.Visibility != Visibility.Collapsed || backup != null)
+            throw new InvalidOperationException("Unverified backup");
         var saved = new Recovery.Backup(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"),
             [(Images.First, BootPins.FirstSize, BootPins.FirstSha)], new(false, false, true));
         foreach (bool large in new[] { false, true })
@@ -174,16 +194,23 @@ public partial class Wizard
         firmware = [1];
         Verified(saved with { Device = new(false, false, false) }, false);
         CheckSteps(4, true);
-        if (Open.IsEnabled || Automatic.Visibility == Visibility.Visible || Stop.Visibility != Visibility.Visible)
+        if (InstallOptions.Visibility != Visibility.Collapsed || Stop.Visibility != Visibility.Visible ||
+            ShowBackup.Visibility != Visibility.Visible || !Cue.Text.Contains("请勿刷写"))
             throw new InvalidOperationException("Unpaired recovery allowed a write");
+        BeginSession(false);
+        Verified(saved, false);
+        CheckSteps(4, true);
+        if (InstallOptions.Visibility != Visibility.Collapsed || !Equals(Stop.Content, "完成"))
+            throw new InvalidOperationException("No firmware but write available");
         BeginSession(false);
         firmware = [1];
         imageName = BootPins.FirmwareName;
         var automatic = Published(valid, saved, false);
         LayoutPage();
-        if (Automatic.Visibility != Visibility.Visible || Open.IsEnabled || Open.Visibility == Visibility.Visible ||
-            Standard.IsChecked != true || !CheckedFile.Text.Contains(imageName) || !Impact.Text.Contains("40") ||
-            await PrepareHandoff()) throw new InvalidOperationException("Automatic and browser routes overlap");
+        if (InstallOptions.Visibility != Visibility.Visible || ShowBackup.Visibility != Visibility.Visible ||
+            Stop.Visibility != Visibility.Collapsed || Standard.IsChecked != true ||
+            !CheckedFile.Text.Contains(imageName) || !Impact.Text.Contains("40"))
+            throw new InvalidOperationException("Missing verified installation options");
         Expanded.IsChecked = true;
         if (!Impact.Text.Contains("27")) throw new InvalidOperationException("Missing destructive warning");
         CheckSteps(4);
@@ -196,7 +223,8 @@ public partial class Wizard
             {
                 ReportInstall(phase);
                 CheckSteps(4);
-                if (RequestStop() || automatic.IsCompleted || Handoff.Visibility != Visibility.Collapsed ||
+                if (RequestStop() || automatic.IsCompleted || InstallOptions.Visibility != Visibility.Collapsed ||
+                    ShowBackup.Visibility != Visibility.Collapsed ||
                     attempted != (phase != Recovery.Phase.Check) || uploaded != (phase == Recovery.Phase.AwaitWrite))
                     throw new InvalidOperationException("Unsafe install progress");
                 if (phase == Recovery.Phase.Upload && !Status.Text.Contains("正在上传固件"))
@@ -228,7 +256,7 @@ public partial class Wizard
         if (!completed || installing || firmware != null || !attempted || !uploaded || automatic.IsCompleted ||
             Session.Visibility != Visibility.Collapsed || Notice.Visibility != Visibility.Collapsed ||
             LoginDetails.IsExpanded || !FinishInstall.IsEnabled || FinishInstall.Visibility != Visibility.Visible ||
-            !Equals(FinishInstall.Content, "完成") || await PrepareHandoff())
+            !Equals(FinishInstall.Content, "完成"))
             throw new InvalidOperationException("Unsafe completion page");
         if (!FinishInstall.IsMeasureValid || !FinishInstall.IsArrangeValid ||
             FinishInstall.ActualWidth <= 0 || FinishInstall.ActualWidth > Success.ActualWidth ||
@@ -243,73 +271,34 @@ public partial class Wizard
         done = null;
         ChooseDestination();
         CheckSteps(2);
-        UseWeb.IsChecked = true;
-        CheckSteps(2, manual: true);
         BackupOnly.IsChecked = true;
         CheckSteps(2, true);
-        BeginSession(false);
-        CheckSteps(3, true);
-        Verified(saved, true);
-        CheckSteps(4, true);
-        if (Open.IsEnabled || Automatic.Visibility != Visibility.Collapsed || !Equals(Stop.Content, "完成"))
-            throw new InvalidOperationException("Cold backup offered installation");
-        ChooseDestination();
-        UseAssistant.IsChecked = true;
-        CheckSteps(2);
-        UseWeb.IsChecked = true;
-        BeginSession(false);
-        CheckSteps(3, manual: true);
-        if (attempted || installing || uploaded || firmware != null || Standard.IsChecked != true ||
-            Automatic.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Stale install");
-        var pending = Published(valid, saved, false);
-        LayoutPage();
-        CheckSteps(4, manual: true);
-        if (Handoff.Visibility != Visibility.Visible || backup != saved)
-            throw new InvalidOperationException("Missing backup folder");
-        if (!Open.IsEnabled || Open.Visibility != Visibility.Visible || InstallHint.Visibility != Visibility.Visible)
-            throw new InvalidOperationException("Missing recovery action");
-        if (Stop.Visibility != Visibility.Collapsed || Status.Text != "备份已完成")
-            throw new InvalidOperationException("Unexpected backup exit");
-        foreach (var invalidBackup in new[] { saved with { Manifest = [] },
-            saved with { Manifest = [(Images.First, BootPins.FirstSize, "wrong digest")] } })
+        foreach (bool resume in new[] { false, true })
         {
-            backup = invalidBackup;
-            if (await PrepareHandoff() || browserOpened || !Open.IsEnabled || !Notice.Text.Contains("请勿刷写") ||
-                Manual.Visibility != Visibility.Collapsed || InstallAddress.Text.Length != 0)
-                throw new InvalidOperationException("Changed backup allowed installation");
+            BeginSession(resume);
+            CheckSteps(3, true);
+            if (attempted || installing || uploaded || firmware != null || Standard.IsChecked != true ||
+                InstallOptions.Visibility != Visibility.Collapsed || ShowBackup.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Stale install");
+            using var stop = active = new CancellationTokenSource();
+            if (resume)
+            {
+                // Cancellation raced with publication on the worker.
+                closeAfterStop = RequestStop();
+                if (!closeAfterStop || !stop.IsCancellationRequested || Stop.IsEnabled)
+                    throw new InvalidOperationException("Cannot stop backup");
+            }
+            var hold = Published(valid, saved, true);
+            CheckSteps(4, true);
+            LayoutPage();
+            if (closeAfterStop || hold.IsCompleted || backup != saved || Status.Text != "备份完成" ||
+                InstallOptions.Visibility != Visibility.Collapsed || ShowBackup.Visibility != Visibility.Visible ||
+                ShowBackup.ActualWidth <= 0 || Stop.Visibility != Visibility.Visible || !Stop.IsEnabled ||
+                !Equals(Stop.Content, "完成") || !Cue.Text.Contains("未刷入固件"))
+                throw new InvalidOperationException("Unexpected backup completion actions");
+            if (!RequestStop() || !hold.IsCompletedSuccessfully) throw new InvalidOperationException("Cannot finish backup");
+            done = null;
         }
-        backup = saved;
-        if (!await PrepareHandoff() || await PrepareHandoff() || pending.IsCompleted)
-            throw new InvalidOperationException("Expected a single handoff");
-        LayoutPage();
-        CheckSteps(4, manual: true);
-        if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || Handoff.Visibility != Visibility.Collapsed ||
-            Stop.Visibility != Visibility.Visible || !Stop.IsEnabled || !Equals(Stop.Content, "完成") ||
-            !Cue.Text.Contains("192.168.6.1") || !Cue.Text.Contains("固件写入完成") ||
-            Session.Visibility != Visibility.Visible || Manual.Visibility != Visibility.Visible ||
-            Fallback.IsExpanded || !InstallAddress.IsReadOnly ||
-            InstallAddress.Text != "http://172.16.252.1/#layout")
-            throw new InvalidOperationException("Missing browser instructions");
-        Fallback.IsExpanded = true;
-        LayoutPage();
-        if (InstallAddress.Visibility != Visibility.Visible) throw new InvalidOperationException("Missing install link");
-        done = null;
-        BeginSession(true);
-        if (Fallback.IsExpanded || InstallAddress.Text.Length != 0)
-            throw new InvalidOperationException("Stale manual install link");
-        CheckSteps(3, true);
-        using var stop = active = new CancellationTokenSource();
-        closeAfterStop = RequestStop(); // Cancellation raced with publication on the worker.
-        var hold = Published(valid, saved, true);
-        CheckSteps(4, true);
-        LayoutPage();
-        if (Open.IsEnabled || Open.Visibility != Visibility.Collapsed || InstallHint.Visibility != Visibility.Collapsed ||
-            closeAfterStop || hold.IsCompleted || backup != saved || Manual.Visibility != Visibility.Collapsed ||
-            Handoff.Visibility != Visibility.Visible || Stop.Visibility != Visibility.Visible ||
-            !Stop.IsEnabled || !Equals(Stop.Content, "完成") || browserOpened || !Cue.Text.Contains(Restore) ||
-            await PrepareHandoff())
-            throw new InvalidOperationException("Unexpected install action");
-        if (!RequestStop() || !hold.IsCompletedSuccessfully) throw new InvalidOperationException("Cannot finish backup");
         active = null;
     }
 }

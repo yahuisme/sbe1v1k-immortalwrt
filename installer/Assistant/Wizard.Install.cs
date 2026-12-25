@@ -39,9 +39,9 @@ public partial class Wizard
 
     async void InstallNow(object sender, RoutedEventArgs e)
     {
-        if (installing || attempted || browserOpened || done == null || done.Task.IsCompleted ||
+        if (installing || attempted || done == null || done.Task.IsCompleted ||
             backup is not { } saved || current is not { } link || firmware is not { } bytes ||
-            Automatic.Visibility != Visibility.Visible || Handoff.Visibility != Visibility.Visible) return;
+            InstallOptions.Visibility != Visibility.Visible) return;
         var plan = Selection;
         bool large = Recovery.TargetLarge(plan, saved.Device);
         string action = plan == Recovery.Plan.SystemOnly ? "仅重装系统" : "安装 Web U-Boot 并刷入固件";
@@ -58,7 +58,7 @@ public partial class Wizard
         installing = true;
         Notify("");
         Records.IsExpanded = false;
-        Automatic.Visibility = Handoff.Visibility = Visibility.Collapsed;
+        InstallOptions.Visibility = ShowBackup.Visibility = Visibility.Collapsed;
         Activity.Visibility = Visibility.Visible;
         Activity.IsIndeterminate = true;
         Stop.IsEnabled = false;
@@ -70,7 +70,7 @@ public partial class Wizard
         {
             Log(ex.Message);
             Present("M48,25 V54 M48,68 V70", attempted ? "写入结果未确认" : "复核未通过",
-                (attempted ? "请保持供电和连接，勿改网、刷新、重启或重复提交。"
+                (attempted ? "请保持供电和连接，勿改网、重启或重复提交。"
                            : "尚未发起写入。请核对设备、备份和网络。") +
                 (uploaded ? "\n仅在固件上传后亲眼看到设备自动重启，才可退出核对版本。" : "") +
                 "\n详情请查看下方「运行记录」。");

@@ -8,7 +8,8 @@ import sys
 
 IMAGE = 'immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin'
 ASSISTANT = 'SBE1V1K-Assistant-win-x64.zip'
-ASSETS = (IMAGE, ASSISTANT, 'SHA256SUMS')
+WEB_UBOOT = 'SBE1V1K-Web-U-Boot.itb'
+ASSETS = (IMAGE, ASSISTANT, WEB_UBOOT, 'SHA256SUMS')
 
 
 def load_acceptance(accepted, binding):

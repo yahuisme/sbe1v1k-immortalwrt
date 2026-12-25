@@ -78,6 +78,8 @@ internal static partial class Recovery
             {
                 using var status = JsonDocument.Parse(await Read(client, "/status", wait.Token));
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
+                if (status.RootElement.GetProperty("update_sha256").GetString() != "")
+                    throw new InvalidDataException("检测到网页更新状态，停止助手操作。");
                 int phase = Field("phase");
                 int done = Field("done");
                 if (phase != lastPhase || done > lastDone)

@@ -52,7 +52,7 @@ internal static class InstallChecks
         foreach (var plan in Enum.GetValues<Recovery.Plan>())
         foreach (var (fault, step) in new[] { ("",3), ("initial",3), ("old",0), ("device",0), ("busy",0),
             ("pin",0), ("changed",0), ("migration",1), ("profile",1), ("staleLayout",1), ("map",1), ("noBoot",1),
-            ("shortBoot",1), ("prepare",2), ("stalePrepare",2),
+            ("shortBoot",1), ("webIdle",0), ("webBoot",1), ("webWrite",3), ("prepare",2), ("stalePrepare",2),
             ("beforeBody",3), ("upload",3), ("rejected",3), ("lostStatus",3), ("stale",3) })
         {
             bool keep = plan == Recovery.Plan.SystemOnly;
@@ -77,7 +77,7 @@ internal static class InstallChecks
                 (!keep || !phases.Contains(Recovery.Phase.Boot)), $"{saved.Device.Large} {plan} {fault}: POST sequence");
             if (step == 3)
             {
-                bool acknowledged = fault is "" or "initial" or "lostStatus" or "stale";
+                bool acknowledged = fault is "" or "initial" or "lostStatus" or "stale" or "webWrite";
                 check(phases.Contains(Recovery.Phase.Upload) &&
                     phases.Contains(Recovery.Phase.AwaitWrite) == acknowledged &&
                     fake.FinalReads == (acknowledged ? 1 : 0), $"{large} {fault}: upload acknowledgement");
@@ -145,6 +145,8 @@ internal static class InstallChecks
             }
             int phase = Step switch { 0 => fault == "busy" ? 2 : 0, 2 => 4, _ => 3 };
             return Text(System.Text.Json.JsonSerializer.Serialize(new { phase, done = phase == 4 ? file.Length : 0, error = 0, in_progress = phase == 2 ? 1 : 0,
+                update_sha256 = (Step == 0 && fault == "webIdle" || Step == 1 && fault == "webBoot" ||
+                    Step == 3 && fault == "webWrite") ? new string('a', 64) : "",
                 prepared = phase == 4 ? 1 : 0, ok = phase == 3 ? 1 : 0, reboot = Step == 3 && fault != "stale" ? 1 : 0,
                 write_total = file.Length, write_done = phase == 3 ? (fault == "shortBoot" ? 1 : file.Length) :
                     phase == 4 && fault == "stalePrepare" ? 1 : 0 }));

@@ -17,8 +17,8 @@ internal static partial class Recovery
     public static bool IsPage(string html) =>
         html.Contains("SBE1V1K 恢复中心", StringComparison.Ordinal) &&
         html.Contains("U-Boot", StringComparison.OrdinalIgnoreCase) &&
-        html.Contains("SBE1V1K_REPARTITION", StringComparison.Ordinal) &&
-        html.Contains("id=\"layout-options\"", StringComparison.Ordinal) &&
+        html.Contains("id=\"partition-select\"", StringComparison.Ordinal) &&
+        html.Contains("id=\"backup-button\"", StringComparison.Ordinal) &&
         html.Contains("id=\"firmware-actions\"", StringComparison.Ordinal) &&
         html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
 
