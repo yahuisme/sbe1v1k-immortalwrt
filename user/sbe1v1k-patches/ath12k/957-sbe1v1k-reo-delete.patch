@@ -1,0 +1,22 @@
+Subject: [PATCH] wifi: ath12k: detach retired REO queues from the peer
+
+Adapted from Gendmyb Liang's OpenWrt #27415 (7ac5f711c1d0, patch 967).
+Use the Wi-Fi 7 delete hook shared by normal cleanup and peer setup
+rollback. The pending delete entry holds its own copy of the mapping.
+
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+@@ -102,6 +102,13 @@
+ 		return;
+ 
+ 	ath12k_dp_mark_tid_as_inactive(dp, peer->peer_id, tid);
++	peer->rx_tid_active_bitmask &= ~BIT(tid);
++	if (peer->dp_peer && peer->primary_link) {
++		memset(&peer->dp_peer->reoq_bufs[tid], 0,
++		       sizeof(peer->dp_peer->reoq_bufs[tid]));
++		memset(&peer->dp_peer->rx_tid[tid].qbuf, 0,
++		       sizeof(peer->dp_peer->rx_tid[tid].qbuf));
++	}
+ 	ath12k_dp_rx_process_reo_cmd_update_rx_queue_list(dp);
+ }
+ 

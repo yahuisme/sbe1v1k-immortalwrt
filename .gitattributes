@@ -1,5 +1,7 @@
 uboot/** text eol=lf
 
 # Unified diff context includes a literal leading space.
+scripts/ath12k-recovery.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 user/sbe1v1k-patches/*/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 user/sbe1v1k-patches/uci/100-check-commit-writes.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+user/sbe1v1k-patches/ath12k/957-sbe1v1k-reo-delete.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

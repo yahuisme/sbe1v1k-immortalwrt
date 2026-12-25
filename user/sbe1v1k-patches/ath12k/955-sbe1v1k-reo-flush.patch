@@ -1,0 +1,59 @@
+Subject: [PATCH] wifi: ath12k: defer failed REO flush cleanup to teardown
+
+Adapted from Gendmyb Liang's OpenWrt #27415 (7ac5f711c1d0, patch 965).
+Retain the completed command on a private list instead of losing the
+mapping. A failed flush does not prove that DMA has stopped. Keep these
+entries out of command ID matching until the existing DP teardown path
+can drain them alongside outstanding commands. No allocation in NAPI.
+
+--- a/drivers/net/wireless/ath/ath12k/dp.h
++++ b/drivers/net/wireless/ath/ath12k/dp.h
+@@ -485,8 +485,10 @@
+ 	 */
+ 	spinlock_t reo_rxq_flush_lock;
+ 	struct list_head reo_cmd_list;
+-	/* protects access to below fields,
++	struct list_head reo_cmd_quarantine;
++	/* protects access to:
+ 	 * - reo_cmd_list
++	 * - reo_cmd_quarantine
+ 	 */
+ 	spinlock_t reo_cmd_lock;
+ 	struct ath12k_hp_update_timer reo_cmd_timer;
+--- a/drivers/net/wireless/ath/ath12k/dp.c
++++ b/drivers/net/wireless/ath/ath12k/dp.c
+@@ -1478,6 +1478,7 @@
+ 	dp->ab = ab;
+ 
+ 	INIT_LIST_HEAD(&dp->reo_cmd_list);
++	INIT_LIST_HEAD(&dp->reo_cmd_quarantine);
+ 	INIT_LIST_HEAD(&dp->reo_cmd_cache_flush_list);
+ 	INIT_LIST_HEAD(&dp->reo_cmd_update_rx_queue_list);
+ 	spin_lock_init(&dp->reo_cmd_lock);
+--- a/drivers/net/wireless/ath/ath12k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
+@@ -395,6 +395,7 @@
+ 	spin_unlock_bh(&dp->reo_rxq_flush_lock);
+ 
+ 	spin_lock_bh(&dp->reo_cmd_lock);
++	list_splice_init(&dp->reo_cmd_quarantine, &dp->reo_cmd_list);
+ 	list_for_each_entry_safe(cmd, tmp, &dp->reo_cmd_list, list) {
+ 		list_del(&cmd->list);
+ 		ath12k_dp_rx_tid_cleanup(ab, &cmd->data.qbuf);
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_rx.c
+@@ -2285,6 +2285,14 @@
+ 		spin_lock_bh(&dp->reo_cmd_lock);
+ 		list_for_each_entry_safe(cmd, tmp, &dp->reo_cmd_list, list) {
+ 			if (reo_status.uniform_hdr.cmd_num == cmd->cmd_num) {
++				/* Do not recycle a descriptor still cached by REO. */
++				if (cmd->handler == ath12k_dp_reo_cmd_free &&
++				    reo_status.uniform_hdr.cmd_status != HAL_REO_CMD_SUCCESS) {
++					list_move_tail(&cmd->list, &dp->reo_cmd_quarantine);
++					ath12k_warn(ab, "REO flush failed for tid %d status %d, deferring cleanup\n",
++						    cmd->data.tid, reo_status.uniform_hdr.cmd_status);
++					break;
++				}
+ 				found = true;
+ 				list_del(&cmd->list);
+ 				break;

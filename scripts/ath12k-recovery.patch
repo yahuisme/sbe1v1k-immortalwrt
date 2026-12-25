@@ -1,0 +1,46 @@
+Subject: [PATCH] wifi-scripts: recover the failed ath12k radio by section
+
+Adapted from Yoonsik Park, OpenWrt #27684, commit
+09460481f0a155b5241d2afdc9dc61905e5f8312. Require a successful
+PHY lookup and a non-empty hotplug name before requesting recovery.
+
+--- a/package/network/config/wifi-scripts/Makefile
++++ b/package/network/config/wifi-scripts/Makefile
+@@ -9,7 +9,7 @@
+ 
+ PKG_NAME:=wifi-scripts
+ PKG_VERSION:=1.0
+-PKG_RELEASE:=7
++PKG_RELEASE:=8
+ PKG_LICENSE:=GPL-2.0
+ 
+ PKG_MAINTAINER:=Felix Fietkau <nbd@nbd.name>
+--- a/package/network/config/wifi-scripts/files/etc/hotplug.d/ieee80211/11-ath12k-trigger
++++ b/package/network/config/wifi-scripts/files/etc/hotplug.d/ieee80211/11-ath12k-trigger
+@@ -9,7 +9,7 @@
+ 
+ restart_radio() {
+ 	radio=$1
+-	arg="{\"radio\": \"$radio\"}"
++	arg="{\"device\": \"$radio\"}"
+ 	ubus call network reload
+ 	ubus call network.wireless down "$arg"
+ 	ubus call network.wireless up "$arg"
+@@ -23,13 +23,10 @@
+ 	json_get_vars up
+ 	json_get_vars retry_setup_failed
+ 
+-	json_select config
+-	json_get_vars path
+-	json_select ..
+-
+-	if [ $up = 0 -a $retry_setup_failed = 1 ] &&
+-	   [ $(iwinfo nl80211 phyname "path=$path") = "$DEVICENAME" ]; then
+-		restart_radio $radio
++	if [ "$up" = 0 ] && [ "$retry_setup_failed" = 1 ] &&
++	   [ -n "$DEVICENAME" ] && phy=$(iwinfo nl80211 phyname "$radio") &&
++	   [ "$phy" = "$DEVICENAME" ]; then
++		restart_radio "$radio"
+ 	fi
+ 
+ 	json_select ..

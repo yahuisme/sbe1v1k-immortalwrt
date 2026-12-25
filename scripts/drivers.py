@@ -1,6 +1,7 @@
 """Install SBE1V1K backports at their native buildroot layers before defconfig."""
 from hashlib import sha256
 from pathlib import Path
+import subprocess
 import sys
 
 
@@ -28,6 +29,14 @@ PAYLOAD = {
         '6ced07b514a5cdb16b8e748b7d90b2d2b1119c1121e07213f5582d105cdbe9ba',
     'ath12k/954-sbe1v1k-radio-mac.patch':
         '8e08c73055ca93609a438914743c0fa4c64132c575f190de1193e8964fb7977a',
+    'ath12k/955-sbe1v1k-reo-flush.patch':
+        '406f8931fa0a134ea4f288ce4afffd29ae5e9613bd984069d2c2c2687f83e06c',
+    'ath12k/956-sbe1v1k-reo-setup.patch':
+        '125b5613448840bdaa741332a096a0c2c094201d4dee6a01f67b3de9179a02ac',
+    'ath12k/957-sbe1v1k-reo-delete.patch':
+        '81af710039a9343454baa27c4d920d32eabc4a8eebacdc5cb3dff067157c5c9d',
+    'ath12k/958-sbe1v1k-tpe-restart.patch':
+        '35a350940cea0a1bf655d75d979beaea67ec487e3ef1ca59afbad5a8de8922bb',
     FAN_PATCH: '3637af7ed6050cb3cd5fd4731387e87eb19b7f05a58827b96b6a1ea77e6b3a76',
 }
 
@@ -60,7 +69,7 @@ def install(root, source):
 
     fresh = any(p.parent == wireless for p, _ in pending)
     text = makefile.read_bytes()
-    native = text if fresh else text.replace(b'PKG_RELEASE:=25\n', b'PKG_RELEASE:=24\n')
+    native = text if fresh else text.replace(b'PKG_RELEASE:=26\n', b'PKG_RELEASE:=24\n')
     if sha256(native).hexdigest() != MAC_RECIPE or (not fresh and native == text):
         raise ValueError('Review mac80211 recipe, backports version and local release')
     entries = {}
@@ -102,13 +111,18 @@ def install(root, source):
     if chain(entries) != FAN_CHAIN:
         raise ValueError('Review native PWM, thermal and board predecessors')
 
+    # wifi-scripts installs its files directly. Check the installed side on repeats.
+    recovery = Path(__file__).with_name('ath12k-recovery.patch').resolve()
+    args = [] if fresh else ['--reverse', '--check']
+    subprocess.run(['git', 'apply', *args, str(recovery)], cwd=root, check=True)
+
     paths['uci'].mkdir(exist_ok=True)
     for path, data in pending:
         with path.open('xb') as out:
             out.write(data)
         print('Installed', path.name)
     if fresh:
-        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=25\n'))
+        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=26\n'))
 
 
 if __name__ == '__main__':

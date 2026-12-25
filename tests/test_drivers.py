@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -18,14 +19,21 @@ class Drivers(unittest.TestCase):
         from scripts.drivers import PAYLOAD as expected
         self.assertEqual({p.relative_to(PAYLOAD).as_posix() for p in PAYLOAD.rglob('*.patch')}, set(expected))
         patches = sorted((PAYLOAD / 'ath12k').glob('*.patch'))
-        self.assertEqual(len(patches), 5)
+        self.assertEqual(len(patches), 9)
         for p, token in zip(patches, ['htc->wmi_ep_count = min_t', 'ath12k_fw_stats_init(ar);',
                                       'ahvif->link[link_id]', 'ath12k_wifi7_dp_tx_encap_eapol',
-                                      'kfree(wiphy->addresses);']):
+                                      'kfree(wiphy->addresses);', 'reo_cmd_quarantine',
+                                      'if (new_qbuf)', 'rx_tid_active_bitmask &=',
+                                      'tpc_info->tpe_present = false;']):
             added = [line for line in p.read_text().splitlines() if line.startswith('+')]
             self.assertTrue(any(token in line for line in added), p.name)
         self.assertIn('HAL_DESC_REO_NON_QOS_TID', patches[2].read_text())
         self.assertNotIn('arsta->arvif', patches[2].read_text())
+        flush = patches[5].read_text()
+        self.assertIn('list_move_tail(&cmd->list, &dp->reo_cmd_quarantine);', flush)
+        self.assertIn('list_splice_init(&dp->reo_cmd_quarantine, &dp->reo_cmd_list);', flush)
+        self.assertIn('cmd->handler == ath12k_dp_reo_cmd_free', flush)
+        self.assertIn('cmd_status != HAL_REO_CMD_SUCCESS', flush)
         fan, = (PAYLOAD / 'qualcommbe').glob('0900-*.patch')
         code = fan.read_text()
         self.assertIn('DEVICE_ATTR_RW(cooling_profile)', code)
@@ -35,12 +43,41 @@ class Drivers(unittest.TestCase):
         self.assertIn('max(state, profile)', code)
         self.assertIn('kfree(addresses);', patches[4].read_text())
 
+    def check_hotplug(self, trigger):
+        # Exercise the installed script with no hardware or running netifd.
+        body = trigger.read_text().replace('. /usr/share/libubox/jshn.sh', 'true')
+        mocks = r'''
+grep() { return 0; }
+json_init() { :; }
+json_load() { :; }
+json_get_keys() { radios="radio0 radio1"; }
+json_select() { :; }
+json_get_vars() { up=$UP; retry_setup_failed=$FAILED; }
+iwinfo() {
+    case "$*" in
+        'nl80211 phyname radio0') echo phy0;;
+        'nl80211 phyname radio1') echo phy1; return "$LOOKUP";;
+        *) return 1;;
+    esac
+}
+ubus() { echo "$*"; }
+'''
+        def run(up=0, failed=1, lookup=0, phy='phy1'):
+            return subprocess.check_output(['sh', '-c', mocks + body], text=True, env=dict(
+                ACTION='add', DEVICENAME=phy, UP=str(up), FAILED=str(failed), LOOKUP=str(lookup)))
+        self.assertEqual(run().splitlines(), ['call network reload',
+                         'call network.wireless down {"device": "radio1"}',
+                         'call network.wireless up {"device": "radio1"}'])
+        for args in [dict(up=1), dict(failed=0), dict(lookup=1), dict(phy=''), dict(phy='phy2')]:
+            self.assertEqual(run(**args), '')
+
     @unittest.skipUnless(os.getenv('SBE_SOURCE'), 'set SBE_SOURCE to unmodified ImmortalWrt')
     def test_production(self):
         from scripts.drivers import install
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            for path in [UCI, MAC, ETH, Path('target/linux/generic'), Path('target/linux/qualcommbe/dts')]:
+            for path in [UCI, MAC, ETH, Path('package/network/config/wifi-scripts'),
+                         Path('target/linux/generic'), Path('target/linux/qualcommbe/dts')]:
                 shutil.copytree(Path(os.environ['SBE_SOURCE']) / path, tree / path)
             k = tree / ETH
             d = tree / WIFI
@@ -90,14 +127,16 @@ class Drivers(unittest.TestCase):
             mac = tree / MAC / 'Makefile'
             native = mac.read_bytes()
             self.assertIn(b'PKG_RELEASE:=24\n', native)
-            mac.write_bytes(native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=26\n'))
+            mac.write_bytes(native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=27\n'))
             with self.assertRaisesRegex(ValueError, 'mac80211 recipe'):
                 install(tree, PAYLOAD)
             self.assertFalse(list(d.glob('95*.patch')))
             mac.write_bytes(native)
             for _ in range(2):
                 install(tree, PAYLOAD)
-                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=25\n'))
+                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=26\n'))
+            trigger = tree / 'package/network/config/wifi-scripts/files/etc/hotplug.d/ieee80211/11-ath12k-trigger'
+            self.check_hotplug(trigger)
             self.assertEqual(native_state(), before)
             for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent)]:
                 for p in (PAYLOAD / group).glob('*.patch'):
