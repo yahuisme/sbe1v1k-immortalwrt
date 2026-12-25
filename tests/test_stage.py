@@ -194,7 +194,7 @@ class PublishTests(unittest.TestCase):
         source = Path('installer/Assistant/Wizard.xaml').read_text()
         self.assertIn('<Run Text="© 2026 "/>', source)
         self.assertIn('<Run Text="RyanZ"/>', source)
-        self.assertIn('<Run Text=" 制作"/>', source)
+        self.assertNotIn('<Run Text=" 制作"/>', source)
         self.assertIn('NavigateUri="https://ryanz.de"', source)
         self.assertIn('刷机助手', text)
         self.assertNotRegex(text, r'(?i)immortalwrt|openwrt')

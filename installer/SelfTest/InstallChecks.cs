@@ -106,7 +106,7 @@ internal static class InstallChecks
             }
             if (path != "/status") throw new Exception(path);
             int phase = Posts switch { 0 => fault == "busy" ? 2 : 0, 2 => 4, _ => 3 };
-            return Text(System.Text.Json.JsonSerializer.Serialize(new { phase, error = 0, in_progress = phase == 2 ? 1 : 0,
+            return Text(System.Text.Json.JsonSerializer.Serialize(new { phase, done = phase == 4 ? file.Length : 0, error = 0, in_progress = phase == 2 ? 1 : 0,
                 prepared = phase == 4 ? 1 : 0, ok = phase == 3 ? 1 : 0, reboot = Posts == 3 && fault != "stale" ? 1 : 0,
                 write_total = file.Length, write_done = phase == 3 ? file.Length : 0 }));
         }
