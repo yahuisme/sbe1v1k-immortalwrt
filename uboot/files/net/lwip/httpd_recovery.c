@@ -1875,6 +1875,7 @@ struct recovery_mmc_stream {
 	bool verifying;
 	struct recovery_mmc_stream_part parts[RECOVERY_MMC_STREAM_PARTS];
 	u8 *buf;
+	u8 kernel_head[512] __aligned(8);
 	u8 tar_header[512];
 	u8 tar_control[RECOVERY_SBE1V1K_CONTROL_MAX];
 	size_t buf_size;
@@ -1970,6 +1971,10 @@ static int recovery_mmc_stream_prepare(size_t size)
 
 	blksz = recovery_stream.parts[0].part.blksz ?:
 		recovery_stream.parts[0].desc->blksz;
+	if (blksz != sizeof(recovery_stream.kernel_head)) {
+		ret = -EINVAL;
+		goto err;
+	}
 	recovery_stream.buf_size = ALIGN(RECOVERY_MMC_STREAM_CHUNK, blksz);
 	recovery_stream.buf = memalign(ARCH_DMA_MINALIGN,
 				       recovery_stream.buf_size);
@@ -2036,6 +2041,11 @@ static int recovery_mmc_stream_flush(void)
 		memset(recovery_stream.buf + recovery_stream.buf_used, 0,
 		       write_len - recovery_stream.buf_used);
 
+	/* Keep the FIT unbootable until both payloads pass readback. */
+	if (!recovery_stream.part_index && !stream_part->written) {
+		memcpy(recovery_stream.kernel_head, recovery_stream.buf, blksz);
+		memset(recovery_stream.buf, 0, blksz);
+	}
 	blk = stream_part->part.start + stream_part->written / blksz;
 	blkcnt = write_len / blksz;
 	if (blk_dwrite(stream_part->desc, blk, blkcnt,
@@ -2279,67 +2289,49 @@ static int recovery_mmc_stream_append(const void *data, size_t size)
 }
 
 static int
-recovery_mmc_stream_verify_kernel_fit(const struct recovery_mmc_stream_part *part)
+recovery_mmc_stream_commit_kernel(const struct recovery_mmc_stream_part *part)
 {
 	struct recovery_image_part kernel;
-	u8 *header;
-	u8 *fit;
-	ulong blksz;
-	size_t fit_size;
-	size_t read_size;
+	struct blk_desc *desc = part->desc;
+	const u8 *header = recovery_stream.kernel_head;
+	size_t blksz = sizeof(recovery_stream.kernel_head);
 	lbaint_t blocks;
+	u8 *fit;
 	int ret;
 
-	blksz = part->part.blksz ?: part->desc->blksz;
-	if (!blksz || !part->expected)
-		return -EINVAL;
+	if (part->expected < sizeof(struct fdt_header) || fdt_check_header(header))
+		return -ENOEXEC;
+	kernel.size = fit_get_size(header);
+	if (!kernel.size || kernel.size > part->expected ||
+	    kernel.size > recovery_mmc_part_bytes(&part->part))
+		return -EFBIG;
 
-	header = memalign(ARCH_DMA_MINALIGN, blksz);
-	if (!header)
+	blocks = DIV_ROUND_UP(kernel.size, blksz);
+	fit = memalign(ARCH_DMA_MINALIGN, blocks * blksz);
+	if (!fit)
 		return -ENOMEM;
-	ret = 0;
-	if (blk_dread(part->desc, part->part.start, 1, header) != 1) {
-		ret = -EIO;
-		goto out_header;
-	}
-	/*
-	 * The first sector only contains the FDT header. With FIT_FULL_CHECK,
-	 * fit_check_format() also walks the complete blob, so use the header
-	 * check here and verify the complete FIT after its full readback below.
-	 */
-	if (fdt_check_header(header)) {
-		printf("Streamed kernel is not a FIT image after eMMC write\n");
-		ret = -ENOEXEC;
-		goto out_header;
-	}
 
-	fit_size = fit_get_size(header);
-	if (!fit_size || fit_size > part->expected ||
-	    fit_size > recovery_mmc_part_bytes(&part->part)) {
-		printf("Streamed FIT size is outside the written kernel partition\n");
-		ret = -EFBIG;
-		goto out_header;
-	}
-	read_size = ALIGN(fit_size, blksz);
-	blocks = read_size / blksz;
-	fit = memalign(ARCH_DMA_MINALIGN, read_size);
-	if (!fit) {
-		ret = -ENOMEM;
-		goto out_header;
-	}
-	if (blk_dread(part->desc, part->part.start, blocks, fit) != blocks) {
-		ret = -EIO;
-		goto out_fit;
-	}
-
+	/* Reconstruct the FIT from the held sector and the on-disk body. */
+	ret = -EIO;
+	blkcache_invalidate(desc->uclass_id, desc->devnum);
+	if (blk_dread(desc, part->part.start, blocks, fit) != blocks)
+		goto out;
+	memcpy(fit, header, blksz);
 	kernel.data = fit;
-	kernel.size = fit_size;
 	ret = recovery_validate_sbe1v1k_kernel_fit(&kernel);
+	if (ret)
+		goto out;
 
-out_fit:
+	ret = -EIO;
+	if (blk_dwrite(desc, part->part.start, 1, fit) != 1)
+		goto out;
+	blkcache_invalidate(desc->uclass_id, desc->devnum);
+	if (blk_dread(desc, part->part.start, 1, recovery_stream.buf) != 1 ||
+	    memcmp(recovery_stream.buf, header, blksz))
+		goto out;
+	ret = 0;
+out:
 	free(fit);
-out_header:
-	free(header);
 	return ret;
 }
 
@@ -2396,11 +2388,11 @@ static int recovery_mmc_stream_verify_sbe1v1k_firmware(void)
 {
 	int ret;
 
-	ret = recovery_mmc_stream_verify_kernel_fit(&recovery_stream.parts[0]);
+	ret = recovery_mmc_stream_verify_rootfs(&recovery_stream.parts[1]);
 	if (ret)
 		return ret;
 
-	return recovery_mmc_stream_verify_rootfs(&recovery_stream.parts[1]);
+	return recovery_mmc_stream_commit_kernel(&recovery_stream.parts[0]);
 }
 
 static int recovery_mmc_stream_finish(void)
@@ -4238,7 +4230,8 @@ static int recovery_open_about(struct fs_file *file)
 			    layout ? (ulong)layout->kernel_pad : 0UL,
 			    layout ? recovery_firmware_limit() : 0UL,
 			    layout ? layout->rootarg : "", layout ? layout->uboot_part : "",
-			    !layout, boot_ready && web_update_ready && !boot_sha256[0]);
+			    !layout || prog_phase == -1,
+			    boot_ready && web_update_ready && !boot_sha256[0] && prog_phase != -1);
 	if (json_len < 0 || (size_t)json_len >= sizeof(json))
 		return 0;
 
@@ -4528,8 +4521,9 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 	 */
 	if (post_auto_wnd)
 		*post_auto_wnd = 0;
-	if (recovery_storage_busy() || recovery_backup_active) {
-		printf("httpd: rejecting POST while storage is busy\n");
+	/* A page reload must not clear a failed write. Phase -2 never erased. */
+	if (prog_phase == -1 || recovery_storage_busy() || recovery_backup_active) {
+		printf("httpd: rejecting POST while storage is locked or busy\n");
 		strlcpy(response_uri, "/400.html", response_uri_len);
 		return ERR_USE;
 	}

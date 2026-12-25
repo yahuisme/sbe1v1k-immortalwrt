@@ -151,6 +151,34 @@ class BuildCache(unittest.TestCase):
                 self.assertEqual((root / 'go-build/object').read_bytes(), b'compiled')
                 self.assertEqual((root / 'stats').read_bytes(), b'stats')
 
+    def test_toolchain_input_lock(self):
+        config = self.root / '.config'
+        config.write_bytes(b'CONFIG_TARGET=y\n')
+        with patch.object(cache, 'INPUTS', ('tools', '.config')):
+            tools = self.root / 'tools'
+            tools.mkdir()
+            item = tools / 'input'
+            item.write_bytes(b'original')
+            key = cache.key(self.root, 'builder')
+            config.write_bytes(b'CONFIG_TARGET=y\n# CONFIG_PACKAGE_demo is not set\n')
+            self.assertEqual(key, cache.key(self.root, 'builder'))
+            item.chmod(item.stat().st_mode ^ 0o100)
+            changed = cache.key(self.root, 'builder')
+            self.assertNotEqual(key, changed)
+            item.write_bytes(b'modified')
+            self.assertNotEqual(changed, cache.key(self.root, 'builder'))
+
+    def test_toolchain_rejection_identifies_exact_key_only(self):
+        for outcome in ('success', 'failure'):
+            self.out.mkdir(exist_ok=True)
+            (self.out / 'toolchain.tar.zst').write_bytes(b'broken')
+            (self.out / 'key').write_text('tc-broken')
+            log = io.StringIO()
+            with contextlib.redirect_stderr(log), contextlib.redirect_stdout(io.StringIO()):
+                cache_recovery.restore('toolchain', self.root / 'tree', self.out, 'tc-broken', 'tc-broken', outcome)
+            self.assertEqual('tc-broken' in log.getvalue(), outcome == 'success')
+            self.assertEqual('remove' in log.getvalue(), outcome == 'success')
+
     def test_exact_toolchain(self):
         root = self.root / 'tree'
         (root / 'build_dir/host').mkdir(parents=True)

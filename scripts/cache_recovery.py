@@ -87,6 +87,9 @@ def restore(kind, root, archive, expected, restored, outcome):
     except (ValueError, EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error,
             subprocess.CalledProcessError) as exc:
         print(f'::warning::Cache restore rejected; cold {kind}: {exc}', file=sys.stderr)
+        if exact:
+            print(f'::warning::Inspect toolchain cache {expected}; if corrupt, remove this key '
+                  'in Actions > Caches before rebuilding.', file=sys.stderr)
     if not hit:
         clear_restored(kind, root)
     # Only extracted data survives restore. Empty the upload bind mount before

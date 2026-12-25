@@ -88,13 +88,12 @@ def key(root, builder):
                 versions.add('unknown')
     if not normal_version:
         versions.clear()
-    files = {}
-    modes = {}
+    records = {}
     for name in INPUTS:
         base = root / name
         if not base.exists():
             raise ValueError('missing input: ' + name)
-        for p in sorted(base.rglob('*')) if base.is_dir() else [base]:
+        for p in base.rglob('*') if base.is_dir() else [base]:
             rel = p.relative_to(root)
             # Runtime rootfs overlays, consumed by package/base-files/install;
             # not kernel files/patches. Keep base-files.mk and all target.mk.
@@ -118,13 +117,15 @@ def key(root, builder):
             if p.is_symlink():
                 raise ValueError('unsupported linked input: ' + str(rel))
             if p.is_file():
-                files[str(rel)] = p.read_bytes()
-                modes[str(rel)] = p.stat().st_mode
+                if name == '.config':
+                    checksum = hashlib.sha256(cache_config.fingerprint_bytes(p.read_bytes()))
+                else:
+                    with p.open('rb') as stream:
+                        checksum = hashlib.file_digest(stream, 'sha256')
+                records[str(rel)] = (p.stat().st_mode, checksum.hexdigest())
                 os.utime(p, (EPOCH, EPOCH))
-    for name, data in sorted(files.items()):
-        if name == '.config':
-            data = cache_config.fingerprint_bytes(data)
-        record = json.dumps([name, modes[name], hashlib.sha256(data).hexdigest()]).encode()
+    for name, (mode, checksum) in sorted(records.items()):
+        record = json.dumps([name, mode, checksum]).encode()
         digest.update(record)
         record_input_group(groups, name, record)  # cache diagnostic
     print('cache-inputs sha256/16 ' + ' '.join(f'{name}={value.hexdigest()[:16]}' for name, value in groups.items()), file=sys.stderr)  # cache diagnostic

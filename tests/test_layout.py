@@ -27,6 +27,36 @@ class LayoutTests(unittest.TestCase):
                     apply(script)
                 self.assertEqual(script.read_text(), source)
 
+    def test_chainloader_boot(self):
+        # Exercise the shipped commands with only U-Boot primitives replaced.
+        source = Path('uboot/files/board/qualcomm/sbe1v1k-chainloader/sbe1v1k-chainloader.env')
+        env = dict(line.split('=', 1) for line in source.read_text().splitlines() if '=' in line)
+        stub = r"""
+run() { eval "${!1}"; }
+setenv() { export "$1=$2"; }
+mmc() { [[ $fault != "$1" ]]; }
+part() {
+    [[ $fault != "$1$4" ]] || return 1
+    case $1 in
+        name) setenv "$5" "${labels[$4]}";;
+        start|size) [[ $fault != "$1" ]] && setenv "$5" value;;
+    esac
+}
+bootm() { echo "boot $kernpart $rootpart"; }
+http_recovery() { echo recovery; }
+labels=([25]=0:HLOS [27]=rootfs [28]=rootfs_1 [29]=rootfs_data)
+if [[ $layout == large ]]; then labels[27]=chainloader; labels[28]=kernel; labels[29]=rootfs; fi
+if [[ $fault == mixed ]]; then labels[27]=other; fi
+run bootcmd
+"""
+        for layout, target in [('mainline', '25 /dev/mmcblk0p27'), ('large', '28 /dev/mmcblk0p29')]:
+            for fault in ('', 'dev', 'name25', 'name27', 'name28', 'name29', 'mixed', 'start', 'size', 'read'):
+                with self.subTest(layout=layout, fault=fault):
+                    log = subprocess.check_output(['bash', '-c', stub], text=True,
+                                                  env=dict(env, layout=layout, fault=fault)).splitlines()
+                    self.assertEqual([s for s in log if s.startswith('boot ')], [] if fault else ['boot ' + target])
+                    self.assertEqual(log[-1], 'recovery')  # bootm returned
+
     def test_upgrade_targets(self):
         upstream = '''platform_check_image() {
 	case "$(board_name)" in
@@ -180,6 +210,9 @@ echo 'Upgrade completed'
             check()
             part(28, 'kernel', 118818, 65536)
             part(29, 'rootfs', 184354, 2097152)
+            disk = root / 'mmcblk0'
+            disk.mkdir()
+            (disk / 'size').write_text('15269888\n')
             part(30, 'rootfs_data', 2281506, 12988349)
             with self.subTest(stale_tail=True):
                 check()
@@ -191,7 +224,7 @@ echo 'Upgrade completed'
                     check()
             shutil.rmtree(root / 'mmcblk0p24')
             check(marker='SBE1V1K_LAYOUT=mainline')
-            for blocks in (1048575, 16777216 - 2281506):
+            for blocks in (1048575, 1048576, 12988348, 12988350, 16777216 - 2281506):
                 with self.subTest(data_blocks=blocks):
                     part(30, 'rootfs_data', 2281506, blocks)
                     check()

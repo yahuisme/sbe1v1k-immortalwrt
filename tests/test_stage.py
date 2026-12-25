@@ -424,6 +424,25 @@ class PublishTests(unittest.TestCase):
         self.assertLess(source.index('rc = recovery_mmc_stream_verify_sbe1v1k_firmware();'),
                         source.index('prog_reboot = 1;'))
 
+    def test_firmware_commit_and_failure_lock(self):
+        source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        def body(name):
+            return source.split(name + '(', 1)[1].split('\n}', 1)[0]
+
+        flush = body('recovery_mmc_stream_flush')
+        self.assertLess(flush.index('memcpy(recovery_stream.kernel_head'),
+                        flush.index('memset(recovery_stream.buf, 0, blksz)'))
+        self.assertLess(flush.index('memset(recovery_stream.buf, 0, blksz)'), flush.index('blk_dwrite('))
+        verify = body('recovery_mmc_stream_verify_sbe1v1k_firmware')
+        self.assertLess(verify.index('verify_rootfs('), verify.index('commit_kernel('))
+        commit = body('recovery_mmc_stream_commit_kernel')
+        self.assertLess(commit.index('recovery_validate_sbe1v1k_kernel_fit('), commit.index('blk_dwrite('))
+        self.assertLess(commit.index('blk_dwrite('), commit.rindex('blk_dread('))
+        self.assertIn('memcmp(', commit)
+        post = body('httpd_post_begin')
+        self.assertLess(post.index('prog_phase == -1'), post.index('post_ok = 0'))
+        self.assertIn('!layout || prog_phase == -1', body('recovery_open_about'))
+
     def test_delayed_flash_reserves_storage(self):
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         finished = source.split('void httpd_post_finished(', 1)[1].split('\n}', 1)[0]

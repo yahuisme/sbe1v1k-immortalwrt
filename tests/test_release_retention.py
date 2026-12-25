@@ -58,7 +58,8 @@ if args == ['api', 'repos/fixture/repo/git/ref/heads/main', '--jq', '.object.sha
     if ((Path('old-read').exists() and fault == 'main-error-after-read')
             or (Path('post-list').exists() and fault == 'main-error-after-delete')):
         sys.exit(19)
-    stale = ((Path('listed').exists() and fault == 'advance-after-list')
+    stale = ((Path('draft-api.json').exists() and fault == 'advance-after-tag')
+             or (Path('listed').exists() and fault == 'advance-after-list')
              or (Path('old-read').exists() and fault == 'advance-after-read')
              or (Path('post-list').exists() and fault == 'advance-after-delete'))
     before_public = (fault == 'advance-before-public' and Path('draft-api.json').exists()
@@ -318,6 +319,11 @@ class RetentionTests(unittest.TestCase):
                         self.assertEqual(gh('api', RELEASES + f'assets/{asset["id"]}',
                                             '-H', 'Accept: application/octet-stream'), data)
 
+    def test_advance_after_tag_reports_unpublished_tag(self):
+        result, calls = self.replay([], fault='advance-after-tag', with_calls=True)
+        self.assertIn('::warning::Unpublished tag ' + CURRENT, result.stdout)
+        self.assertFalse(any(c[:2] == ['release', 'create'] for c in calls))
+
     def test_tag_is_checked_before_draft_and_created_only_when_absent(self):
         pages = [[release(OLD, 1), release(CURRENT, 3)]]
         create_tag = ['api', '--method', 'POST', 'repos/fixture/repo/git/refs',
@@ -383,6 +389,8 @@ class RetentionTests(unittest.TestCase):
                 result, calls = self.replay(pages, fault=fault, success=stale, with_calls=True)
                 self.assertTrue(any(c[:2] == ['release', 'create'] for c in calls))
                 self.assertIn(diagnostic, result.stdout if stale else result.stderr)
+                if stale:
+                    self.assertIn('::warning::Unpublished draft 1000 for ' + CURRENT, result.stdout)
                 self.assertNotIn(PUBLIC, calls)
                 self.assertNotIn(API, calls)
                 discovery = [c for c in calls if len(c) > 1 and '/releases/tags/' in c[1]]

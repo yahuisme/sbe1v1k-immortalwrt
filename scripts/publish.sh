@@ -9,6 +9,9 @@ current_main() {
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
   if [ "$head" != "$GITHUB_SHA" ]; then
     echo '::notice::Obsolete build: skipping release mutations; caches may continue.'
+    if [ -n "${1:-}" ]; then
+      echo "::warning::Unpublished $1 retained; inspect before retrying."
+    fi
     exit 0
   fi
 }
@@ -29,7 +32,7 @@ if [ -n "$missing_tag" ]; then
 else
   python3 scripts/verify_release.py --require-tag "$VERSION"
 fi
-current_main
+current_main "${missing_tag:+tag $VERSION}"
 draft_url=$(gh release create "$VERSION" "${images[@]}" --target "$GITHUB_SHA" \
   --verify-tag --title "$VERSION" --notes-file firmware/release-notes.md --prerelease=false --draft) || {
   echo "::error::Draft creation or upload unconfirmed for $VERSION ($GITHUB_SHA); inspect before retrying"
@@ -39,7 +42,7 @@ printf 'Uploaded draft: %s\n' "$draft_url"
 # The Release list can omit drafts. Resolve the returned URL directly.
 draft_id=$(python3 scripts/verify_release.py --find-draft "$draft_url" "$VERSION")
 python3 scripts/verify_release.py --draft-id "$draft_id" "$VERSION" "$proof" "$acceptance"
-current_main
+current_main "draft $draft_id for $VERSION"
 gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$draft_id" \
   -F draft=false -f make_latest=true -f target_commitish="$GITHUB_SHA" --silent ||
   echo "::warning::Publication response uncertain; verifying Release $draft_id ($VERSION) without retrying PATCH"

@@ -45,7 +45,7 @@ SBE1V1K_LAYOUTS=mainline,large
 
 # YYH large preserves p25 (0:HLOS) but boots the kernel from p28.
 sbe1v1k_part() {
-	local part="/sys/class/block/mmcblk0p$1" blocks matches
+	local part="/sys/class/block/mmcblk0p$1" blocks matches sectors
 	# PARTLABEL must resolve to the same single partition as the writer.
 	matches="$(grep -lFx "PARTNAME=$2" /sys/class/block/mmcblk0p*/uevent)" || return 1
 	[ "$matches" = "$part/uevent" ] &&
@@ -54,8 +54,10 @@ sbe1v1k_part() {
 	if [ -n "$4" ]; then
 		[ "$blocks" = "$4" ]
 	else
-		# Match the recovery page: p30 must end below the 8 GiB boundary.
-		[ "$blocks" -ge 1048576 ] && [ "$blocks" -lt "$((16777216 - $3))" ]
+		# P30 ends immediately before the 32 backup GPT sectors and header.
+		read -r sectors < /sys/class/block/mmcblk0/size &&
+			[ "$sectors" -le 16777216 ] && [ "$blocks" -ge 1048576 ] &&
+			[ "$sectors" -eq "$(($3 + blocks + 33))" ]
 	fi
 }
 

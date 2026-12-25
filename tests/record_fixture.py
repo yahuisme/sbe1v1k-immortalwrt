@@ -63,7 +63,7 @@ def current_release_call(args, fault):
 
     if args in (['api', endpoint], ['api', endpoint, '--include']):
         created = state.get('tag_created')
-        missing = not created and fault in ('missing-tag', 'tag-create-race', 'missing-tag-recheck',
+        missing = not created and fault in ('advance-after-tag', 'missing-tag', 'tag-create-race', 'missing-tag-recheck',
                                           'tag-lag', 'created-forbidden', 'created-mismatch')
         if created and fault == 'tag-lag' and state.get('stale_reads', 0) < 2:
             state['stale_reads'] = state.get('stale_reads', 0) + 1
