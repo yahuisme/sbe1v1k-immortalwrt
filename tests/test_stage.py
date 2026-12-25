@@ -214,6 +214,14 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(page.get('Visibility'), 'Collapsed')
         self.assertIn(page, nodes['Viewport'].iter())
         self.assertNotIn(page, nodes['Session'].iter())
+        self.assertIn('LoginDetails', nodes)
+        details = nodes['LoginDetails']
+        self.assertEqual(details.get('IsExpanded'), 'False')
+        self.assertIn('root', ''.join(details.itertext()))
+        self.assertNotIn(nodes['FinishInstall'], details.iter())
+        visible = ''.join(''.join(child.itertext()) for child in page if child is not details)
+        for cue in ('自动重启', '断电', '拔线', '点「完成」'):
+            self.assertIn(cue, visible)
         for cue in ('刷机完成', '固件写入完成', '自动重启', '自动获取 IP 和 DNS', '192.168.6.1', 'root', '核对'):
             self.assertIn(cue, ''.join(page.itertext()))
         self.assertEqual([(b.text, b.get('Click')) for b in page.iter() if b.tag.endswith('}Button')],
@@ -230,6 +238,11 @@ class PublishTests(unittest.TestCase):
         _, nodes = self.wizard_nodes()
         self.assertIn('NetworkHint', list(nodes))
         self.assertIn(nodes['NetworkHint'], nodes['Connection'].iter())
+        self.assertIn('ManualAddress', nodes)
+        self.assertEqual(nodes['ManualAddress'].get('Visibility'), 'Collapsed')
+        self.assertIn('172.16.252.252', ''.join(nodes['ManualAddress'].itertext()))
+        self.assertNotIn('自动安装', ''.join(nodes['Destination'].itertext()))
+        self.assertIn('自动安装', nodes['UseWeb'].get('ToolTip', ''))
         actions = list(nodes['Handoff'])
         self.assertLess(actions.index(nodes['Open']), actions.index(nodes['ShowBackup']))
         self.assertEqual(nodes['ShowBackup'].get('Click'), 'OpenBackup')
@@ -407,7 +420,6 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn('再次按', hold + transfer)
         self.assertIn('引导传输限时 5 分钟', transfer)
         self.assertIn('松开 Reset', ui.split('void PageReady(')[1].split('void BackupProgress(')[0])
-        self.assertIn('自动安装', Path('installer/Assistant/Wizard.xaml').read_text())
 
     def test_recovery_cues(self):
         guide = Path(GUIDE).read_text()

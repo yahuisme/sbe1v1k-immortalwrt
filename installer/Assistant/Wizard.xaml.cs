@@ -22,7 +22,6 @@ public partial class Wizard : Window
     byte[]? firmware;
     string imageName = "";
 
-    readonly string automaticHint;
     readonly Func<Link, bool, string?> networkError;
     NetworkInterface[]? refreshing;
 
@@ -39,7 +38,6 @@ public partial class Wizard : Window
     {
         networkError = check ?? Inspect;
         InitializeComponent();
-        automaticHint = ModeHint.Text;
         Standard.Checked += (_, _) => UpdateImpact();
         Expanded.Checked += (_, _) => UpdateImpact();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
@@ -151,7 +149,7 @@ public partial class Wizard : Window
         }
         else
         {
-            NetworkHint.Visibility = Visibility.Collapsed;
+            ManualAddress.Visibility = NetworkHint.Visibility = Visibility.Collapsed;
             Confirmed.IsEnabled = false;
         }
     }
@@ -173,7 +171,8 @@ public partial class Wizard : Window
     {
         if (error != null) Confirmed.IsChecked = false;
         Confirmed.IsEnabled = error == null;
-        NetworkHint.Text = error == null ? "网卡配置正常，请确认接线。" : error + " 手动修改后请点「刷新」。";
+        ManualAddress.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
+        NetworkHint.Text = error == null ? "网卡配置正常" : error + " 修改后点「刷新」。";
         NetworkHint.Foreground = error == null ? Brushes.DarkGreen : Brushes.Firebrick;
         NetworkHint.Visibility = Visibility.Visible;
     }
@@ -206,15 +205,12 @@ public partial class Wizard : Window
 
     void ModeChanged(object sender, RoutedEventArgs e)
     {
-        ModeHint.Text = UseWeb.IsChecked == true
-            ? "网页安装：助手只负责引导和备份，之后需在浏览器中手动刷写。"
-            : automaticHint;
         if (Destination.Visibility == Visibility.Visible) Step(2, Start.Visibility == Visibility.Collapsed);
     }
 
     void UpdateFolderHint() => FolderHint.Text = FullBackup.IsChecked == true
-        ? "选择本地 NTFS 或 exFAT 磁盘上的非同步目录，至少预留 9 GiB。"
-        : "默认备份关键分区。请选择本地固定磁盘上的非同步目录，至少预留 256 MiB。";
+        ? "本地固定磁盘 · NTFS 或 exFAT · 非同步目录 · 至少 9 GiB"
+        : "关键分区 · 本地固定磁盘 · 非同步目录 · 至少 256 MiB";
 
     void ScopeChanged(object sender, RoutedEventArgs e)
     {
@@ -253,7 +249,7 @@ public partial class Wizard : Window
 
     void PreferBackup(bool retry)
     {
-        InstallOptions.Visibility = BootHint.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
+        UseWeb.Visibility = BootHint.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
         Resume.Style = (Style)FindResource(retry ? "Primary" : "Plain");
     }
 
@@ -289,7 +285,7 @@ public partial class Wizard : Window
     {
         resetPrompted = true;
         Present(Press, step == Tftp.Cue.Ready ? "按住 Reset，接通电源" : "保持按住 Reset",
-            "请勿松手，等待绿色提示。");
+            "等绿色提示再松手。");
         Gesture(true);
         ProgressLabel.Text = step == Tftp.Cue.Ready ? "等待设备…" : "正在传送引导文件…";
     });
@@ -302,7 +298,7 @@ public partial class Wizard : Window
     void PageReady(bool resume) => Dispatcher.Invoke(() =>
     {
         ProgressLabel.Text = "";
-        Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset", "已识别恢复页，正在备份。请保持连接。");
+        Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset", "保持供电和连接。");
         if (!resume)
         {
             Gesture(false);
@@ -341,20 +337,20 @@ public partial class Wizard : Window
         Activity.Visibility = Visibility.Visible;
         Activity.IsIndeterminate = true;
         ProgressLabel.Text = "";
-        if (resume) Present(Press, "正在准备备份", "请保持网线连接。");
-        else Present(Power, "正在准备引导", "路由器先不要通电。");
+        if (resume) Present(Press, "正在准备备份", "保持网线连接。");
+        else Present(Power, "正在准备引导", "路由器暂勿通电。");
     }
 
-    const string Restore = "从未写入且不再继续时，退出后断开直连，恢复原网络设置。写入中或状态不明时，保持供电和连接，勿改网。";
+    const string Restore = "从未写入且放弃安装：退出后断开直连，恢复原网络设置。写入中或状态不明：保持供电和连接，勿改网。";
 
     void Verified(Recovery.Backup saved, bool backupOnly)
     {
         resetPrompted = false;
         backup = saved;
         Step(4, backupOnly);
-        Present(Check, "备份已完成", backupOnly ? "分区备份已核验，本次仅备份。\n" + Restore
-            : firmware != null ? "若仍按住 Reset，请松手。备份已核验，请核对固件和分区布局。"
-            : "若仍按住 Reset，请松手。备份已核验，下一步将在浏览器中安装。");
+        Present(Check, "备份已完成", backupOnly ? "仅备份，未执行安装。\n" + Restore
+            : firmware != null ? "若仍按住 Reset，请松手。"
+            : "若仍按住 Reset，请松手。下一步在浏览器中安装。");
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
@@ -366,7 +362,7 @@ public partial class Wizard : Window
             Open.IsEnabled = false;
             Open.Visibility = Visibility.Collapsed;
             Automatic.Visibility = Visibility.Visible;
-            CheckedFile.Text = $"固件 SHA-256 校验通过\n{imageName}";
+            CheckedFile.Text = $"固件已校验（SHA-256）\n{imageName}";
             UpdateImpact();
         }
         Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;

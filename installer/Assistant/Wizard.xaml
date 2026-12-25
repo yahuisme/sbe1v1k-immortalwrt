@@ -225,29 +225,9 @@
       <Ellipse Canvas.Left="181" Canvas.Top="7" Width="44" Height="7" Fill="#AEB7C2"/>
       <Rectangle Canvas.Left="200" Canvas.Top="71" Width="6" Height="10" RadiusX="3" RadiusY="3" Fill="#0071E3"/>
      </Canvas>
-     <TextBlock Style="{StaticResource TitleText}">连接 SBE1V1K</TextBlock>
-     <TextBlock Style="{StaticResource Note}">电脑直连 LAN1，断开其他网络，关闭共享、网桥和转发。</TextBlock>
-     <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="16,12" Margin="0,16,0,12">
-      <StackPanel>
-       <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition MinWidth="124"/><ColumnDefinition/></Grid.ColumnDefinitions>
-        <StackPanel>
-         <TextBlock Foreground="{StaticResource Muted}" FontSize="13">电脑 IPv4</TextBlock>
-         <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,2,0,0">
-          <TextBlock FontSize="17" FontWeight="SemiBold">172.16.252.252</TextBlock>
-         </Viewbox>
-        </StackPanel>
-        <StackPanel Grid.Column="1" Margin="12,0,0,0">
-         <TextBlock Foreground="{StaticResource Muted}" FontSize="13">子网掩码</TextBlock>
-         <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,2,0,0">
-          <TextBlock FontSize="17" FontWeight="SemiBold">255.255.0.0</TextBlock>
-         </Viewbox>
-        </StackPanel>
-       </Grid>
-       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">有「临时配置此网卡」按钮时，可由助手设置。手动设置时，网关和 DNS 留空。</TextBlock>
-      </StackPanel>
-     </Border>
-     <Grid>
+     <TextBlock Style="{StaticResource TitleText}">直连 LAN1</TextBlock>
+     <TextBlock Style="{StaticResource Note}">断开其他网络，关闭共享、网桥和转发。</TextBlock>
+     <Grid Margin="0,16,0,0">
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <ComboBox x:Name="Adapters" SelectionChanged="AdapterChanged" AutomationProperties.Name="专用有线网卡"
                 MinHeight="46" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
@@ -295,9 +275,29 @@
      <Button x:Name="Configure" Click="ConfigureLink" Style="{StaticResource Plain}" Visibility="Collapsed">临时配置此网卡</Button>
      <TextBlock x:Name="NetworkHint" Style="{StaticResource Note}" TextAlignment="Left" FontSize="14"
                 Margin="2,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+     <Border x:Name="ManualAddress" Visibility="Collapsed" Background="{StaticResource Soft}" CornerRadius="14" Padding="16,12" Margin="0,8,0,0">
+      <StackPanel>
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition MinWidth="124"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <StackPanel>
+         <TextBlock Foreground="{StaticResource Muted}" FontSize="13">电脑 IPv4</TextBlock>
+         <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,2,0,0">
+          <TextBlock FontSize="17" FontWeight="SemiBold">172.16.252.252</TextBlock>
+         </Viewbox>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Margin="12,0,0,0">
+         <TextBlock Foreground="{StaticResource Muted}" FontSize="13">子网掩码</TextBlock>
+         <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,2,0,0">
+          <TextBlock FontSize="17" FontWeight="SemiBold">255.255.0.0</TextBlock>
+         </Viewbox>
+        </StackPanel>
+       </Grid>
+       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">手动配置时，网关和 DNS 留空。</TextBlock>
+      </StackPanel>
+     </Border>
      <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
                IsEnabled="False" Checked="UpdateNext" Unchecked="UpdateNext">
-      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已用专用物理网卡直连 LAN1，不经交换机，期间不换线。</TextBlock>
+      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已用专用物理网卡直连，不经交换机，期间不换线。</TextBlock>
      </CheckBox>
      <Button x:Name="Next" Style="{StaticResource Primary}" Click="ContinueSetup" IsEnabled="False">继续</Button>
     </StackPanel>
@@ -316,23 +316,20 @@
       <DockPanel>
        <Button x:Name="Pick" DockPanel.Dock="Right" Style="{StaticResource Plain}" Click="PickBackup">选择目录</Button>
        <Grid>
-        <TextBlock x:Name="EmptyPath" VerticalAlignment="Center" Foreground="{StaticResource Muted}">请选择备份目录</TextBlock>
+        <TextBlock x:Name="EmptyPath" VerticalAlignment="Center" Foreground="{StaticResource Muted}">备份目录</TextBlock>
         <TextBox x:Name="Output" AutomationProperties.Name="备份目录" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock Style="{StaticResource Note}">备份仅供本机使用，请勿公开。即使备份所有分区，也不能保证整机还原。</TextBlock>
+     <TextBlock Style="{StaticResource Note}">备份仅供本机使用，勿公开。不保证整机还原。</TextBlock>
      <CheckBox x:Name="FullBackup" Margin="0,16,0,0" HorizontalContentAlignment="Stretch">
       <TextBlock TextWrapping="Wrap">备份所有分区（耗时较长）</TextBlock>
      </CheckBox>
-     <StackPanel x:Name="InstallOptions" Margin="0,12,0,0">
-      <CheckBox x:Name="UseWeb" HorizontalContentAlignment="Stretch">
-       <TextBlock TextWrapping="Wrap">改用网页手动安装</TextBlock>
-      </CheckBox>
-      <TextBlock x:Name="ModeHint" Style="{StaticResource Note}" TextAlignment="Left" Margin="28,4,0,0"
-                 AutomationProperties.LiveSetting="Polite">自动安装：优先校验助手所在目录的固件。备份完成后，需确认才能写入。</TextBlock>
-     </StackPanel>
-     <TextBlock x:Name="BootHint" Style="{StaticResource Note}">首次引导：路由器先断电，等助手提示再通电。</TextBlock>
+     <CheckBox x:Name="UseWeb" Margin="0,12,0,0" HorizontalContentAlignment="Stretch"
+               ToolTip="默认自动安装，写入前需确认。勾选后在浏览器中刷写。">
+      <TextBlock TextWrapping="Wrap">改用网页手动安装</TextBlock>
+     </CheckBox>
+     <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0">首次引导：路由器先断电，按提示通电。</TextBlock>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
      <Button x:Name="Resume" Click="Run" Style="{StaticResource Plain}" IsEnabled="False">仅备份（已在恢复页）</Button>
     </StackPanel>
@@ -356,9 +353,8 @@
      </ProgressBar>
      <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="14" AutomationProperties.LiveSetting="Polite"/>
      <StackPanel x:Name="Handoff" Visibility="Collapsed">
-      <Border x:Name="InstallHint" Background="{StaticResource Soft}" CornerRadius="14" Padding="16" Margin="0,16,0,0">
-       <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#944600">仅限未改装的原厂机。写入会清空系统和配置。确认后至自动重启前，勿退出助手、断电或拔线。</TextBlock>
-      </Border>
+      <TextBlock x:Name="InstallHint" Style="{StaticResource Note}" Margin="0,16,0,0" Foreground="#944600"
+                 FontWeight="SemiBold">仅限未改装的原厂机。写入将清空系统和配置。<LineBreak/>确认后至自动重启前，勿退出助手、断电或拔线。</TextBlock>
       <StackPanel x:Name="Automatic" Visibility="Collapsed" Margin="0,12,0,0">
        <TextBlock x:Name="CheckedFile" Style="{StaticResource Note}" TextWrapping="Wrap" FontSize="13"/>
        <TextBlock FontWeight="SemiBold" Margin="0,16,0,8">分区布局</TextBlock>
@@ -390,17 +386,17 @@
             StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M26,48 L42,64 71,33"/>
      </Grid>
      <TextBlock Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive">刷机完成</TextBlock>
-     <TextBlock Style="{StaticResource Note}" FontSize="16">固件写入完成。请等待路由器自动重启，勿断电或拔线。</TextBlock>
-     <TextBlock Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="#1D1D1F">看到自动重启后，再点「完成」退出助手。</TextBlock>
-     <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="16" Margin="0,16,0,0">
-      <StackPanel>
-       <TextBlock TextWrapping="Wrap" FontWeight="SemiBold">退出后首次登录</TextBlock>
-       <TextBlock TextWrapping="Wrap" Margin="0,8,0,0">确认有线网卡已设为自动获取 IP 和 DNS。</TextBlock>
-       <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">管理地址：192.168.6.1</TextBlock>
-       <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">用户名：root，初始密码留空。</TextBlock>
-       <TextBlock TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource Muted}">核对型号和系统版本，设置管理员密码并修改 Wi-Fi 密码。</TextBlock>
+     <TextBlock Style="{StaticResource Note}" FontSize="16">固件写入完成，勿断电或拔线。<LineBreak/>看到自动重启后再点「完成」。</TextBlock>
+     <Expander x:Name="LoginDetails" IsExpanded="False" Margin="0,16,0,0" HorizontalAlignment="Center">
+      <Expander.Header>
+       <TextBlock Foreground="{StaticResource Muted}">首次登录 · 192.168.6.1</TextBlock>
+      </Expander.Header>
+      <StackPanel Margin="0,8,0,0">
+       <TextBlock TextWrapping="Wrap">退出后，确认网卡自动获取 IP 和 DNS。</TextBlock>
+       <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">用户名 root，初始密码留空。</TextBlock>
+       <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">核对型号和版本，设置管理员密码并修改 Wi-Fi 密码。</TextBlock>
       </StackPanel>
-     </Border>
+     </Expander>
      <Button x:Name="FinishInstall" Click="Finish" Style="{StaticResource Primary}">完成</Button>
     </StackPanel>
     <TextBlock x:Name="Notice" Style="{StaticResource Note}" Margin="0,12,0,0" Foreground="#B42318"

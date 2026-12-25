@@ -39,17 +39,20 @@ public partial class Wizard
 
         LayoutPage();
         CheckSteps(1);
-        if (Next.IsEnabled || Records.IsExpanded || Destination.Visibility != Visibility.Collapsed)
+        if (Next.IsEnabled || Records.IsExpanded || ManualAddress.Visibility != Visibility.Collapsed ||
+            Destination.Visibility != Visibility.Collapsed)
             throw new InvalidOperationException("Unexpected initial state");
         var valid = new Link("offline", 1, new string('W', 200));
         var invalid = new Link("invalid", 0, "Other");
         ListAdapters([valid, valid with { Index = 2 }]);
         if (Adapters.SelectedIndex != -1) throw new InvalidOperationException("Ambiguous adapter selected");
         ListAdapters([invalid, valid]);
-        if (Adapters.SelectedIndex != 1 || !Confirmed.IsEnabled || Confirmed.IsChecked == true || Next.IsEnabled)
+        if (Adapters.SelectedIndex != 1 || ManualAddress.Visibility != Visibility.Collapsed ||
+            !Confirmed.IsEnabled || Confirmed.IsChecked == true || Next.IsEnabled)
             throw new InvalidOperationException("Expected manual confirmation for only eligible adapter");
         Adapters.SelectedIndex = 0;
-        if (Confirmed.IsEnabled || Next.IsEnabled || NetworkHint.Visibility != Visibility.Visible)
+        if (Confirmed.IsEnabled || Next.IsEnabled || NetworkHint.Visibility != Visibility.Visible ||
+            ManualAddress.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Unknown adapter accepted");
         Adapters.SelectedIndex = 1;
         Confirmed.IsChecked = true;
@@ -82,12 +85,14 @@ public partial class Wizard
         CheckSteps(2, true);
         LayoutPage();
         if (Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory || !Connected ||
+            UseWeb.Visibility != Visibility.Collapsed || BootHint.Visibility != Visibility.Collapsed ||
             !Resume.IsEnabled || Resume.Style != FindResource("Primary") || Start.Visibility != Visibility.Collapsed ||
             !Notice.Text.Contains("仅备份（已在恢复页）") || !Notice.Text.Contains(Restore))
             throw new InvalidOperationException("Missing backup retry or network instructions");
         ReturnToSetup(valid, "目录不可用", true, false);
         CheckSteps(2);
         if (Destination.Visibility != Visibility.Visible || !Connected || Output.Text != AppContext.BaseDirectory ||
+            UseWeb.Visibility != Visibility.Visible || BootHint.Visibility != Visibility.Visible ||
             Start.Visibility != Visibility.Visible || Resume.Style != FindResource("Plain"))
             throw new InvalidOperationException("Pre-boot directory failure lost settings");
         Adapters.SelectedIndex = 0;
@@ -185,22 +190,26 @@ public partial class Wizard
         CheckSteps(5);
         if (!completed || installing || firmware != null || !attempted || !uploaded || automatic.IsCompleted ||
             Session.Visibility != Visibility.Collapsed || Notice.Visibility != Visibility.Collapsed ||
-            !FinishInstall.IsEnabled || FinishInstall.Visibility != Visibility.Visible ||
+            LoginDetails.IsExpanded || !FinishInstall.IsEnabled || FinishInstall.Visibility != Visibility.Visible ||
             !Equals(FinishInstall.Content, "完成") || await PrepareHandoff())
             throw new InvalidOperationException("Unsafe completion page");
         if (!FinishInstall.IsMeasureValid || !FinishInstall.IsArrangeValid ||
             FinishInstall.ActualWidth <= 0 || FinishInstall.ActualWidth > Success.ActualWidth ||
             Success.ActualWidth > Viewport.ActualWidth)
             throw new InvalidOperationException("Invalid completion layout");
+        LoginDetails.IsExpanded = true;
+        LayoutPage();
+        if (LoginDetails.ActualWidth <= 0 || LoginDetails.ActualWidth > Success.ActualWidth ||
+            FinishInstall.ActualWidth <= 0 || Success.ActualWidth > Viewport.ActualWidth)
+            throw new InvalidOperationException("Invalid expanded login layout");
+        LoginDetails.IsExpanded = false;
         done = null;
         ChooseDestination();
         CheckSteps(2);
         UseWeb.IsChecked = true;
         CheckSteps(2, manual: true);
-        if (!ModeHint.Text.Contains("浏览器")) throw new InvalidOperationException("Missing manual instructions");
         UseWeb.IsChecked = false;
         CheckSteps(2);
-        if (!ModeHint.Text.Contains("自动安装")) throw new InvalidOperationException("Missing automatic instructions");
         UseWeb.IsChecked = true;
         BeginSession(false);
         CheckSteps(3, manual: true);
