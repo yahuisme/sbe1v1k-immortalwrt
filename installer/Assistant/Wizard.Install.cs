@@ -4,13 +4,24 @@ namespace Assistant;
 
 public partial class Wizard
 {
-    void UpdateImpact() => Impact.Text = Expanded.IsChecked == true
-        ? "为配置和软件包分配更多空间。重建分区表，清空第 27 分区起的全部数据。"
-        : "配置和软件包共用 512 MiB。保留分区表，更新第 40 分区和启动设置。";
+    Recovery.Plan Selection => KeepBoot.IsChecked == true ? Recovery.Plan.SystemOnly
+        : Expanded.IsChecked == true ? Recovery.Plan.Large : Recovery.Plan.Mainline;
+
+    void UpdateImpact()
+    {
+        Write.Content = Selection == Recovery.Plan.SystemOnly ? "重装系统" : "完整安装";
+        Impact.Text = Selection switch
+        {
+            Recovery.Plan.SystemOnly => "保留 Web U-Boot 和分区表。",
+            Recovery.Plan.Large when backup?.Device.Large == true => "保留大分区，更新 Web U-Boot 和启动设置。",
+            Recovery.Plan.Large => "重建分区表，清空第 27 分区起的全部数据。",
+            _ => "保留分区表，更新第 40 分区和启动设置。"
+        };
+    }
 
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>
     {
-        attempted |= phase == Recovery.Phase.Boot;
+        attempted |= phase is Recovery.Phase.Boot or Recovery.Phase.Erase;
         uploaded |= phase == Recovery.Phase.AwaitWrite;
         string text = phase switch
         {
@@ -22,7 +33,7 @@ public partial class Wizard
             Recovery.Phase.AwaitWrite => "固件已上传，正在核对写入结果",
             _ => throw new InvalidOperationException()
         };
-        Present(Press, text, "请保持供电和连接，勿重启、退出助手或打开恢复页。");
+        Present(Press, text, "勿断电、拔线、重启或退出助手。");
         Log(text);
     });
 
@@ -31,13 +42,15 @@ public partial class Wizard
         if (installing || attempted || browserOpened || done == null || done.Task.IsCompleted ||
             backup is not { } saved || current is not { } link || firmware is not { } bytes ||
             Automatic.Visibility != Visibility.Visible || Handoff.Visibility != Visibility.Visible) return;
-        bool large = Expanded.IsChecked == true;
+        var plan = Selection;
+        bool large = plan == Recovery.Plan.Large || saved.Device.Large;
+        string action = plan == Recovery.Plan.SystemOnly ? "仅重装系统" : "安装 Web U-Boot 并刷入固件";
         if (MessageBox.Show(this,
-            $"仅限未改装的 SBE1V1K 原厂机。\n{imageName}\n布局：{(large ? "大分区（large）" : "默认（mainline）")}\n" +
-            $"{Impact.Text}\n\n将清空系统和配置。备份不能保证整机还原。\n" +
-            "请保持供电和连接，勿手动重启。\n\n确认安装 Web U-Boot 并刷入固件？",
-            "确认首次安装", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-        await RunInstall(() => Task.Run(() => Recovery.Install(link, saved, bytes, large, ReportInstall)));
+            $"SBE1V1K · {(large ? "大分区" : "默认布局")}\n{imageName}\n\n{Impact.Text}\n" +
+            "将清空系统和配置。备份不能保证整机还原。\n底层引导已更换或不明时，请取消。\n\n" +
+            $"确认{action}？", "确认写入", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+            MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await RunInstall(() => Task.Run(() => Recovery.Install(link, saved, bytes, plan, ReportInstall)));
     }
 
     async Task RunInstall(Func<Task> install)

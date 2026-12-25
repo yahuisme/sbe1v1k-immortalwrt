@@ -175,8 +175,10 @@ Reject(() => Layout.Parse(json.Replace("\"start\":110626,", "\"start\":110627,")
 Reject(() => Layout.Parse(json.Replace("\"number\":26,", "\"number\":25,")), "duplicate partition");
 Reject(() => Layout.Parse(json.Replace("\"block_size\":512", "\"block_size\":4096")), "wrong block size");
 Reject(() => Layout.Parse(json.Replace("\"size\":4194304", "\"size\":0")), "wrong boot size");
-const string about = """{"sbe_api":2,"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
-Recovery.CheckProfile(about.Replace("135266304", "134217728"));
+const string profileJson = """{"sbe_api":2,"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
+Check(!Recovery.CheckProfile(profileJson).Paired, "older recovery is backup only");
+string about = profileJson[..^1] + ",\"boot_ready\":1,\"boot_sha256\":\"" + BootPins.SecondSha + "\"}";
+Check(Recovery.CheckProfile(about.Replace("135266304", "134217728")) == new Recovery.Device(false, true, true), "paired mainline");
 Check(Recovery.IsPage(FakeDevice.Page) && !Recovery.IsPage(FakeDevice.Page.Replace("firmware-actions", "missing")) &&
     !Recovery.IsPage("<html>U-Boot</html>"), "recovery page markers");
 string[] routes = ["/about", "/partitions", "/backup/boot0.bin", "/backup/boot1.bin",
@@ -248,6 +250,15 @@ try
         {
             Check(device.Calls == calls && !sandbox.EnumerateFileSystemInfos().Any(), "incompatible: no backup requests");
         }
+    }
+    var largeDevice = new FakeDevice(InstallChecks.Large(about), largeJson,
+        [.. routes[..^1], "/backup/partition-27.bin"], [.. names[..^1], "p27-chainloader.img"], "");
+    using (var client = new HttpClient(largeDevice) { BaseAddress = new Uri(Recovery.Home) })
+    {
+        var saved = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
+        Check(saved.Device == new Recovery.Device(true, true, true) &&
+            saved.Manifest.Single(r => r.FileName == "p27-chainloader.img").Size == 4194304, "large critical backup");
+        await InstallChecks.Run(saved, json, largeJson, about, Check);
     }
     foreach (string fault in new[] { "status", "filename", "encoding", "length", "short", "cancel", "" })
     {
@@ -334,7 +345,7 @@ sealed class FakeDevice(string about, string json, string[] routes, string[] nam
         if (n == 1 && fault == "inventory") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
         if (n < 2) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             { Content = new StringContent(n == 0 ? about : json) });
-        int bytes = n < 4 ? 4194304 : checked((int)Layout.Mainline[n == routes.Length - 1 ? 39 : n - 4].Blocks * 512);
+        int bytes = n < 4 || names[n - 2] == "p27-chainloader.img" ? 4194304 : checked((int)Layout.Mainline[n == routes.Length - 1 ? 39 : n - 4].Blocks * 512);
         byte[] body = new byte[fault == "short" ? bytes - 1 : bytes];
         body[0] = (byte)n;
         var content = new ByteArrayContent(body);

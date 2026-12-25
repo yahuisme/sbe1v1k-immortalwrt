@@ -451,7 +451,7 @@ button{touch-action:manipulation}
           <div>
             <p class="eyebrow" id="eyebrow">系统恢复</p>
             <h1 id="view-title" tabindex="-1">刷入固件</h1>
-            <p id="view-copy">原厂机请先备份，再选「安装 Web U-Boot」。已装本引导可直接选固件恢复。</p>
+            <p id="view-copy">已安装兼容引导可直接恢复。否则请用助手引导并备份。</p>
           </div>
           <span class="state" id="state" data-tone="idle">待操作</span>
         </header>
@@ -520,7 +520,7 @@ button{touch-action:manipulation}
           <div class="migration">
             <label class="confirm-label">
               <input class="confirm-input" id="confirm-input" type="checkbox" autocomplete="off" disabled>
-              我已完成备份，确认这是原厂机
+              已备份，确认保留原厂底层引导
             </label>
             <button class="danger-button" id="repartition-button" type="button" disabled>安装 Web U-Boot</button>
           </div>
@@ -597,7 +597,7 @@ var profiles={
   firmware:{
     eyebrow:"系统恢复",
     title:"刷入固件",
-    copy:"原厂机请先备份，再选「安装 Web U-Boot」。已装本引导可直接选固件恢复。",
+    copy:"已安装兼容引导可直接恢复。否则请用助手引导并备份。",
     target:"待核对",
     methodLabel:"方式",
     method:"先擦除，再写入",
@@ -609,9 +609,9 @@ var profiles={
     action:"上传并刷入固件"
   },
   layout:{
-    eyebrow:"首次安装 · 第 1 步，共 2 步",
+    eyebrow:"完整安装 · 第 1 步，共 2 步",
     title:"安装 Web U-Boot",
-    copy:"仅限原厂机。先核对固件，再安装引导。",
+    copy:"先核对固件，再安装引导。",
     target:"分区布局",
     methodLabel:"方式",
     method:"写入引导和启动设置",
@@ -632,7 +632,7 @@ var profiles={
 
 // Complete GPT: partition number, name, LBA, 512-byte blocks, optional display label.
 var layoutSelect=document.getElementById("layout-select");
-var activeLayout="",installTarget="";
+var activeLayout="",installTarget="",bootReady=false,bootImage="";
 var mainlineRows=[
   [1,"0:SBL1",34,2048],
   [2,"0:SBL1_1",2082,2048],
@@ -709,17 +709,20 @@ function matchesRows(rows){
 }
 
 function showLayout(){
+  var inPlace=activeLayout==="large";
+  if(inPlace)layoutSelect.value="large";
   var large=layoutSelect.value==="large";
   confirmInput.checked=false;
-  document.getElementById("layout-copy").textContent=large?
+  document.getElementById("layout-copy").textContent=inPlace?"保留当前大分区布局。":large?
     "重新划分 eMMC，适合安装更多插件。":
     "保留原厂分区布局，配置与插件默认使用 512 MiB 空间。";
   document.getElementById("layout-help").textContent=large?
     "引导：chainloader · 系统：kernel + rootfs":"引导：rsvd_2 · 系统：0:HLOS + rootfs";
-  document.getElementById("layout-warning-title").textContent=large?"将重新分区并安装引导":"将永久写入引导和启动设置";
+  document.getElementById("layout-warning-title").textContent=large&&!inPlace?"将重新分区并安装引导":"将永久写入引导和启动设置";
   document.getElementById("layout-warning-copy").textContent=
+    inPlace?"更新第 27 分区和启动设置，刷入固件将清空系统和配置。勿断电或拔线。":
     (large?"将清空第 27 分区起的全部数据。":"将覆盖第 40 分区和启动设置。")+
-    "助手的关键备份包含原厂第 40 分区，不含完整系统和用户数据。如需保留全部分区，请先在助手中选择「备份所有分区」。安装期间勿断电、重启或拔线。";
+    "助手的关键备份包含第 40 分区，不含完整系统和用户数据。如需保留全部分区，请先在助手中选择「备份所有分区」。安装期间勿断电、重启或拔线。";
   layoutRows.textContent="";
   for(var row of (large?largeRows.slice(26):mainlineRows)){
     if(!row[4])continue;
@@ -866,6 +869,11 @@ function selectedProfileQuery(){
 
 function configureActiveLayout(data){
   var previousReason=lockReason,previousMax=firmwareMax;
+  var ready=data&&data.boot_ready===1;
+  var image=data&&(data.boot_ready===0||ready)&&typeof data.boot_sha256==="string"&&
+    /^[a-f0-9]{64}$/.test(data.boot_sha256)?data.boot_sha256:"";
+  var changed=ready!==bootReady||image!==bootImage;
+  bootReady=ready;bootImage=image;
   var large=data&&data.layout==="large";
   var valid=data&&data.sbe_api===2&&(large||data.layout==="mainline")&&data.kernel_pad===(large?32:7)*MiB&&
     data.rootarg===(large?"PARTLABEL=rootfs":"/dev/mmcblk0p27")&&
@@ -875,15 +883,18 @@ function configureActiveLayout(data){
     !valid?(data.layout==="factory"||data.layout==="unknown"?"未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。":"设备布局不受支持，请停止操作。"):
     data.firmware_locked!==0?"设备写入锁未解除，请停止操作。":
     (!partitionsLoaded||partitionLayout!==data.layout)?"无法核实设备分区表，请停止操作。":
+    migrated&&!bootReady?"未核实已安装的引导，请停止操作。":
     migrated&&data.layout!==installTarget?"实际分区与所选布局不符，请停止操作。":"";
   firmwareLocked=!!lockReason;
   firmwareMax=firmwareLocked?0:Math.min(data.firmware_max,129*MiB);
-  if(!busy&&lockReason===previousReason&&firmwareMax===previousMax&&(firmwareLocked||activeLayout===data.layout))return;
+  if(!changed&&!busy&&lockReason===previousReason&&firmwareMax===previousMax&&(firmwareLocked||activeLayout===data.layout))return;
+  var previousLayout=activeLayout;
   activeLayout=firmwareLocked?"":data.layout;
+  if(activeView==="layout"&&(changed||previousLayout!==activeLayout))showLayout();
   document.getElementById("device-layout").textContent=lockReason||"当前布局："+(large?"大分区（large）":"默认（mainline）");
   profiles.firmware.target=firmwareLocked?"已锁定":large?"kernel + rootfs":"0:HLOS + rootfs";
   var installButton=document.querySelector('[data-view="layout"]');
-  installButton.hidden=activeLayout==="large";
+  installButton.hidden=!bootImage;
   profiles.firmware.limit=firmwareLocked?"不可用":formatBytes(firmwareMax);
   if(activeView==="firmware"){
     document.getElementById("target-value").textContent=profiles.firmware.target;
@@ -929,6 +940,7 @@ async function inspectSelectedFile(file){
 function fileError(){
   if(!selectedFile)return"";
   if(firmwareLocked)return lockReason;
+  if(activeView==="firmware"&&!bootReady)return "未核实已安装的引导，请用助手完整安装。";
   if(selectedFileFormat!=="tar")return selectedFileFormat==="pending"?"":selectedFileFormat;
   if(selectedFile.size>firmwareMax)return"固件不能超过 "+formatBytes(firmwareMax)+"。";
   return"";
@@ -943,7 +955,7 @@ function fileReady(){
 }
 
 function canUpload(){
-  return activeView==="firmware"&&(!firstInstall||migrated)&&fileReady();
+  return bootReady&&activeView==="firmware"&&(!firstInstall||migrated)&&fileReady();
 }
 
 function setState(label,tone,message){
@@ -983,7 +995,7 @@ function validateFile(){
     if(selectedFileFormat==="pending"){
       fileHelp.textContent="正在检查固件格式…";
     }else if(error){
-      fileHelp.textContent=error+(firmwareLocked?"":" 请改选同版固件。");
+      fileHelp.textContent=error+(firmwareLocked||activeView==="firmware"&&!bootReady?"":" 请改选同版固件。");
       fileHelp.classList.add("error");
     }else{
       fileHelp.textContent="已识别双布局固件，fwtool CRC32 校验通过。";
@@ -1003,20 +1015,24 @@ function validateFile(){
   else setState(firmwareLocked?"已锁定":"待操作","idle",lockReason||"请选择固件。");
 }
 
+function canInstall(){
+  return activeView==="layout"&&!busy&&!migrated&&!firmwareLocked&&!!bootImage&&
+    (layoutSelect.value===activeLayout||activeLayout==="mainline"&&layoutSelect.value==="large");
+}
+
 function canMigrate(){
-  return activeView==="layout"&&!busy&&!migrated&&fileReady()&&activeLayout==="mainline"&&
-    (layoutSelect.value==="mainline"||layoutSelect.value==="large")&&confirmInput.checked;
+  return canInstall()&&fileReady()&&confirmInput.checked;
 }
 
 function validateConfirmation(){
-  layoutSelect.disabled=activeView!=="layout"||busy||migrated||firmwareLocked||activeLayout!=="mainline";
-  confirmInput.disabled=layoutSelect.disabled||!fileReady();
+  layoutSelect.disabled=!canInstall()||activeLayout==="large";
+  confirmInput.disabled=!canInstall()||!fileReady();
   if(confirmInput.disabled)confirmInput.checked=false;
   repartitionButton.disabled=!canMigrate();
   if(busy||activeView!=="layout")return;
-  returnButton.hidden=!!pollEpoch||(directInstall&&activeLayout!=="large");
+  returnButton.hidden=!!pollEpoch||(directInstall&&(!!bootImage||!bootReady||firmwareLocked));
   if(firmwareLocked)setState("已锁定","error",lockReason);
-  else if(activeLayout!=="mainline")setState("已锁定","error","已是大分区，请返回系统恢复直接刷入固件。");
+  else if(!canInstall())setState("已锁定","error","请用助手重新引导后安装。");
   else if(!fileReady())setState("预检固件","idle",selectedFileFormat==="pending"?"正在检查固件。":"请先选择已核对 SHA-256 的同版固件。");
   else if(!confirmInput.checked)setState("待确认","idle","请确认备份已完成。");
   else setState("就绪","success","请点击「安装 Web U-Boot」。");
@@ -1139,7 +1155,7 @@ function setView(view){
     document.getElementById("recovery-nav").hidden=true;
     document.getElementById("app").classList.add("install");
     firstInstall=true;
-    layoutSelect.value="mainline";
+    layoutSelect.value=activeLayout==="large"?"large":"mainline";
     showLayout();
     // Discard any recovery-only selection or unfinished read before first install.
     clearSelection();
@@ -1279,7 +1295,7 @@ async function pollStatus(epoch){
         partitionsLoaded=false;
         setState("核对中","working","正在重新核对分区和写入锁，请勿重启。");
         await refreshAbout();
-        profiles.firmware.eyebrow="首次安装 · 第 2 步，共 2 步";
+        profiles.firmware.eyebrow="完整安装 · 第 2 步，共 2 步";
         profiles.firmware.copy="Web U-Boot 已安装。刷完固件前请勿断电或手动重启。";
         setBusy(false);
         setView("firmware");
@@ -1408,7 +1424,7 @@ function downloadAllBackups(){
 
 var directInstall=location.hash==="#layout";
 returnButton.addEventListener("click",function(){
-  if(busy||pollEpoch||activeView!=="layout"||(directInstall&&activeLayout!=="large"))return;
+  if(busy||pollEpoch||activeView!=="layout"||(directInstall&&(!!bootImage||!bootReady||firmwareLocked)))return;
   firstInstall=false;
   clearSelection();
   document.getElementById("recovery-nav").hidden=false;

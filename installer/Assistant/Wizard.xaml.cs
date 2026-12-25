@@ -38,12 +38,14 @@ public partial class Wizard : Window
     {
         networkError = check ?? Inspect;
         InitializeComponent();
+        KeepBoot.Checked += (_, _) => UpdateImpact();
         Standard.Checked += (_, _) => UpdateImpact();
         Expanded.Checked += (_, _) => UpdateImpact();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         UseWeb.Checked += ModeChanged;
-        UseWeb.Unchecked += ModeChanged;
+        UseAssistant.Checked += ModeChanged;
+        BackupOnly.Checked += ModeChanged;
         FullBackup.Checked += ScopeChanged;
         FullBackup.Unchecked += ScopeChanged;
         UpdateFolderHint();
@@ -74,7 +76,7 @@ public partial class Wizard : Window
     void Step(int number, bool backupOnly = false)
     {
         // Only automatic installation receives the device's final write status.
-        string[] labels = backupOnly ? ["连接设备", "安装准备", "备份分区", "备份完成"]
+        string[] labels = backupOnly || BackupOnly.IsChecked == true ? ["连接设备", "安装准备", "备份分区", "备份完成"]
             : UseWeb.IsChecked == true ? ["连接设备", "安装准备", "引导与备份", "网页安装"]
             : ["连接设备", "安装准备", "引导与备份", "刷入固件", "刷机完成"];
         Steps.ItemsSource = labels.Select((label, i) =>
@@ -209,8 +211,8 @@ public partial class Wizard : Window
     }
 
     void UpdateFolderHint() => FolderHint.Text = FullBackup.IsChecked == true
-        ? "备份所有分区（含系统和用户数据） · NTFS 或 exFAT · 非同步目录 · 至少 9 GiB"
-        : "仅备份关键分区（含原厂第 40 分区），不含系统和用户数据 · 本地固定磁盘 · 非同步目录 · 至少 256 MiB";
+        ? "所有分区 · NTFS 或 exFAT · 至少 9 GiB"
+        : "关键分区 · 本地非同步目录 · 至少 256 MiB";
 
     void ScopeChanged(object sender, RoutedEventArgs e)
     {
@@ -249,7 +251,7 @@ public partial class Wizard : Window
 
     void PreferBackup(bool retry)
     {
-        UseWeb.Visibility = BootHint.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
+        Modes.Visibility = BootHint.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
         Resume.Style = (Style)FindResource(retry ? "Primary" : "Plain");
     }
 
@@ -341,28 +343,34 @@ public partial class Wizard : Window
         else Present(Power, "正在准备引导", "路由器暂勿通电。");
     }
 
-    const string Restore = "从未写入且放弃安装：退出后断开直连，恢复原网络设置。写入中或状态不明：保持供电和连接，勿改网。";
+    const string Restore = "未写入可退出并恢复原网络设置。状态不明时保持连接，勿改网。";
 
     void Verified(Recovery.Backup saved, bool backupOnly)
     {
         resetPrompted = false;
         backup = saved;
+        bool blocked = !backupOnly && (!saved.Device.Paired || (firmware == null && UseWeb.IsChecked != true));
+        backupOnly |= blocked;
         Step(4, backupOnly);
-        Present(Check, "备份已完成", backupOnly ? "仅备份，未执行安装。\n" + Restore
-            : firmware != null ? "若仍按住 Reset，请松手。"
-            : "若仍按住 Reset，请松手。下一步在浏览器中安装。");
+        string layout = saved.Device.Large ? "大分区" : "默认布局";
+        Present(Check, "备份已完成", blocked ? "引导或启动设置不匹配，仅可备份。"
+            : backupOnly ? Restore : $"{layout} · {(saved.Device.Ready ? "已识别 Web U-Boot" : "需安装 Web U-Boot")}");
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
         ProgressLabel.Text = "";
         Handoff.Visibility = Visibility.Visible;
         Open.Visibility = InstallHint.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
-        Open.IsEnabled = !backupOnly;
+        Open.IsEnabled = !backupOnly && UseWeb.IsChecked == true;
         if (!backupOnly && firmware != null)
         {
             Open.IsEnabled = false;
             Open.Visibility = Visibility.Collapsed;
             Automatic.Visibility = Visibility.Visible;
-            CheckedFile.Text = $"固件已校验（SHA-256）\n{imageName}";
+            CheckedFile.Text = $"已校验 · {imageName}";
+            KeepBoot.Visibility = saved.Device.Ready ? Visibility.Visible : Visibility.Collapsed;
+            Standard.Visibility = saved.Device.Large ? Visibility.Collapsed : Visibility.Visible;
+            Expanded.Visibility = saved.Device.Large && !saved.Device.Ready ? Visibility.Collapsed : Visibility.Visible;
+            (saved.Device.Ready ? KeepBoot : saved.Device.Large ? Expanded : Standard).IsChecked = true;
             UpdateImpact();
         }
         Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;
@@ -370,13 +378,13 @@ public partial class Wizard : Window
     }
 
     // Directory.Move has committed. A stop/close racing the worker cannot undo that result.
-    Task Published(Link link, Recovery.Backup saved, bool resume)
+    Task Published(Link link, Recovery.Backup saved, bool backupOnly)
     {
         closeAfterStop = false;
         Stop.IsEnabled = true;
         current = link;
         done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Verified(saved, resume);
+        Verified(saved, backupOnly);
         Log($"已核对 {saved.Manifest.Count(row => row.FileName.EndsWith(".img"))} 个分区的长度和 SHA-256。");
         return done.Task;
     }
@@ -411,7 +419,8 @@ public partial class Wizard : Window
         string target = Output.Text;
         bool full = FullBackup.IsChecked == true;
         string? path = null;
-        if (!resume && UseWeb.IsChecked != true)
+        bool backupOnly = resume || BackupOnly.IsChecked == true;
+        if (!backupOnly && UseAssistant.IsChecked == true)
         {
             path = pickFirmware ? null : Images.AdjacentFirmware(AppContext.BaseDirectory);
             if (path == null)
@@ -457,7 +466,7 @@ public partial class Wizard : Window
                     PageReady(resume);
                 }, BackupProgress, token, full);
             }, token);
-            await Published(link, saved, resume);
+            await Published(link, saved, backupOnly);
         }
         catch (Recovery.Incompatible ex)
         {
@@ -531,7 +540,7 @@ public partial class Wizard : Window
 
     async Task<bool> PrepareHandoff()
     {
-        if (!Open.IsEnabled || current == null || backup == null || done == null || done.Task.IsCompleted) return false;
+        if (!Open.IsEnabled || current == null || backup == null || !backup.Device.Paired || done == null || done.Task.IsCompleted) return false;
         var saved = backup;
         var link = current;
         var session = done;

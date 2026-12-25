@@ -22,23 +22,26 @@ internal static partial class Recovery
         html.Contains("id=\"firmware-actions\"", StringComparison.Ordinal) &&
         html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
 
-    public static string CheckProfile(string json) => CheckTarget(json, false, 0);
+    internal sealed record Device(bool Large, bool Ready, bool Paired);
 
-    static string CheckTarget(string json, bool large, int bytes)
+    internal static Device CheckProfile(string json, int bytes = 0)
     {
         using var doc = JsonDocument.Parse(json);
         var data = doc.RootElement;
+        bool large = data.GetProperty("layout").GetString() == "large";
         // Backup-only also works with earlier project recovery pages. Never write to those.
         long max = data.GetProperty("firmware_max").GetInt64();
         if (string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()) || max <= 0 || max < bytes || max > ((large ? 1024L : 129L) << 20) ||
-            (bytes > 0 && data.GetProperty("sbe_api").GetInt32() != 2) ||
             data.GetProperty("layout").GetString() != (large ? "large" : "mainline") ||
             data.GetProperty("kernel_pad").GetInt64() != ((large ? 32L : 7L) << 20) ||
             data.GetProperty("rootarg").GetString() != (large ? "PARTLABEL=rootfs" : "/dev/mmcblk0p27") ||
             data.GetProperty("uboot_part").GetString() != (large ? "0#chainloader" : "0#rsvd_2") ||
             data.GetProperty("firmware_locked").GetInt32() != 0)
             throw new InvalidDataException("恢复环境、容量或分区布局不符，停止安装。");
-        return json;
+        int ready = data.TryGetProperty("boot_ready", out var state) ? state.GetInt32() : -1;
+        bool paired = ready is 0 or 1 && data.TryGetProperty("sbe_api", out var api) && api.GetInt32() == 2 &&
+            data.TryGetProperty("boot_sha256", out var pin) && pin.GetString() == BootPins.SecondSha;
+        return new(large, paired && ready == 1, paired);
     }
 
     static HttpClient Client(Link link) => new(new SocketsHttpHandler
@@ -147,7 +150,7 @@ internal static partial class Recovery
     }
 
     // Never trust filenames or checksums read back from an editable SHA256SUMS.
-    internal sealed record Backup(string Folder, IReadOnlyList<(string FileName, long Size, string Digest)> Manifest)
+    internal sealed record Backup(string Folder, IReadOnlyList<(string FileName, long Size, string Digest)> Manifest, Device Device)
     {
         public async Task VerifyAsync(CancellationToken token = default)
         {
@@ -176,12 +179,13 @@ internal static partial class Recovery
             catch (Exception ex) when (ex is InvalidDataException or JsonException or InvalidOperationException
                 or KeyNotFoundException or FormatException)
             {
-                throw new Incompatible("恢复环境或分区表未通过 Mainline 校验。", ex);
+                throw new Incompatible("恢复环境或分区表未通过校验。", ex);
             }
         }
-        string about = Validate(await Read(client, "/about", token), CheckProfile);
+        string about = await Read(client, "/about", token);
+        var device = Validate(about, value => CheckProfile(value));
         string json = await Read(client, "/partitions", token);
-        var layout = Validate(json, value => Layout.Parse(value, full));
+        var layout = Validate(json, value => Layout.Parse(value, full, device.Large));
         token.ThrowIfCancellationRequested();
         CheckFolder(folder, full, layout.TotalBytes + (64L << 20));
         string scope = full ? "Partitions" : "Critical";
@@ -216,7 +220,7 @@ internal static partial class Recovery
 
         log("正在回读分区和清单，核对 SHA-256…");
         await SaveText("SHA256SUMS", string.Concat(sums.Select(row => $"{row.Digest}  {row.FileName}{Environment.NewLine}")));
-        var backup = new Backup(temp, sums.AsReadOnly());
+        var backup = new Backup(temp, sums.AsReadOnly(), device);
         await backup.VerifyAsync(token);
         token.ThrowIfCancellationRequested();
         Directory.Move(temp, final);

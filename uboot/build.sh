@@ -96,7 +96,9 @@ check(second, {
 for node, address in [('kernel-1', '4a188000'), ('uboot-1', '4a240000')]:
     for key in ('load', 'entry'):
         expect(prop(second, '/images/' + node, key, 'x') == address, node + ' ' + key)
-expect(prop(second, '/configurations', 'default') == 'conf-1' and
+expect(prop(second, '/', 'description') == 'SBE1V1K stock-bootm compatible chainloader FIT' and
+       prop(second, '/images/kernel-1', 'os') == 'linux' and
+       prop(second, '/configurations', 'default') == 'conf-1' and
        prop(second, '/configurations/conf-1', 'kernel') == 'kernel-1' and
        prop(second, '/configurations/conf-1', 'fdt') == 'fdt-1', 'FIT configuration')
 PY

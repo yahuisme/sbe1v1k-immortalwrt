@@ -235,7 +235,7 @@ class PublishTests(unittest.TestCase):
                          [('完成', 'Finish')])
         self.assertEqual(nodes['Done'].get('Stroke'), '{StaticResource SuccessGreen}')
         self.assertEqual(nodes['SuccessMark'].get('Stroke'), nodes['Done'].get('Stroke'))
-        guide = Path(GUIDE).read_text().split('## 首次免拆安装')[1].split('## 日常升级')[0]
+        guide = Path(GUIDE).read_text().split('## 免拆安装与重装')[1].split('## 日常升级')[0]
         headings = [line for line in guide.splitlines() if line.startswith('### 0')]
         self.assertEqual(headings, [f'### {i:02}　{title}' for i, title in enumerate(
             ('连接设备', '安装准备', '引导与备份', '刷入固件', '刷机完成'), 1)])
@@ -249,7 +249,10 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(nodes['ManualAddress'].get('Visibility'), 'Collapsed')
         self.assertIn('172.16.252.252', ''.join(nodes['ManualAddress'].itertext()))
         self.assertNotIn('自动安装', ''.join(nodes['Destination'].itertext()))
-        self.assertIn('自动安装', nodes['UseWeb'].get('ToolTip', ''))
+        self.assertEqual(nodes['UseAssistant'].get('IsChecked'), 'True')
+        for option in ('UseWeb', 'BackupOnly'):
+            self.assertIn(nodes[option], nodes['Modes'].iter())
+            self.assertEqual(nodes[option].get('GroupName'), nodes['UseAssistant'].get('GroupName'))
         actions = list(nodes['Handoff'])
         self.assertLess(actions.index(nodes['Open']), actions.index(nodes['ShowBackup']))
         self.assertEqual(nodes['ShowBackup'].get('Click'), 'OpenBackup')
@@ -271,11 +274,37 @@ class PublishTests(unittest.TestCase):
         for name in ('Dhcp.cs', 'Link.cs', 'Tftp.cs', 'Recovery.cs', 'Layout.cs'):
             self.assertIn(project.parent / '../Assistant' / name, included)
 
+    def test_chainloader_boot_contract(self):
+        src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        check = src.split('static bool recovery_is_sbe1v1k_chainloader_fit(', 1)[1].split('\n}', 1)[0]
+        self.assertIn('fit_check_format(', check)
+        self.assertIn('fdt_path_offset(fit, "/configurations/conf-1")', check)
+        for node, key, value in [('configs', 'default', 'conf-1'), ('conf', 'kernel', 'kernel-1'),
+                                 ('conf', 'fdt', 'fdt-1')]:
+            self.assertIn(f'recovery_fit_string(fit, {node}, "{key}", "{value}")', check)
+        for name in ('kernel-1', 'fdt-1', 'uboot-1'):
+            self.assertIn(f'"/images/{name}"', check)
+        ready = src.split('static bool recovery_boot_ready(void)\n{', 1)[1].split('\n}', 1)[0]
+        self.assertIn('recovery_validate_chainloader_fit(fit, size)', ready)
+
+    def test_reinstall_contract(self):
+        _, nodes = self.wizard_nodes()
+        self.assertEqual(nodes['KeepBoot'].get('GroupName'), nodes['Expanded'].get('GroupName'))
+        self.assertEqual(nodes['KeepBoot'].get('Visibility'), 'Collapsed')
+        self.assertNotIn('原厂机', Path('installer/Assistant/Wizard.Install.cs').read_text())
+        source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        route = source.split('recovery_change_sbe1v1k_profile(', 1)[1].split('\n}', 1)[0]
+        self.assertLess(route.index('layout_id == active_sbe1v1k_layout'), route.index('recovery_select_sbe1v1k_profile('))
+        self.assertLess(route.index('recovery_select_sbe1v1k_profile('), route.index('recovery_repartition_factory('))
+        for key in ('boot_ready', 'boot_sha256'):
+            self.assertIn(key, Path('installer/Assistant/Recovery.cs').read_text())
+            self.assertEqual(source.count(r'\"' + key + r'\"'), 2)
+
     def test_assistant_profile(self):
         source = Path('installer/Assistant/Recovery.cs').read_text()
-        profile = source.split('string CheckProfile(')[1].split('static HttpClient')[0]
+        profile = source.split('Device CheckProfile(')[1].split('static HttpClient')[0]
         checks = Path('installer/SelfTest/Program.cs').read_text()
-        about = json.loads(checks.split('const string about = """')[1].split('"""')[0])
+        about = json.loads(checks.split('const string profileJson = """')[1].split('"""')[0])
         self.assertEqual(about['firmware_max'], 129 << 20)
         self.assertTrue(about['u_boot'].strip())
         for key in ('u_boot', 'layout', 'kernel_pad', 'rootarg', 'uboot_part', 'firmware_locked', 'firmware_max'):
@@ -296,7 +325,7 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn('ThrowIfCancellationRequested', committed)
         self.assertNotIn('WaitAsync(token)', committed)
         self.assertIn('catch (Recovery.Incompatible', run)
-        self.assertIn('await Published(link, saved, resume);', committed)
+        self.assertIn('await Published(link, saved, backupOnly);', committed)
         self.assertIn('return done.Task;', source)
         recovery = Path('installer/Assistant/Recovery.cs').read_text()
         probe = recovery.split('DriveInfo CheckLocation(')[1].split('Task<Backup> SaveCritical(')[0]
@@ -363,22 +392,22 @@ class PublishTests(unittest.TestCase):
     def test_first_install_handoff(self):
         wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
         page = Path('installer/Assistant/Wizard.xaml').read_text()
-        self.assertIn('继续首次安装', page)
-        self.assertIn('Verified(saved, resume);', wizard)
-        self.assertIn('Open.IsEnabled = !backupOnly;', wizard)
+        self.assertIn('打开网页安装', page)
+        self.assertIn('Verified(saved, backupOnly);', wizard)
+        self.assertIn('Open.IsEnabled = !backupOnly && UseWeb.IsChecked == true;', wizard)
         self.assertIn('Recovery.Home + "#layout"', wizard)
         self.assertIn('Open.IsEnabled = false;', wizard.split('void OpenPage(')[1].split('bool RequestStop')[0])
-        guide = Path(GUIDE).read_text().split('## 首次免拆安装')[1].split('## 日常升级')[0]
+        guide = Path(GUIDE).read_text().split('## 免拆安装与重装')[1].split('## 日常升级')[0]
         self.assertNotIn('SBE1V1K_REPARTITION', guide)
         _, nodes = self.wizard_nodes()
         hint = ''.join(nodes['InstallHint'].itertext()).strip()
-        for cue in ('原厂机', '自动重启', '退出助手', '拔线', '断电'):
-            self.assertIn(cue, hint)
+        self.assertEqual(hint, '将清空系统和配置。')
+        self.assertIn('勿断电、拔线、重启或退出助手', Path('installer/Assistant/Wizard.Install.cs').read_text())
         self.assertNotRegex(hint, '选择布局|预检固件|上传同一份固件')
         self.assertNotIn('打开备份文件夹', guide)
         order = ['### 04　刷入固件', '备份已完成', '默认（mainline）', '大分区（large）',
-                 '安装引导并刷入固件', '### 05　刷机完成', '固件写入完成', '首次登录', '继续首次安装',
-                 '选择固件', '已识别双布局固件', '我已完成备份，确认这是原厂机', '核对失败',
+                 '仅重装系统', '完整安装', '### 05　刷机完成', '固件写入完成', '首次登录', '打开网页安装',
+                 '选择固件', '已识别双布局固件', '已备份，确认保留原厂底层引导', '核对失败',
                  '就绪', 'Web U-Boot 已安装', '请上传已检查的固件', '上传并刷入固件']
         self.assertEqual(sorted(order, key=guide.index), order)
         self.assertIn('备份所有分区', guide)

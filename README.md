@@ -4,22 +4,22 @@
 
 ## 固件下载
 
-[下载固件](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [首次免拆安装](sbe1v1k-first-flash.md#first) · [日常升级](sbe1v1k-first-flash.md#upgrade) · [网页恢复](sbe1v1k-first-flash.md#recovery)
+[下载固件](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [免拆安装与重装](sbe1v1k-first-flash.md#first) · [日常升级](sbe1v1k-first-flash.md#upgrade) · [网页恢复](sbe1v1k-first-flash.md#recovery)
 
-首装请下载**同一版本**的固件和刷机助手。日常升级和网页恢复无需助手。操作前请[校验文件](sbe1v1k-first-flash.md#files)。
+安装或重装请下载**同一版本**的固件和刷机助手。日常升级和网页恢复无需助手。操作前请[校验文件](sbe1v1k-first-flash.md#files)。
 
 | 文件 | 用途 |
 | --- | --- |
-| `*-squashfs-sysupgrade.bin` | 首装、升级和恢复通用，无需解压 |
+| `*-squashfs-sysupgrade.bin` | 安装、升级和恢复通用，无需解压 |
 | `SBE1V1K-Assistant-win-x64.zip` | Windows x64 离线刷机助手，完整解压后运行 `SBE1V1K 刷机助手.exe` |
 | `SHA256SUMS` | 核对固件和助手 ZIP 的 SHA-256 |
 
-**首装和网页恢复会清空系统与配置。** 网页恢复要求已安装本项目的 Web U-Boot。
+**安装、重装和网页恢复会清空系统与配置。** 网页恢复要求已安装本项目的 Web U-Boot。
 
 ## 固件特性
 
-- 免拆首装默认在刷机助手内完成，无需浏览器。助手自动校验固件、备份关键分区，经确认后安装 Web U-Boot 并刷入固件。全程只需按住一次 Reset，按屏幕提示松手。也可备份所有分区或改用 [Web U-Boot 手动安装](sbe1v1k-first-flash.md#manual)。
-- 默认布局（`mainline`）和大分区布局（`large`）共用同一份固件，首装时[选择分区布局](sbe1v1k-first-flash.md#layout)。
+- 刷机助手自动备份并识别布局。保留原厂底层引导的设备无需先恢复原厂系统。已识别兼容引导时默认仅重装系统；完整安装会同时更新 Web U-Boot。也可选择[网页手动安装](sbe1v1k-first-flash.md#manual)。
+- 默认布局（`mainline`）和大分区布局（`large`）共用同一份固件，从默认布局完整安装时可[选择分区布局](sbe1v1k-first-flash.md#layout)。
 - 默认开启软件和硬件流量分载，实际效果取决于驱动和流量类型。
 - 预装中文 LuCI 和 Aurora 主题。
 

@@ -11,7 +11,7 @@ const pin = 'SBE1V1K_LAYOUT=mainline\n';
 const dual = 'SBE1V1K_LAYOUTS=mainline,large\n';
 const token = 'SBE1V1K_REPARTITION';
 const MiB = 1 << 20;
-const about = {sbe_api: 2, u_boot: 'U-Boot test', layout: 'mainline', kernel_pad: 7 * MiB,
+const about = {sbe_api: 2, boot_ready: 1, boot_sha256: 'a'.repeat(64), u_boot: 'U-Boot test', layout: 'mainline', kernel_pad: 7 * MiB,
   firmware_max: 129 * MiB, firmware_locked: 0, rootarg: '/dev/mmcblk0p27', uboot_part: '0#rsvd_2'};
 
 // Independent layout oracle: the installer's complete Mainline map.
@@ -225,10 +225,30 @@ async function checkLarge() {
     await p.select(image());
     assert.equal(p.get('upload-button').disabled, true, bad);
   }
+  const reinstall = await page(largeInfo, largeRows(), '#layout');
+  assert.equal(reinstall.get('layout-select').value, 'large');
+  assert.equal(reinstall.get('layout-select').disabled, true);
+  assert.doesNotMatch(reinstall.get('layout-warning-copy').textContent, /清空第 27|重建|第 40/);
+  await reinstall.select(image());
+  const confirm = reinstall.get('confirm-input');
+  confirm.checked = true; confirm.emit('change');
+  assert.equal(reinstall.get('return-button').hidden, true, 'stay on verified assistant route');
+  const install = reinstall.get('repartition-button');
+  assert.equal(install.disabled, false);
+  reinstall.get('layout-select').value = 'mainline'; install.emit('click');
+  assert.equal(reinstall.posts.length, 0);
+  reinstall.get('layout-select').value = 'large'; install.emit('click');
+  assert.equal(reinstall.posts[0].url, '/action/repartition?layout=large');
+  Object.assign(reinstall.info, {boot_ready: 0});
+  Object.assign(reinstall.status, {ok: 1, reboot: 0});
+  reinstall.posts[0].emit('load'); await flush();
+  assert.equal(reinstall.visible('state').textContent, '核对失败');
+  reinstall.get('upload-button').emit('click');
+  assert.equal(reinstall.posts.length, 1);
   const mixed = await page(largeInfo, largeRows().concat(partitions().filter(p => p.number === 40)));
   await mixed.select(image());
   assert.equal(mixed.get('upload-button').disabled, true, 'unexpected large GPT tail');
-  const direct = await page(largeInfo, largeRows(), '#layout');
+  const direct = await page({...largeInfo, boot_sha256: ''}, largeRows(), '#layout');
   assert.equal(direct.get('repartition-button').disabled, true);
   direct.visible('return-button').emit('click');
   assert.equal(direct.context.location.hash, '#firmware');
@@ -238,7 +258,7 @@ async function checkLarge() {
   assert.equal(locked.get('return-button').hidden, true);
   locked.get('return-button').emit('click');
   assert.equal(locked.context.location.hash, '#layout');
-  const recovery = await page(largeInfo, largeRows());
+  const recovery = await page({...largeInfo, boot_sha256: ''}, largeRows());
   assert.equal(recovery.nav.find(el => el['data-view'] === 'layout').hidden, true);
   for (const control of [board, board + pin, board + dual + pin, board + dual + dual]) {
     await recovery.select(image(control));
@@ -252,6 +272,19 @@ async function checkLarge() {
 }
 
 async function checkSafety() {
+  for (const [state, install, recover] of [
+    [{boot_ready: 0}, true, false], [{boot_sha256: ''}, false, true],
+    [{boot_ready: undefined, boot_sha256: undefined}, false, false],
+    [{boot_ready: 0, boot_sha256: 'invalid'}, false, false]]) {
+    for (const layout of [true, false]) {
+      const p = await page(state, partitions(), layout ? '#layout' : '#firmware');
+      await p.select(image());
+      p.get('confirm-input').checked = true;
+      p.get('confirm-input').emit('change');
+      p.get(layout ? 'repartition-button' : 'upload-button').emit('click');
+      assert.equal(p.posts.length, Number(layout ? install : recover), 'verify boot capability before POST');
+    }
+  }
   const failures = [];
   async function refuse(label, rows, file, info = {}) {
     for (const view of ['#firmware', '#layout']) {
@@ -448,7 +481,7 @@ async function main() {
   assert.equal(confirm.checked, false);
   assert.equal(stale.get('repartition-button').disabled, true);
   assert.match(stale.get('device-layout').textContent, /无法读取/);
-  assert.match(p.get('view-copy').textContent, /原厂.*安装 Web U-Boot.*直接.*恢复/);
+  assert.match(p.get('view-copy').textContent, /兼容引导.*直接恢复.*助手/);
   await p.select(candidate);
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
   assert.match(p.visible('warning-copy').textContent, /CRC32.*未验证.*来源.*SHA-256/);
@@ -603,7 +636,7 @@ async function main() {
   assert.equal(mismatch.posts.length, 0, 'reject mismatched partition table before bootloader write');
   const m = await page({}, partitions(), '#layout');
   const input = m.get('confirm-input'), apply = m.get('repartition-button');
-  assert.match(html, /我已完成备份，确认这是原厂机/);
+  assert.match(html, /已备份，确认保留原厂底层引导/);
   assert.match(m.visible('status-message').textContent, /选择.*固件/);
   assert.equal(m.get('return-button').hidden, true, 'assistant must stay in first install');
   m.get('return-button').emit('click');

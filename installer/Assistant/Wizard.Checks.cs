@@ -85,14 +85,14 @@ public partial class Wizard
         CheckSteps(2, true);
         LayoutPage();
         if (Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory || !Connected ||
-            UseWeb.Visibility != Visibility.Collapsed || BootHint.Visibility != Visibility.Collapsed ||
+            Modes.Visibility != Visibility.Collapsed || BootHint.Visibility != Visibility.Collapsed ||
             !Resume.IsEnabled || Resume.Style != FindResource("Primary") || Start.Visibility != Visibility.Collapsed ||
             !Notice.Text.Contains("仅备份（已在恢复页）") || !Notice.Text.Contains(Restore))
             throw new InvalidOperationException("Missing backup retry or network instructions");
         ReturnToSetup(valid, "目录不可用", true, false);
         CheckSteps(2);
         if (Destination.Visibility != Visibility.Visible || !Connected || Output.Text != AppContext.BaseDirectory ||
-            UseWeb.Visibility != Visibility.Visible || BootHint.Visibility != Visibility.Visible ||
+            Modes.Visibility != Visibility.Visible || BootHint.Visibility != Visibility.Visible ||
             Start.Visibility != Visibility.Visible || Resume.Style != FindResource("Plain"))
             throw new InvalidOperationException("Pre-boot directory failure lost settings");
         Adapters.SelectedIndex = 0;
@@ -143,7 +143,30 @@ public partial class Wizard
         if (Manual.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Early install link");
         // Use a real pinned file for the UI gate; the full backup is exercised in SelfTest.
         var saved = new Recovery.Backup(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"),
-            [(Images.First, BootPins.FirstSize, BootPins.FirstSha)]);
+            [(Images.First, BootPins.FirstSize, BootPins.FirstSha)], new(false, false, true));
+        foreach (bool large in new[] { false, true })
+        {
+            BeginSession(false);
+            firmware = [1];
+            Verified(saved with { Device = new(large, true, true) }, false);
+            LayoutPage();
+            if (Selection != Recovery.Plan.SystemOnly || KeepBoot.Visibility != Visibility.Visible ||
+                (Standard.Visibility == Visibility.Visible) == large || Expanded.Visibility != Visibility.Visible ||
+                Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth || Session.ActualWidth > Viewport.ActualWidth)
+                throw new InvalidOperationException("Unsafe reinstall default or narrow layout");
+            Expanded.IsChecked = true;
+            if (Selection != Recovery.Plan.Large || Impact.Text.Contains("重建") == large)
+                throw new InvalidOperationException("Wrong GPT impact");
+            ReportInstall(Recovery.Phase.Erase);
+            if (!attempted) throw new InvalidOperationException("Erase must lock exit even without boot installation");
+        }
+        BeginSession(false);
+        firmware = [1];
+        Verified(saved with { Device = new(false, false, false) }, false);
+        CheckSteps(4, true);
+        if (Open.IsEnabled || Automatic.Visibility == Visibility.Visible || Stop.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Unpaired recovery allowed a write");
+        BeginSession(false);
         firmware = [1];
         imageName = BootPins.FirmwareName;
         var automatic = Published(valid, saved, false);
@@ -212,7 +235,16 @@ public partial class Wizard
         CheckSteps(2);
         UseWeb.IsChecked = true;
         CheckSteps(2, manual: true);
-        UseWeb.IsChecked = false;
+        BackupOnly.IsChecked = true;
+        CheckSteps(2, true);
+        BeginSession(false);
+        CheckSteps(3, true);
+        Verified(saved, true);
+        CheckSteps(4, true);
+        if (Open.IsEnabled || Automatic.Visibility != Visibility.Collapsed || !Equals(Stop.Content, "完成"))
+            throw new InvalidOperationException("Cold backup offered installation");
+        ChooseDestination();
+        UseAssistant.IsChecked = true;
         CheckSteps(2);
         UseWeb.IsChecked = true;
         BeginSession(false);

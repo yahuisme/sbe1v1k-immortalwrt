@@ -10,31 +10,38 @@ namespace Assistant;
 
 internal static partial class Recovery
 {
+    internal enum Plan { SystemOnly, Mainline, Large }
     internal enum Phase { Check, Boot, Confirm, Erase, Upload, AwaitWrite }
 
-    public static async Task Install(Link link, Backup saved, byte[] image, bool large, Action<Phase> report)
+    public static async Task Install(Link link, Backup saved, byte[] image, Plan plan, Action<Phase> report)
     {
         using var client = Client(link);
         client.Timeout = TimeSpan.FromMinutes(5);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(30));
-        await Install(client, saved, image, large, report, deadline.Token);
+        await Install(client, saved, image, plan, report, deadline.Token);
     }
 
     // One session, no parallel readers or write retries. Only the exact status of
     // the previous POST can arm its successor; a lost response locks the wizard.
-    internal static async Task Install(HttpClient client, Backup saved, byte[] image, bool large,
+    internal static async Task Install(HttpClient client, Backup saved, byte[] image, Plan plan,
         Action<Phase> report, CancellationToken token)
     {
+        var source = saved.Device;
+        bool keep = plan == Plan.SystemOnly;
+        bool large = keep ? source.Large : plan == Plan.Large;
+        if (!source.Paired || (keep && !source.Ready) || (source.Large && !large))
+            throw new InvalidDataException("当前引导或分区布局不支持此操作。");
         string target = large ? "large" : "mainline";
         string suffix = "?format=tar&profile=" + target + "&board=askey_sbe1v1k";
         async Task Identify(bool migrated)
         {
-            bool expanded = migrated && large;
-            CheckTarget(await Read(client, "/about", token), expanded, image.Length);
+            var device = CheckProfile(await Read(client, "/about", token), image.Length);
+            if (device != (migrated ? new Device(large, true, true) : source))
+                throw new InvalidDataException("引导或布局与预期不符。");
             string json = await Read(client, "/partitions", token);
-            var live = Layout.Parse(json, large: expanded);
+            var live = Layout.Parse(json, large: device.Large);
             string Expected(string name) => saved.Manifest.Single(row => row.FileName == name).Digest;
-            if (!expanded && !string.Equals(Expected("partitions.json"),
+            if (source.Large == device.Large && !string.Equals(Expected("partitions.json"),
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("当前分区表与备份不符。");
             // Compare the device's calibration partition without logging its contents.
@@ -85,12 +92,15 @@ internal static partial class Recovery
         await saved.VerifyAsync(token);
         await Identify(false);
         await Expect(0);
-        report(Phase.Boot);
-        await Post("/action/repartition?layout=" + target, new StringContent("SBE1V1K_REPARTITION", Encoding.ASCII));
-        await Expect(3);
-        report(Phase.Confirm);
-        await Identify(true);
-        await Expect(3);
+        if (!keep)
+        {
+            report(Phase.Boot);
+            await Post("/action/repartition?layout=" + target, new StringContent("SBE1V1K_REPARTITION", Encoding.ASCII));
+            await Expect(3);
+            report(Phase.Confirm);
+            await Identify(true);
+            await Expect(3);
+        }
         report(Phase.Erase);
         await Post("/action/prepare/firmware" + suffix, new StringContent(image.Length.ToString(CultureInfo.InvariantCulture), Encoding.ASCII));
         await Expect(4);

@@ -321,15 +321,16 @@
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock Style="{StaticResource Note}">备份仅供本机使用，勿公开。不保证整机还原。</TextBlock>
+     <TextBlock Style="{StaticResource Note}">备份仅供本机使用，请勿公开。</TextBlock>
      <CheckBox x:Name="FullBackup" Margin="0,16,0,0" HorizontalContentAlignment="Stretch">
       <TextBlock TextWrapping="Wrap">备份所有分区（耗时较长）</TextBlock>
      </CheckBox>
-     <CheckBox x:Name="UseWeb" Margin="0,12,0,0" HorizontalContentAlignment="Stretch"
-               ToolTip="默认自动安装，写入前需确认。勾选后在浏览器中刷写。">
-      <TextBlock TextWrapping="Wrap">改用网页手动安装</TextBlock>
-     </CheckBox>
-     <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0">首次引导：路由器先断电，按提示通电。</TextBlock>
+     <WrapPanel x:Name="Modes" Margin="0,16,0,0">
+      <RadioButton x:Name="UseAssistant" GroupName="Mode" IsChecked="True" Margin="0,0,16,8">助手安装</RadioButton>
+      <RadioButton x:Name="UseWeb" GroupName="Mode" Margin="0,0,16,8">网页安装</RadioButton>
+      <RadioButton x:Name="BackupOnly" GroupName="Mode" Margin="0,0,0,8">仅备份</RadioButton>
+     </WrapPanel>
+     <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0">请先断电，按提示通电。</TextBlock>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
      <Button x:Name="Resume" Click="Run" Style="{StaticResource Plain}" IsEnabled="False">仅备份（已在恢复页）</Button>
     </StackPanel>
@@ -354,16 +355,16 @@
      <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="14" AutomationProperties.LiveSetting="Polite"/>
      <StackPanel x:Name="Handoff" Visibility="Collapsed">
       <TextBlock x:Name="InstallHint" Style="{StaticResource Note}" Margin="0,16,0,0" Foreground="#944600"
-                 FontWeight="SemiBold">仅限未改装的原厂机。写入将清空系统和配置。<LineBreak/>确认后至自动重启前，勿退出助手、断电或拔线。</TextBlock>
+                 FontWeight="SemiBold">将清空系统和配置。</TextBlock>
       <StackPanel x:Name="Automatic" Visibility="Collapsed" Margin="0,12,0,0">
        <TextBlock x:Name="CheckedFile" Style="{StaticResource Note}" TextWrapping="Wrap" FontSize="13"/>
-       <TextBlock FontWeight="SemiBold" Margin="0,16,0,8">分区布局</TextBlock>
-       <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True" Margin="0,0,0,8">默认（mainline）</RadioButton>
-       <RadioButton x:Name="Expanded" GroupName="Layout" Margin="0,0,0,8">大分区（large）</RadioButton>
-       <TextBlock x:Name="Impact" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Foreground="#944600" FontSize="14"/>
-       <Button x:Name="Write" Click="InstallNow" Style="{StaticResource Primary}">安装引导并刷入固件</Button>
+       <RadioButton x:Name="KeepBoot" GroupName="Layout" Margin="0,16,0,8" Visibility="Collapsed">仅重装系统</RadioButton>
+       <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True" Margin="0,8,0,8">完整安装 · 默认布局</RadioButton>
+       <RadioButton x:Name="Expanded" GroupName="Layout" Margin="0,8,0,8">完整安装 · 大分区</RadioButton>
+       <TextBlock x:Name="Impact" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="14"/>
+       <Button x:Name="Write" Click="InstallNow" Style="{StaticResource Primary}">完整安装</Button>
       </StackPanel>
-      <Button x:Name="Open" Click="OpenPage" Style="{StaticResource Primary}" Visibility="Collapsed" IsEnabled="False">继续首次安装</Button>
+      <Button x:Name="Open" Click="OpenPage" Style="{StaticResource Primary}" Visibility="Collapsed" IsEnabled="False">打开网页安装</Button>
       <Button x:Name="ShowBackup" Style="{StaticResource Plain}" Click="OpenBackup" Margin="0,8,0,0">打开备份文件夹</Button>
      </StackPanel>
      <StackPanel x:Name="Manual" Visibility="Collapsed" Margin="0,16,0,0">
@@ -373,7 +374,7 @@
        <StackPanel Margin="0,8,0,0">
         <TextBlock Style="{StaticResource Note}">确认尚未写入，才可复制地址打开：</TextBlock>
         <TextBox x:Name="InstallAddress" IsReadOnly="True" TextAlignment="Center" FontSize="16" Margin="0,4,0,0"
-                 Foreground="{StaticResource Accent}" AutomationProperties.Name="首次安装地址"/>
+                 Foreground="{StaticResource Accent}" AutomationProperties.Name="网页安装地址"/>
        </StackPanel>
       </Expander>
      </StackPanel>

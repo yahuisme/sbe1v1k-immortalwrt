@@ -70,9 +70,9 @@ internal sealed class Layout
             if (kind != "gpt" || id != $"partition-{number}" || row.GetProperty("number").GetInt32() != number ||
                 name != expected.Name || start != next || (expected.Blocks != 0 && expected.Blocks != blocks))
                 throw Bad($"p{number:00} 与目标布局不符，停止安装");
-            if (next + blocks >= 16777216 || (large && number == 30 && blocks < 1048576))
+            if (next + blocks > 16777216 - 33 || (large && number == 30 && blocks < 1048576))
                 throw Bad("分区容量超出支持范围");
-            if (full || number <= 26 || (!large && number == 40))
+            if (full || number <= 26 || number == (large ? 27 : 40))
                 files.Add(new(route, $"p{number:00}-{expected.Name.Replace(':', '_')}.img", size));
             next += blocks;
         }
