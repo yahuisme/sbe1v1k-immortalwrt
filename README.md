@@ -19,7 +19,7 @@
 ## 固件特性
 
 - 刷机助手自动备份并识别布局。保留原厂底层引导的设备无需先恢复原厂系统。已识别兼容引导时默认仅重装系统；完整安装会同时更新 Web U-Boot。也可选择[网页手动安装](sbe1v1k-first-flash.md#manual)。
-- 默认布局（`mainline`）和大分区布局（`large`）共用同一份固件，从默认布局完整安装时可[选择分区布局](sbe1v1k-first-flash.md#layout)。
+- 默认布局（`mainline`）和大分区布局（`large`）共用同一份固件，可通过完整安装[双向切换布局](sbe1v1k-first-flash.md#layout)。
 - 默认开启软件和硬件流量分载，实际效果取决于驱动和流量类型。
 - 预装中文 LuCI 和 Aurora 主题。
 

@@ -30,7 +30,14 @@ internal sealed class Layout
     public IReadOnlyList<BackupImage> Images { get; }
     public long TotalBytes => Images.Sum(item => item.Size);
 
-    private Layout(List<BackupImage> images) => Images = images.AsReadOnly();
+    public bool CanMainline { get; }
+
+    private Layout(List<BackupImage> images, long end)
+    {
+        Images = images.AsReadOnly();
+        // The variable last partition must have at least one usable block.
+        CanMainline = end > 34 + Mainline.Sum(part => part.Blocks);
+    }
     static InvalidDataException Bad(string what) => new("备份核对失败：" + what);
 
     public static Layout Parse(string json, bool full = false, bool large = false)
@@ -76,6 +83,6 @@ internal sealed class Layout
                 files.Add(new(route, $"p{number:00}-{expected.Name.Replace(':', '_')}.img", size));
             next += blocks;
         }
-        return new Layout(files);
+        return new Layout(files, next);
     }
 }

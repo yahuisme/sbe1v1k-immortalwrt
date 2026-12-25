@@ -151,15 +151,25 @@ public partial class Wizard
             Verified(saved with { Device = new(large, true, true) }, false);
             LayoutPage();
             if (Selection != Recovery.Plan.SystemOnly || KeepBoot.Visibility != Visibility.Visible ||
-                (Standard.Visibility == Visibility.Visible) == large || Expanded.Visibility != Visibility.Visible ||
+                Standard.Visibility != Visibility.Visible || Expanded.Visibility != Visibility.Visible ||
                 Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth || Session.ActualWidth > Viewport.ActualWidth)
                 throw new InvalidOperationException("Unsafe reinstall default or narrow layout");
             Expanded.IsChecked = true;
             if (Selection != Recovery.Plan.Large || Impact.Text.Contains("重建") == large)
                 throw new InvalidOperationException("Wrong GPT impact");
+            Standard.IsChecked = true;
+            if (Selection != Recovery.Plan.Mainline || Impact.Text.Contains("重建") != large ||
+                Impact.Text.Contains("不恢复原厂") != large || !Impact.Text.Contains("40"))
+                throw new InvalidOperationException("Wrong mainline target or reverse warning");
+            KeepBoot.IsChecked = true;
             ReportInstall(Recovery.Phase.Erase);
             if (!attempted) throw new InvalidOperationException("Erase must lock exit even without boot installation");
         }
+        BeginSession(false);
+        firmware = [1];
+        Verified(saved with { Device = new(true, false, true) }, false);
+        if (Selection != Recovery.Plan.Large || KeepBoot.Visibility != Visibility.Collapsed || Impact.Text.Contains("重建"))
+            throw new InvalidOperationException("Never default to a layout change");
         BeginSession(false);
         firmware = [1];
         Verified(saved with { Device = new(false, false, false) }, false);

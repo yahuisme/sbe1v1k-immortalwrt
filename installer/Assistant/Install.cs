@@ -11,6 +11,14 @@ namespace Assistant;
 internal static partial class Recovery
 {
     internal enum Plan { SystemOnly, Mainline, Large }
+    internal static bool TargetLarge(Plan plan, Device source) => plan switch
+    {
+        Plan.SystemOnly => source.Large,
+        Plan.Mainline => false,
+        Plan.Large => true,
+        _ => throw new InvalidDataException("未知安装方式。")
+    };
+
     internal enum Phase { Check, Boot, Confirm, Erase, Upload, AwaitWrite }
 
     public static async Task Install(Link link, Backup saved, byte[] image, Plan plan, Action<Phase> report)
@@ -28,8 +36,8 @@ internal static partial class Recovery
     {
         var source = saved.Device;
         bool keep = plan == Plan.SystemOnly;
-        bool large = keep ? source.Large : plan == Plan.Large;
-        if (!source.Paired || (keep && !source.Ready) || (source.Large && !large))
+        bool large = TargetLarge(plan, source);
+        if (!source.Paired || (keep && !source.Ready) || (!large && !saved.CanMainline))
             throw new InvalidDataException("当前引导或分区布局不支持此操作。");
         string target = large ? "large" : "mainline";
         string suffix = "?format=tar&profile=" + target + "&board=askey_sbe1v1k";
@@ -41,6 +49,7 @@ internal static partial class Recovery
             string json = await Read(client, "/partitions", token);
             var live = Layout.Parse(json, large: device.Large);
             string Expected(string name) => saved.Manifest.Single(row => row.FileName == name).Digest;
+            if (!large && !live.CanMainline) throw new InvalidDataException("容量不足，无法使用默认布局。");
             if (source.Large == device.Large && !string.Equals(Expected("partitions.json"),
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("当前分区表与备份不符。");
@@ -80,8 +89,9 @@ internal static partial class Recovery
                 if (Field("error") != 0 || phase < 0) throw new InvalidDataException("设备报告操作失败。");
                 if (phase == expected && Field("in_progress") == 0 && Field("reboot") == reboot &&
                     Field("prepared") == (expected == 4 ? 1 : 0) && Field("ok") == (expected == 3 ? 1 : 0) &&
-                    (expected != 4 || Field("write_total") == image.Length) &&
-                    (reboot == 0 || (Field("write_done") == image.Length && Field("write_total") == image.Length))) return;
+                    (expected != 4 || (Field("write_total") == image.Length && Field("write_done") == 0)) &&
+                    (expected != 3 || (Field("write_total") > 0 && Field("write_done") == Field("write_total"))) &&
+                    (reboot == 0 || Field("write_total") == image.Length)) return;
                 if (expected == 0 || phase is not (0 or 1 or 2) || Field("reboot") != 0 || Field("ok") != 0)
                     throw new InvalidDataException("设备状态与本次操作不匹配。");
                 await Task.Delay(350, wait.Token);
@@ -95,7 +105,9 @@ internal static partial class Recovery
         if (!keep)
         {
             report(Phase.Boot);
-            await Post("/action/repartition?layout=" + target, new StringContent("SBE1V1K_REPARTITION", Encoding.ASCII));
+            string origin = source.Large ? "large" : "mainline";
+            await Post($"/action/repartition?from={origin}&layout={target}",
+                new StringContent("SBE1V1K_REPARTITION", Encoding.ASCII));
             await Expect(3);
             report(Phase.Confirm);
             await Identify(true);

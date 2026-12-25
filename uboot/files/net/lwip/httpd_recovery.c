@@ -38,6 +38,7 @@
 #endif
 #include <u-boot/crc.h>
 #include <u-boot/sha256.h>
+#include <u-boot/uuid.h>
 
 #include <lwip/netif.h>
 #include <lwip/pbuf.h>
@@ -129,7 +130,6 @@ static bool recovery_board_is_sbe1v1k(void)
 #define RECOVERY_REPARTITION_MAX    64UL
 #define RECOVERY_RESTORE_BODY_MAX   96UL
 #define RECOVERY_RESTORE_ID_MAX     32U
-#define RECOVERY_SBE1V1K_GPT_MAX    12288UL
 #define RECOVERY_SBE1V1K_CHAINLOADER_START 110626ULL
 #define RECOVERY_SBE1V1K_CHAINLOADER_SIZE  8192ULL
 #define RECOVERY_SBE1V1K_KERNEL_START      118818ULL
@@ -149,7 +149,6 @@ static bool recovery_board_is_sbe1v1k(void)
 #define RECOVERY_SBE1V1K_HLOS_SIZE             14336ULL
 #define RECOVERY_SBE1V1K_HLOS_1_START          96290ULL
 #define RECOVERY_SBE1V1K_HLOS_1_SIZE           14336ULL
-#define RECOVERY_SBE1V1K_HLOS_1_TYPE_GUID      "A71DA577-7F81-4626-B4A2-E377F9174525"
 #define RECOVERY_SBE1V1K_FIT_TFTP_ADDR         0x80000000UL
 #define RECOVERY_GPT_TYPE_BASIC_DATA       "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
 #define RECOVERY_GPT_TYPE_LINUX_FS         "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
@@ -493,7 +492,7 @@ static enum recovery_sbe1v1k_layout current_stream_profile =
 static enum recovery_sbe1v1k_layout prepare_stream_profile =
 	RECOVERY_SBE1V1K_LAYOUT_UNKNOWN;
 static enum recovery_sbe1v1k_layout current_repartition_layout =
-	RECOVERY_SBE1V1K_LAYOUT_LARGE;
+	RECOVERY_SBE1V1K_LAYOUT_UNKNOWN;
 static enum recovery_sbe1v1k_layout active_sbe1v1k_layout =
 	RECOVERY_SBE1V1K_LAYOUT_UNKNOWN;
 /* A recognised factory GPT is safe to migrate, but not safe to flash in place. */
@@ -3702,93 +3701,6 @@ static int recovery_appendf(char *buf, size_t size, size_t *offp,
 	return 0;
 }
 
-static int recovery_append_gpt_part(char *buf, size_t size, size_t *offp,
-				    const char *name,
-				    unsigned long long start_lba,
-				    unsigned long long lba_count,
-				    unsigned long blksz,
-				    const char *type_guid,
-				    const char *uuid,
-				    bool bootable)
-{
-	int ret;
-
-	ret = recovery_appendf(buf, size, offp, "name=%s,start=0x%llx,",
-			       name, start_lba * (unsigned long long)blksz);
-	if (ret)
-		return ret;
-
-	if (lba_count)
-		ret = recovery_appendf(buf, size, offp, "size=0x%llx",
-				       lba_count * (unsigned long long)blksz);
-	else
-		ret = recovery_appendf(buf, size, offp, "size=-");
-	if (ret)
-		return ret;
-
-	if (type_guid && *type_guid) {
-		ret = recovery_appendf(buf, size, offp, ",type=%s",
-				       type_guid);
-		if (ret)
-			return ret;
-	}
-
-	if (uuid && *uuid) {
-		ret = recovery_appendf(buf, size, offp, ",uuid=%s", uuid);
-		if (ret)
-			return ret;
-	}
-
-	if (bootable) {
-		ret = recovery_appendf(buf, size, offp, ",bootable");
-		if (ret)
-			return ret;
-	}
-
-	return recovery_appendf(buf, size, offp, ";");
-}
-
-static int recovery_append_existing_gpt_part(char *buf, size_t size,
-					    size_t *offp,
-					    const struct disk_partition *part)
-{
-	const char *type_guid = NULL;
-	const char *uuid = NULL;
-
-	if (IS_ENABLED(CONFIG_PARTITION_TYPE_GUID))
-		type_guid = disk_partition_type_guid(part);
-	if (CONFIG_IS_ENABLED(PARTITION_UUIDS))
-		uuid = disk_partition_uuid(part);
-
-	return recovery_append_gpt_part(buf, size, offp,
-					(const char *)part->name,
-					part->start, part->size, part->blksz,
-					type_guid, uuid,
-					part->bootable & PART_BOOTABLE);
-}
-
-static int recovery_get_mmc_disk_guid(char *buf, size_t size)
-{
-	const char *guid;
-	int ret;
-
-	env_set("sbe1v1k_disk_guid", NULL);
-	ret = run_commandf("gpt guid mmc %s sbe1v1k_disk_guid",
-			   recovery_mmcdev());
-	if (ret)
-		return ret;
-
-	guid = env_get("sbe1v1k_disk_guid");
-	if (!guid || !*guid) {
-		env_set("sbe1v1k_disk_guid", NULL);
-		return -ENOENT;
-	}
-
-	strlcpy(buf, guid, size);
-	env_set("sbe1v1k_disk_guid", NULL);
-	return 0;
-}
-
 static int recovery_check_sbe1v1k_prefix(struct blk_desc **descp,
 					  bool *has_hlos_1p)
 {
@@ -3870,228 +3782,7 @@ static int recovery_check_sbe1v1k_prefix(struct blk_desc **descp,
 	return 0;
 }
 
-static int recovery_build_sbe1v1k_gpt(
-	const struct recovery_sbe1v1k_layout_desc *layout, char **gptp)
-{
-	char disk_guid[UUID_STR_LEN + 1];
-	struct blk_desc *desc;
-	char *gpt;
-	size_t off = 0;
-	bool has_hlos_1 = false;
-	size_t preserved = 0;
-	int ret;
-	int p;
-
-	ret = recovery_check_sbe1v1k_prefix(&desc, &has_hlos_1);
-	if (ret)
-		return ret;
-
-	ret = recovery_get_mmc_disk_guid(disk_guid, sizeof(disk_guid));
-	if (ret)
-		return ret;
-
-	gpt = malloc(RECOVERY_SBE1V1K_GPT_MAX);
-	if (!gpt)
-		return -ENOMEM;
-	gpt[0] = '\0';
-
-	ret = recovery_appendf(gpt, RECOVERY_SBE1V1K_GPT_MAX, &off,
-			       "uuid_disk=%s;", disk_guid);
-	if (ret)
-		goto err;
-
-	for (p = 1; p <= MAX_SEARCH_PARTITIONS; p++) {
-		struct disk_partition part;
-		lbaint_t end;
-
-		ret = part_get_info(desc, p, &part);
-		if (ret)
-			continue;
-		if (!part.size)
-			continue;
-
-		end = part.start + part.size;
-		if (part.start >= RECOVERY_SBE1V1K_CHAINLOADER_START)
-			continue;
-		if (end > RECOVERY_SBE1V1K_CHAINLOADER_START) {
-			printf("Partition %d '%s' overlaps chainloader start: "
-			       "start " LBAF " size " LBAF "\n",
-			       p, (const char *)part.name, part.start,
-			       part.size);
-			ret = -EINVAL;
-			goto err;
-		}
-
-		ret = recovery_append_existing_gpt_part(gpt,
-							RECOVERY_SBE1V1K_GPT_MAX,
-							&off, &part);
-		if (ret)
-			goto err;
-		if (!strcmp((const char *)part.name, "0:HLOS_1"))
-			has_hlos_1 = true;
-		preserved++;
-	}
-
-	if (preserved != ARRAY_SIZE(sbe1v1k_factory_parts) + has_hlos_1) {
-		printf("SBE1V1K prefix changed while building the target GPT\n");
-		ret = -EINVAL;
-		goto err;
-	}
-
-	if (!has_hlos_1) {
-		ret = recovery_append_gpt_part(
-			gpt, RECOVERY_SBE1V1K_GPT_MAX, &off,
-			"0:HLOS_1", RECOVERY_SBE1V1K_HLOS_1_START,
-			RECOVERY_SBE1V1K_HLOS_1_SIZE, desc->blksz,
-			RECOVERY_SBE1V1K_HLOS_1_TYPE_GUID, NULL, false);
-		if (ret)
-			goto err;
-	}
-
-	if (layout->id == RECOVERY_SBE1V1K_LAYOUT_MAINLINE ||
-	    layout->id == RECOVERY_SBE1V1K_LAYOUT_QWRT) {
-		size_t i;
-
-		for (i = 0; i < ARRAY_SIZE(sbe1v1k_mainline_tail); i++) {
-			const struct recovery_sbe1v1k_gpt_part *part =
-				&sbe1v1k_mainline_tail[i];
-
-			ret = recovery_append_gpt_part(gpt,
-						       RECOVERY_SBE1V1K_GPT_MAX,
-						       &off, part->name,
-						       part->start, part->size,
-						       desc->blksz, part->type_guid,
-						       NULL, false);
-			if (ret)
-				goto err;
-		}
-	} else {
-		ret = recovery_append_gpt_part(gpt,
-					       RECOVERY_SBE1V1K_GPT_MAX, &off,
-					       "chainloader", layout->uboot_start,
-					       layout->uboot_size, desc->blksz,
-					       RECOVERY_GPT_TYPE_BASIC_DATA,
-					       NULL, false);
-		if (ret)
-			goto err;
-
-		ret = recovery_append_gpt_part(gpt,
-					       RECOVERY_SBE1V1K_GPT_MAX, &off,
-					       "kernel", layout->kernel_start,
-					       layout->kernel_size, desc->blksz,
-					       RECOVERY_GPT_TYPE_BASIC_DATA,
-					       NULL, false);
-		if (ret)
-			goto err;
-
-		ret = recovery_append_gpt_part(gpt,
-					       RECOVERY_SBE1V1K_GPT_MAX, &off,
-					       "rootfs", layout->rootfs_start,
-					       layout->rootfs_size, desc->blksz,
-					       RECOVERY_GPT_TYPE_LINUX_FS,
-					       NULL, false);
-		if (ret)
-			goto err;
-
-		ret = recovery_append_gpt_part(gpt,
-					       RECOVERY_SBE1V1K_GPT_MAX, &off,
-					       "rootfs_data", layout->data_start, 0,
-					       desc->blksz,
-					       RECOVERY_GPT_TYPE_LINUX_FS,
-					       NULL, false);
-		if (ret)
-			goto err;
-	}
-
-	recovery_debug_printf("Building SBE1V1K '%s' GPT; preserving %zu partitions before LBA %llu\n",
-			      layout->name, preserved,
-			      RECOVERY_SBE1V1K_CHAINLOADER_START);
-	*gptp = gpt;
-	return 0;
-
-err:
-	free(gpt);
-	return ret;
-}
-
-static int recovery_clone_sbe1v1k_hlos_1(
-	struct recovery_status_led_ctrl *status_leds, size_t progress_base)
-{
-	struct disk_partition hlos;
-	struct blk_desc *desc;
-	lbaint_t chunk_blocks;
-	lbaint_t copied = 0;
-	ulong chunk_size;
-	u8 *source_buf;
-	u8 *verify_buf;
-	int ret;
-
-	ret = recovery_get_mmc_part("0#0:HLOS", &desc, &hlos);
-	if (ret)
-		return ret;
-	if (hlos.start != RECOVERY_SBE1V1K_HLOS_START ||
-	    hlos.size != RECOVERY_SBE1V1K_HLOS_SIZE ||
-	    (hlos.blksz ?: desc->blksz) != desc->blksz) {
-		printf("Refusing to clone a non-standard 0:HLOS partition\n");
-		return -EINVAL;
-	}
-
-	chunk_size = ALIGN(RECOVERY_MMC_WRITE_CHUNK, desc->blksz);
-	chunk_blocks = chunk_size / desc->blksz;
-	source_buf = memalign(ARCH_DMA_MINALIGN, chunk_size);
-	verify_buf = memalign(ARCH_DMA_MINALIGN, chunk_size);
-	if (!source_buf || !verify_buf) {
-		free(source_buf);
-		free(verify_buf);
-		return -ENOMEM;
-	}
-
-	while (copied < hlos.size) {
-		lbaint_t todo = hlos.size - copied;
-
-		if (todo > chunk_blocks)
-			todo = chunk_blocks;
-		if (blk_dread(desc, hlos.start + copied, todo, source_buf) != todo) {
-			printf("Failed to read 0:HLOS while creating 0:HLOS_1\n");
-			ret = -EIO;
-			goto out;
-		}
-		if (blk_dwrite(desc, RECOVERY_SBE1V1K_HLOS_1_START + copied,
-			       todo, source_buf) != todo) {
-			printf("Failed to write the new 0:HLOS_1 data\n");
-			ret = -EIO;
-			goto out;
-		}
-		memset(verify_buf, 0, todo * desc->blksz);
-		if (blk_dread(desc, RECOVERY_SBE1V1K_HLOS_1_START + copied,
-			      todo, verify_buf) != todo ||
-		    memcmp(source_buf, verify_buf, todo * desc->blksz)) {
-			printf("0:HLOS_1 read-back verification failed\n");
-			ret = -EIO;
-			goto out;
-		}
-
-		copied += todo;
-		prog_write_done = progress_base + (size_t)copied * desc->blksz;
-		prog_done = prog_erase_done + prog_write_done;
-		recovery_service_runtime(status_leds);
-	}
-
-	recovery_debug_printf("Cloned 0:HLOS into the missing 0:HLOS_1 slot\n");
-	ret = 0;
-
-out:
-	free(source_buf);
-	free(verify_buf);
-	return ret;
-}
-
-/*
- * Some factory/QSDK images omit 0:HLOS_1 and use a different tail.  They
- * still retain the immutable boot-chain prefix and the stock rsvd_2 boot
- * location.  Recognise only that exact combination so recovery can migrate
- * it without treating the unverified tail as a writable firmware profile.
- */
+/* A factory variant without p26 is recognizable, but never writable. */
 static int recovery_verify_sbe1v1k_factory_boot_path(void)
 {
 	struct disk_partition part;
@@ -4122,24 +3813,26 @@ static bool recovery_sbe1v1k_hlos_1_missing(void)
 	return recovery_get_mmc_part_ex("0#0:HLOS_1", &desc, &part, true);
 }
 
+static const struct recovery_sbe1v1k_gpt_part sbe1v1k_large_tail[] = {
+	{ "chainloader", RECOVERY_SBE1V1K_CHAINLOADER_START,
+	  RECOVERY_SBE1V1K_CHAINLOADER_SIZE, RECOVERY_GPT_TYPE_BASIC_DATA },
+	{ "kernel", RECOVERY_SBE1V1K_KERNEL_START,
+	  RECOVERY_SBE1V1K_KERNEL_SIZE, RECOVERY_GPT_TYPE_BASIC_DATA },
+	{ "rootfs", RECOVERY_SBE1V1K_ROOTFS_START,
+	  RECOVERY_SBE1V1K_ROOTFS_SIZE, RECOVERY_GPT_TYPE_LINUX_FS },
+	{ "rootfs_data", RECOVERY_SBE1V1K_DATA_START, 0, RECOVERY_GPT_TYPE_LINUX_FS },
+};
+
 /* Read one bounded primary GPT snapshot. part_get_info() alone hides
  * unreadable or unused slots and may narrow a malformed 64-bit LBA.
  * The two supported maps are contiguous, including the inactive slots.
  */
-static int recovery_check_sbe1v1k_map(enum recovery_sbe1v1k_layout id)
+static int recovery_read_sbe1v1k_map(enum recovery_sbe1v1k_layout id,
+				     struct blk_desc **device, u8 **snapshot)
 {
-	static const struct recovery_factory_part large_tail[] = {
-		{ "chainloader", RECOVERY_SBE1V1K_CHAINLOADER_START,
-		  RECOVERY_SBE1V1K_CHAINLOADER_SIZE },
-		{ "kernel", RECOVERY_SBE1V1K_KERNEL_START,
-		  RECOVERY_SBE1V1K_KERNEL_SIZE },
-		{ "rootfs", RECOVERY_SBE1V1K_ROOTFS_START,
-		  RECOVERY_SBE1V1K_ROOTFS_SIZE },
-		{ "rootfs_data", RECOVERY_SBE1V1K_DATA_START, 0 },
-	};
 	static const efi_guid_t unused = { 0 };
 	bool large = id == RECOVERY_SBE1V1K_LAYOUT_LARGE;
-	unsigned int count = 26 + (large ? ARRAY_SIZE(large_tail) :
+	unsigned int count = 26 + (large ? ARRAY_SIZE(sbe1v1k_large_tail) :
 				   ARRAY_SIZE(sbe1v1k_mainline_tail));
 	struct blk_desc *desc;
 	gpt_header *header;
@@ -4150,7 +3843,7 @@ static int recovery_check_sbe1v1k_map(enum recovery_sbe1v1k_layout id)
 	int ret;
 
 	if (!recovery_board_is_sbe1v1k())
-		return 0;
+		return -EPERM;
 	if ((!large && id != RECOVERY_SBE1V1K_LAYOUT_MAINLINE &&
 	     id != RECOVERY_SBE1V1K_LAYOUT_QWRT) || strcmp(recovery_mmcdev(), "0"))
 		return -EPERM;
@@ -4172,7 +3865,8 @@ static int recovery_check_sbe1v1k_map(enum recovery_sbe1v1k_layout id)
 	entries = (gpt_entry *)(buf + 1024);
 	ret = -EINVAL;
 	/* Bound every size and offset before the native GPT CRC checks. */
-	if (le32_to_cpu(header->header_size) != sizeof(*header) ||
+	if (le64_to_cpu(header->my_lba) != 1 ||
+	    le32_to_cpu(header->header_size) != sizeof(*header) ||
 	    le64_to_cpu(header->partition_entry_lba) != 2 ||
 	    le32_to_cpu(header->num_partition_entries) != 128 ||
 	    le32_to_cpu(header->sizeof_partition_entry) != sizeof(*entries) ||
@@ -4207,9 +3901,9 @@ static int recovery_check_sbe1v1k_map(enum recovery_sbe1v1k_layout id)
 			lba = RECOVERY_SBE1V1K_HLOS_1_START;
 			blocks = RECOVERY_SBE1V1K_HLOS_1_SIZE;
 		} else if (large) {
-			name = large_tail[i - 26].name;
-			lba = large_tail[i - 26].start;
-			blocks = large_tail[i - 26].size;
+			name = sbe1v1k_large_tail[i - 26].name;
+			lba = sbe1v1k_large_tail[i - 26].start;
+			blocks = sbe1v1k_large_tail[i - 26].size;
 		} else {
 			name = sbe1v1k_mainline_tail[i - 26].name;
 			lba = sbe1v1k_mainline_tail[i - 26].start;
@@ -4226,8 +3920,91 @@ static int recovery_check_sbe1v1k_map(enum recovery_sbe1v1k_layout id)
 		}
 		next = end + 1;
 	}
+	*device = desc;
+	*snapshot = buf;
+	return 0;
+out:
+	free(buf);
+	return ret;
+}
+
+static int recovery_check_sbe1v1k_map(enum recovery_sbe1v1k_layout id)
+{
+	struct blk_desc *desc;
+	u8 *buf = NULL;
+	int ret;
+
+	if (!recovery_board_is_sbe1v1k())
+		return 0;
+	ret = recovery_read_sbe1v1k_map(id, &desc, &buf);
+	free(buf);
+	return ret;
+}
+
+/* Preserve disk identity and every byte of entries 1..26, including vendor
+ * attributes and type GUIDs. Only the tail changes. Never clone a missing p26. */
+static int recovery_write_sbe1v1k_gpt(const struct recovery_sbe1v1k_layout_desc *layout)
+{
+	bool large = layout->id == RECOVERY_SBE1V1K_LAYOUT_LARGE;
+	const struct recovery_sbe1v1k_gpt_part *tail = large ?
+		sbe1v1k_large_tail : sbe1v1k_mainline_tail;
+	size_t count = large ? ARRAY_SIZE(sbe1v1k_large_tail) : ARRAY_SIZE(sbe1v1k_mainline_tail);
+	struct blk_desc *desc;
+	gpt_header *header;
+	gpt_entry *entries;
+	u8 *buf, *verify = NULL;
+	u64 next = RECOVERY_SBE1V1K_CHAINLOADER_START;
+	unsigned int i, j;
+	int ret;
+
+	ret = recovery_read_sbe1v1k_map(active_sbe1v1k_layout, &desc, &buf);
+	if (ret)
+		return ret;
+	header = (gpt_header *)(buf + 512);
+	entries = (gpt_entry *)(buf + 1024);
+	ret = -ENOSPC;
+	if (desc->lba - 34 < tail[count - 1].start + (large ? 1048575 : 0))
+		goto out;
+	memset(entries + 26, 0, (128 - 26) * sizeof(*entries));
+	ret = -EINVAL;
+	for (i = 0; i < count; i++) {
+		const struct recovery_sbe1v1k_gpt_part *part = &tail[i];
+		gpt_entry *entry = &entries[26 + i];
+		char uuid[UUID_STR_LEN + 1];
+
+		if (part->start != next || strlen(part->name) >= ARRAY_SIZE(entry->partition_name))
+			goto out;
+		next = part->size ? next + part->size : desc->lba - 33;
+		entry->starting_lba = cpu_to_le64(part->start);
+		entry->ending_lba = cpu_to_le64(next - 1);
+		gen_rand_uuid_str(uuid, UUID_STR_FORMAT_STD);
+		if (uuid_str_to_bin(uuid, entry->unique_partition_guid.b, UUID_STR_FORMAT_GUID) ||
+		    uuid_str_to_bin(part->type_guid, entry->partition_type_guid.b, UUID_STR_FORMAT_GUID))
+			goto out;
+		for (j = 0; part->name[j]; j++)
+			entry->partition_name[j] = cpu_to_le16(part->name[j]);
+	}
+
+	verify = memalign(ARCH_DMA_MINALIGN, 33 * 512);
+	if (!verify) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	/* Native writer computes both CRCs and leaves the backup header in memory. */
+	header->header_crc32 = 0;
+	ret = write_gpt_table(desc, header, entries);
+	blkcache_invalidate(desc->uclass_id, desc->devnum);
+	if (ret)
+		goto out;
+	ret = -EIO;
+	if (blk_dread(desc, desc->lba - 33, 33, verify) != 33 ||
+	    memcmp(verify, entries, 32 * 512) || memcmp(verify + 32 * 512, header, 512) ||
+	    blk_dread(desc, 2, 32, verify) != 32 || memcmp(verify, entries, 32 * 512))
+		goto out;
+	part_init(desc);
 	ret = 0;
 out:
+	free(verify);
 	free(buf);
 	return ret;
 }
@@ -5202,243 +4979,60 @@ static int recovery_boot_image(void **copy, size_t *length)
 }
 
 static int
-recovery_select_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
-				const struct recovery_sbe1v1k_layout_desc *layout)
+recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
+				enum recovery_sbe1v1k_layout layout_id)
 {
-	char auth_code[RECOVERY_QWRT_AUTH_CODE_LEN + 1];
-	void *chainloader_fit;
-	size_t chainloader_size;
+	const struct recovery_sbe1v1k_layout_desc *source =
+		recovery_sbe1v1k_layout_desc(active_sbe1v1k_layout);
+	const struct recovery_sbe1v1k_layout_desc *layout =
+		recovery_sbe1v1k_layout_desc(layout_id);
+	void *fit;
+	size_t size;
 	int ret;
 
-	if (recv_off != strlen(RECOVERY_SBE1V1K_REPARTITION_TOKEN) ||
-	    memcmp(recv_base, RECOVERY_SBE1V1K_REPARTITION_TOKEN,
-		   strlen(RECOVERY_SBE1V1K_REPARTITION_TOKEN))) {
-		printf("Invalid profile confirmation token\n");
-		return -EINVAL;
-	}
+	if (!recovery_board_is_sbe1v1k() || !recovery_backend_is_mmc() || !boot_sha256[0] ||
+	    (source != &sbe1v1k_layout_mainline && source != &sbe1v1k_layout_large) ||
+	    (layout != &sbe1v1k_layout_mainline && layout != &sbe1v1k_layout_large) ||
+	    recv_off != strlen(RECOVERY_SBE1V1K_REPARTITION_TOKEN) ||
+	    memcmp(recv_base, RECOVERY_SBE1V1K_REPARTITION_TOKEN, recv_off))
+		return -EPERM;
 
-	if (!layout || !recovery_backend_is_mmc())
-		return -EINVAL;
-
-	/* Fail before touching eMMC when the device identity is unavailable. */
-	if (layout->id == RECOVERY_SBE1V1K_LAYOUT_QWRT) {
-		ret = recovery_qwrt_auth_code(auth_code);
-		recovery_qwrt_secure_zero(auth_code, sizeof(auth_code));
-		if (ret) {
-			printf("Cannot authorize QWRT profile from the device serial: %d\n",
-			       ret);
-			return ret;
-		}
-	}
-
-	ret = recovery_verify_sbe1v1k_gpt(layout, true);
+	ret = recovery_verify_sbe1v1k_gpt(source, true);
 	if (ret)
 		return ret;
-	ret = recovery_boot_image(&chainloader_fit, &chainloader_size);
+	ret = recovery_boot_image(&fit, &size);
 	if (ret)
 		return ret;
 	ret = recovery_profile_env(layout, ENV_PREFLIGHT_BOOT, NULL, 0);
 	if (ret)
 		goto out;
 
-	prog_phase = 1;
-	prog_erase_done = 0;
-	prog_erase_total = RECOVERY_MMC_ERASE_PROGRESS_STEPS;
-	prog_write_done = 0;
-	prog_write_total = chainloader_size + RECOVERY_APPSBLENV_SIZE;
-	prog_total = prog_erase_total + prog_write_total;
-	prog_done = 0;
-	recovery_service_runtime(status_leds);
-
-	ret = recovery_install_chainloader_fit(layout, status_leds,
-					       chainloader_fit, chainloader_size, 0);
-	if (ret)
-		goto out;
-	ret = recovery_profile_env(layout, ENV_WRITE_BOOT, status_leds, chainloader_size);
-	if (ret)
-		goto out;
-
-	ret = recovery_apply_sbe1v1k_layout(layout);
-	if (ret)
-		goto out;
-
-	prog_write_done = prog_write_total;
-	prog_done = prog_total;
-	recovery_service_runtime(status_leds);
-	recovery_debug_printf("SBE1V1K '%s' profile selected; chainloader installed and verified\n",
-			      layout->name);
-out:
-	free(chainloader_fit);
-	return ret;
-}
-
-static int recovery_repartition_factory(
-	struct recovery_status_led_ctrl *status_leds,
-	enum recovery_sbe1v1k_layout layout_id)
-{
-	const struct recovery_sbe1v1k_layout_desc *layout =
-		recovery_sbe1v1k_layout_desc(layout_id);
-	char qwrt_auth_code[RECOVERY_QWRT_AUTH_CODE_LEN + 1] = { 0 };
-	void *chainloader_fit;
-	size_t chainloader_size;
-	size_t hlos_clone_size;
-	size_t write_progress;
-	char *repartition_gpt;
-	bool has_hlos_1;
-	int ret;
-
-	if (!layout) {
-		printf("Unknown SBE1V1K partition profile\n");
-		return -EINVAL;
-	}
-
-	if (recv_off != strlen(RECOVERY_SBE1V1K_REPARTITION_TOKEN) ||
-	    memcmp(recv_base, RECOVERY_SBE1V1K_REPARTITION_TOKEN,
-		   strlen(RECOVERY_SBE1V1K_REPARTITION_TOKEN))) {
-		printf("Invalid repartition confirmation token\n");
-		return -EINVAL;
-	}
-
-	if (!recovery_backend_is_mmc()) {
-		printf("Factory repartition requires eMMC recovery backend\n");
-		return -EINVAL;
-	}
-
-	/* Derive QWRT authorization before changing GPT or erasing a target. */
-	if (layout->id == RECOVERY_SBE1V1K_LAYOUT_QWRT) {
-		ret = recovery_qwrt_auth_code(qwrt_auth_code);
-		recovery_qwrt_secure_zero(qwrt_auth_code, sizeof(qwrt_auth_code));
-		if (ret) {
-			printf("Cannot authorize QWRT layout from the device serial: %d\n",
-			       ret);
-			return ret;
-		}
-	}
-
-	ret = recovery_check_sbe1v1k_prefix(NULL, &has_hlos_1);
-	if (ret)
-		return ret;
-
-	/* Stay busy while servicing requests. GPT writes precede the only erase. */
 	prog_phase = 2;
 	prog_erase_done = 0;
 	prog_erase_total = RECOVERY_MMC_ERASE_PROGRESS_STEPS;
 	prog_write_done = 0;
-	prog_write_total = 0;
-	prog_total = prog_erase_total;
+	prog_write_total = size + RECOVERY_APPSBLENV_SIZE;
+	prog_total = prog_erase_total + prog_write_total;
 	prog_done = 0;
 	recovery_service_runtime(status_leds);
 
-	ret = recovery_boot_image(&chainloader_fit, &chainloader_size);
-	if (ret)
-		return ret;
-
-	ret = recovery_profile_env(layout, ENV_PREFLIGHT_BOOT, NULL, 0);
-	if (ret)
-		goto out;
-
-	recovery_debug_printf("Factory anchors verified. Writing SBE1V1K '%s' GPT layout...\n",
-			      layout->name);
-	hlos_clone_size = has_hlos_1 ? 0 :
-		RECOVERY_SBE1V1K_HLOS_1_SIZE * 512ULL;
-	prog_write_total = hlos_clone_size + 2 + chainloader_size +
-		RECOVERY_APPSBLENV_SIZE;
-	prog_total = prog_erase_total + prog_write_total;
-	recovery_service_runtime(status_leds);
-	write_progress = 0;
-
-	if (!has_hlos_1) {
-		ret = recovery_clone_sbe1v1k_hlos_1(status_leds,
-						       write_progress);
+	if (layout_id != active_sbe1v1k_layout) {
+		ret = recovery_write_sbe1v1k_gpt(layout);
 		if (ret)
 			goto out;
-		write_progress += hlos_clone_size;
+		ret = recovery_verify_sbe1v1k_gpt(layout, true);
+		if (ret)
+			goto out;
 	}
-
-	ret = recovery_build_sbe1v1k_gpt(layout, &repartition_gpt);
+	ret = recovery_install_chainloader_fit(layout, status_leds, fit, size, 0);
 	if (ret)
 		goto out;
-
-	ret = env_set("sbe1v1k_repartition_gpt", repartition_gpt);
-	free(repartition_gpt);
-	if (ret)
-		goto out;
-	prog_write_done = write_progress + 1;
-	prog_done = prog_erase_done + prog_write_done;
-	recovery_service_runtime(status_leds);
-
-	ret = run_commandf("mmc dev %s", recovery_mmcdev());
-	if (ret) {
-		env_set("sbe1v1k_repartition_gpt", NULL);
-		goto out;
-	}
-
-	ret = run_commandf("gpt write mmc %s ${sbe1v1k_repartition_gpt}",
-			   recovery_mmcdev());
-	env_set("sbe1v1k_repartition_gpt", NULL);
-	if (ret)
-		goto out;
-	prog_write_done = write_progress + 2;
-	prog_done = prog_erase_done + prog_write_done;
-	recovery_service_runtime(status_leds);
-
-	ret = recovery_verify_sbe1v1k_gpt(layout, true);
-	if (ret) {
-		printf("SBE1V1K '%s' GPT verification failed after write: %d\n",
-		       layout->name, ret);
-		goto out;
-	}
-	prog_write_done = write_progress + 2;
-	prog_done = prog_erase_done + prog_write_done;
-	recovery_service_runtime(status_leds);
-
-	ret = recovery_install_chainloader_fit(layout, status_leds,
-					       chainloader_fit, chainloader_size,
-					       write_progress + 2);
-	if (ret)
-		goto out;
-
-	recovery_debug_printf("Updating factory U-Boot environment in APPSBLENV...\n");
-	ret = recovery_profile_env(layout, ENV_WRITE_BOOT, status_leds,
-				   write_progress + 2 + chainloader_size);
-	if (ret)
-		goto out;
-
-	ret = recovery_apply_sbe1v1k_layout(layout);
-	if (ret)
-		goto out;
-
-	prog_write_done = prog_write_total;
-	prog_done = prog_erase_done + prog_write_done;
-	recovery_service_runtime(status_leds);
-
-	recovery_debug_printf("SBE1V1K '%s' layout written, chainloader installed, APPSBLENV updated. Upload firmware before reboot.\n",
-			      layout->name);
-
+	ret = recovery_profile_env(layout, ENV_WRITE_BOOT, status_leds, size);
+	if (!ret)
+		ret = recovery_apply_sbe1v1k_layout(layout);
 out:
-	free(chainloader_fit);
+	free(fit);
 	return ret;
-}
-
-static int
-recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
-				enum recovery_sbe1v1k_layout layout_id)
-{
-	const struct recovery_sbe1v1k_layout_desc *layout =
-		recovery_sbe1v1k_layout_desc(layout_id);
-
-	/* Reinstall in place. The only allowed GPT transition is Mainline -> Large. */
-	if (!layout || !boot_sha256[0] ||
-	    (layout_id != RECOVERY_SBE1V1K_LAYOUT_MAINLINE &&
-	     layout_id != RECOVERY_SBE1V1K_LAYOUT_LARGE) ||
-	    recovery_check_sbe1v1k_map(active_sbe1v1k_layout))
-		return -EPERM;
-	if (layout_id == active_sbe1v1k_layout)
-		return recovery_select_sbe1v1k_profile(status_leds, layout);
-	if (active_sbe1v1k_layout != RECOVERY_SBE1V1K_LAYOUT_MAINLINE ||
-	    layout_id != RECOVERY_SBE1V1K_LAYOUT_LARGE)
-		return -EPERM;
-	return recovery_repartition_factory(status_leds, layout_id);
 }
 
 static int recovery_flash_mmc_firmware(struct recovery_status_led_ctrl *status_leds)
@@ -7523,7 +7117,7 @@ static int recovery_open_about(struct fs_file *file)
 
 #ifdef U_BOOT_DATE
 	json_len = snprintf(json, sizeof(json),
-			    "{\"sbe_api\":2,\"boot_ready\":%d,\"boot_sha256\":\"%s\",\"u_boot\":\"%s (%s - %s %s)\","
+			    "{\"sbe_api\":3,\"boot_ready\":%d,\"boot_sha256\":\"%s\",\"u_boot\":\"%s (%s - %s %s)\","
 			    "\"layout\":\"%s\",\"kernel_pad\":%lu,"
 			    "\"firmware_max\":%llu,\"rootarg\":\"%s\","
 				    "\"uboot_part\":\"%s\",\"firmware_locked\":%d,"
@@ -7536,7 +7130,7 @@ static int recovery_open_about(struct fs_file *file)
 				    qwrt_button_presses);
 #else
 	json_len = snprintf(json, sizeof(json),
-			    "{\"sbe_api\":2,\"boot_ready\":%d,\"boot_sha256\":\"%s\",\"u_boot\":\"%s\",\"layout\":\"%s\","
+			    "{\"sbe_api\":3,\"boot_ready\":%d,\"boot_sha256\":\"%s\",\"u_boot\":\"%s\",\"layout\":\"%s\","
 			    "\"kernel_pad\":%lu,\"firmware_max\":%llu,"
 			    "\"rootarg\":\"%s\",\"uboot_part\":\"%s\","
 				    "\"firmware_locked\":%d,\"qwrt_available\":%d,"
@@ -7926,27 +7520,26 @@ static int recovery_stream_board_from_uri(const char *uri, char *board,
 static int recovery_layout_from_uri(const char *uri,
 				    enum recovery_sbe1v1k_layout *layout)
 {
-	const char *value = strstr(uri, "layout=");
+	const char *value = strchr(uri, '?');
+	const char *prefix;
 
-	*layout = RECOVERY_SBE1V1K_LAYOUT_LARGE;
-	if (!value)
-		return 0;
-	value += strlen("layout=");
-	if (!strncmp(value, "large", 5) &&
-	    (value[5] == '\0' || value[5] == '&'))
-		return 0;
-	if (!strncmp(value, "mainline", 8) &&
-	    (value[8] == '\0' || value[8] == '&')) {
+	/* Bind a destructive choice to the observed source. No implicit target. */
+	if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
+		prefix = "?from=mainline&layout=";
+	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE)
+		prefix = "?from=large&layout=";
+	else
+		return -EPERM;
+	if (!value || strncmp(value, prefix, strlen(prefix)))
+		return -EINVAL;
+	value += strlen(prefix);
+	if (!strcmp(value, "mainline"))
 		*layout = RECOVERY_SBE1V1K_LAYOUT_MAINLINE;
-		return 0;
-	}
-	if (!strncmp(value, "qwrt", 4) &&
-	    (value[4] == '\0' || value[4] == '&')) {
-		*layout = RECOVERY_SBE1V1K_LAYOUT_QWRT;
-		return 0;
-	}
-
-	return -EINVAL;
+	else if (!strcmp(value, "large"))
+		*layout = RECOVERY_SBE1V1K_LAYOUT_LARGE;
+	else
+		return -EINVAL;
+	return 0;
 }
 
 static int recovery_parse_decimal_ull(const char *value,
@@ -8304,13 +7897,6 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 		printf("httpd: invalid SBE1V1K partition profile\n");
 		strlcpy(response_uri, "/400.html", response_uri_len);
 		return ERR_ARG;
-	}
-	if (current_target == TARGET_REPARTITION &&
-	    current_repartition_layout == RECOVERY_SBE1V1K_LAYOUT_QWRT &&
-	    !qwrt_button_unlocked) {
-		printf("httpd: QWRT profile is unavailable in this recovery session\n");
-		strlcpy(response_uri, "/400.html", response_uri_len);
-		return ERR_USE;
 	}
 	if (current_target == TARGET_UBOOT &&
 	    current_stream_format != RECOVERY_STREAM_RAW) {

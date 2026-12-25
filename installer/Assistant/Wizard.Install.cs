@@ -9,14 +9,14 @@ public partial class Wizard
 
     void UpdateImpact()
     {
-        Write.Content = Selection == Recovery.Plan.SystemOnly ? "重装系统" : "完整安装";
-        Impact.Text = Selection switch
-        {
-            Recovery.Plan.SystemOnly => "保留 Web U-Boot 和分区表。",
-            Recovery.Plan.Large when backup?.Device.Large == true => "保留大分区，更新 Web U-Boot 和启动设置。",
-            Recovery.Plan.Large => "重建分区表，清空第 27 分区起的全部数据。",
-            _ => "保留分区表，更新第 40 分区和启动设置。"
-        };
+        bool keep = Selection == Recovery.Plan.SystemOnly;
+        Write.Content = keep ? "重装系统" : "完整安装";
+        if (backup is not { } saved) return;
+        bool large = Recovery.TargetLarge(Selection, saved.Device);
+        Impact.Text = keep ? "保留 Web U-Boot、启动设置和分区表。" :
+            (large == saved.Device.Large ? "保留分区表。" : "重建分区表，第 27 分区起的数据将丢失。") +
+            $"更新第 {(large ? 27 : 40)} 分区和启动设置。" +
+            (saved.Device.Large && !large ? "不恢复原厂系统和数据。" : "");
     }
 
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>
@@ -43,7 +43,7 @@ public partial class Wizard
             backup is not { } saved || current is not { } link || firmware is not { } bytes ||
             Automatic.Visibility != Visibility.Visible || Handoff.Visibility != Visibility.Visible) return;
         var plan = Selection;
-        bool large = plan == Recovery.Plan.Large || saved.Device.Large;
+        bool large = Recovery.TargetLarge(plan, saved.Device);
         string action = plan == Recovery.Plan.SystemOnly ? "仅重装系统" : "安装 Web U-Boot 并刷入固件";
         if (MessageBox.Show(this,
             $"SBE1V1K · {(large ? "大分区" : "默认布局")}\n{imageName}\n\n{Impact.Text}\n" +

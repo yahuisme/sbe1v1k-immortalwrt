@@ -632,7 +632,7 @@ var profiles={
 
 // Complete GPT: partition number, name, LBA, 512-byte blocks, optional display label.
 var layoutSelect=document.getElementById("layout-select");
-var activeLayout="",installTarget="",bootReady=false,bootImage="";
+var activeLayout="",installTarget="",installImage="",bootReady=false,bootImage="";
 var mainlineRows=[
   [1,"0:SBL1",34,2048],
   [2,"0:SBL1_1",2082,2048],
@@ -708,21 +708,25 @@ function matchesRows(rows){
   return true;
 }
 
+function canMainline(){
+  if(activeLayout!=="large")return true;
+  var last=partitions[partitions.length-1];
+  return last.start+last.blocks>mainlineRows[mainlineRows.length-1][2];
+}
+
 function showLayout(){
-  var inPlace=activeLayout==="large";
-  if(inPlace)layoutSelect.value="large";
-  var large=layoutSelect.value==="large";
+  var large=layoutSelect.value==="large",switching=!!activeLayout&&layoutSelect.value!==activeLayout;
   confirmInput.checked=false;
-  document.getElementById("layout-copy").textContent=inPlace?"保留当前大分区布局。":large?
-    "重新划分 eMMC，适合安装更多插件。":
-    "保留原厂分区布局，配置与插件默认使用 512 MiB 空间。";
+  installTarget=layoutSelect.value;
+  document.getElementById("layout-copy").textContent=!canMainline()?"容量不足，仅可保留大分区。":
+    large?"大分区使用剩余空间存放配置和软件包。":"默认布局可用 512 MiB 存放配置和软件包。";
   document.getElementById("layout-help").textContent=large?
     "引导：chainloader · 系统：kernel + rootfs":"引导：rsvd_2 · 系统：0:HLOS + rootfs";
-  document.getElementById("layout-warning-title").textContent=large&&!inPlace?"将重新分区并安装引导":"将永久写入引导和启动设置";
+  document.getElementById("layout-warning-title").textContent=switching?"将重新分区并安装引导":"将永久写入引导和启动设置";
   document.getElementById("layout-warning-copy").textContent=
-    inPlace?"更新第 27 分区和启动设置，刷入固件将清空系统和配置。勿断电或拔线。":
-    (large?"将清空第 27 分区起的全部数据。":"将覆盖第 40 分区和启动设置。")+
-    "助手的关键备份包含第 40 分区，不含完整系统和用户数据。如需保留全部分区，请先在助手中选择「备份所有分区」。安装期间勿断电、重启或拔线。";
+    (switching?"重建分区表，第 27 分区起的数据将丢失。"+(!large?"不恢复原厂系统和数据。":""):"保留分区表。")+
+    "更新第 "+(large?27:40)+" 分区和启动设置，刷入固件将清空系统和配置。"+
+    "关键备份包含原布局第 "+(activeLayout==="large"?27:40)+" 分区，不含完整系统和用户数据。勿断电、重启或拔线。";
   layoutRows.textContent="";
   for(var row of (large?largeRows.slice(26):mainlineRows)){
     if(!row[4])continue;
@@ -875,7 +879,7 @@ function configureActiveLayout(data){
   var changed=ready!==bootReady||image!==bootImage;
   bootReady=ready;bootImage=image;
   var large=data&&data.layout==="large";
-  var valid=data&&data.sbe_api===2&&(large||data.layout==="mainline")&&data.kernel_pad===(large?32:7)*MiB&&
+  var valid=data&&data.sbe_api===3&&(large||data.layout==="mainline")&&data.kernel_pad===(large?32:7)*MiB&&
     data.rootarg===(large?"PARTLABEL=rootfs":"/dev/mmcblk0p27")&&
     data.uboot_part===(large?"0#chainloader":"0#rsvd_2")&&
     Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
@@ -883,6 +887,7 @@ function configureActiveLayout(data){
     !valid?(data.layout==="factory"||data.layout==="unknown"?"未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。":"设备布局不受支持，请停止操作。"):
     data.firmware_locked!==0?"设备写入锁未解除，请停止操作。":
     (!partitionsLoaded||partitionLayout!==data.layout)?"无法核实设备分区表，请停止操作。":
+    migrated&&image!==installImage?"临时引导与安装前不符，请停止操作。":
     migrated&&!bootReady?"未核实已安装的引导，请停止操作。":
     migrated&&data.layout!==installTarget?"实际分区与所选布局不符，请停止操作。":"";
   firmwareLocked=!!lockReason;
@@ -890,7 +895,10 @@ function configureActiveLayout(data){
   if(!changed&&!busy&&lockReason===previousReason&&firmwareMax===previousMax&&(firmwareLocked||activeLayout===data.layout))return;
   var previousLayout=activeLayout;
   activeLayout=firmwareLocked?"":data.layout;
-  if(activeView==="layout"&&(changed||previousLayout!==activeLayout))showLayout();
+  if(activeView==="layout"&&!migrated&&(changed||previousLayout!==activeLayout)){
+    layoutSelect.value=activeLayout||"mainline";
+    showLayout();
+  }
   document.getElementById("device-layout").textContent=lockReason||"当前布局："+(large?"大分区（large）":"默认（mainline）");
   profiles.firmware.target=firmwareLocked?"已锁定":large?"kernel + rootfs":"0:HLOS + rootfs";
   var installButton=document.querySelector('[data-view="layout"]');
@@ -1017,7 +1025,7 @@ function validateFile(){
 
 function canInstall(){
   return activeView==="layout"&&!busy&&!migrated&&!firmwareLocked&&!!bootImage&&
-    (layoutSelect.value===activeLayout||activeLayout==="mainline"&&layoutSelect.value==="large");
+    layoutSelect.value===installTarget&&(installTarget==="large"||installTarget==="mainline"&&canMainline());
 }
 
 function canMigrate(){
@@ -1025,7 +1033,7 @@ function canMigrate(){
 }
 
 function validateConfirmation(){
-  layoutSelect.disabled=!canInstall()||activeLayout==="large";
+  layoutSelect.disabled=!canInstall()||!canMainline();
   confirmInput.disabled=!canInstall()||!fileReady();
   if(confirmInput.disabled)confirmInput.checked=false;
   repartitionButton.disabled=!canMigrate();
@@ -1221,9 +1229,8 @@ function updateServerProgress(data){
   }
 }
 
-function requestRejected(xhr){
-  var body=xhr.responseText||"";
-  return xhr.status<200||xhr.status>=300||body.indexOf("Upload rejected")>=0;
+function missingAck(xhr){
+  return xhr.status!==200||xhr.responseText!=="OK";
 }
 
 // Only forward progress extends the wait, not repeated or stale status replies.
@@ -1273,16 +1280,22 @@ async function pollStatus(epoch){
   try{
     var data=await readJSON("/status");
     if(epoch!==pollEpoch||pollOutcome!==0)return;
+    var idle=data.in_progress===0&&data.error===0;
+    var sizeMatches=selectedFile&&data.write_total===selectedFile.size;
     if(data.error){
       failOperation("失败","设备报告写入失败。");
-    }else if(data.prepared===1&&activeView==="firmware"&&!uploadStarted){
+    }else if(idle&&data.phase===4&&data.prepared===1&&data.ok===0&&data.reboot===0&&
+             sizeMatches&&data.write_done===0&&activeView==="firmware"&&!uploadStarted){
       setProgress("erase",100,"complete");
       setState("已擦除","working","目标分区已擦除，开始上传固件。");
       sendUpload();
     }else if(data.in_progress){
       if(data.done>lastDone){lastDone=data.done;waitForResult()}
       updateServerProgress(data);
-    }else if(data.ok===1&&(activeView==="layout"?data.reboot===0:uploadStarted&&data.reboot===1)){
+    }else if(idle&&data.phase===3&&data.ok===1&&data.prepared===0&&
+             Number.isSafeInteger(data.write_total)&&data.write_total>0&&
+             data.write_done===data.write_total&&
+             (activeView==="layout"?data.reboot===0:uploadStarted&&data.reboot===1&&sizeMatches)){
       // Only a completed firmware write requests a reboot. Do not reuse the other step's result.
       pollOutcome=1;
       stopPolling();
@@ -1338,8 +1351,8 @@ function sendUpload(){
   });
   xhr.addEventListener("load",function(){
     if(pollOutcome!==0)return;
-    if(requestRejected(xhr)){
-      failOperation("已拒绝","设备拒绝写入固件。");
+    if(missingAck(xhr)){
+      unconfirmed("未收到有效的上传确认。");
       return;
     }
     setProgress("upload",100,"complete");
@@ -1369,8 +1382,8 @@ function submitAction(url,body,action){
   var xhr=new XMLHttpRequest();
   xhr.addEventListener("load",function(){
     if(epoch!==pollEpoch||pollOutcome!==0||pollTimer)return;
-    if(requestRejected(xhr)){
-      failOperation("已拒绝","设备拒绝"+action+"。");
+    if(missingAck(xhr)){
+      unconfirmed(action+"请求未获确认。");
       return;
     }
     setState("等待结果","working",action+"请求已提交，等待设备确认。");
@@ -1391,8 +1404,8 @@ function upload(){
 
 function repartition(){
   if(!canMigrate())return;
-  installTarget=layoutSelect.value;
-  submitAction("/action/repartition?layout="+installTarget,"SBE1V1K_REPARTITION","安装引导");
+  installImage=bootImage;
+  submitAction("/action/repartition?from="+activeLayout+"&layout="+installTarget,"SBE1V1K_REPARTITION","安装引导");
 }
 
 function downloadBackup(){

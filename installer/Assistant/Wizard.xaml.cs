@@ -368,8 +368,7 @@ public partial class Wizard : Window
             Automatic.Visibility = Visibility.Visible;
             CheckedFile.Text = $"已校验 · {imageName}";
             KeepBoot.Visibility = saved.Device.Ready ? Visibility.Visible : Visibility.Collapsed;
-            Standard.Visibility = saved.Device.Large ? Visibility.Collapsed : Visibility.Visible;
-            Expanded.Visibility = saved.Device.Large && !saved.Device.Ready ? Visibility.Collapsed : Visibility.Visible;
+            Standard.Visibility = saved.CanMainline ? Visibility.Visible : Visibility.Collapsed;
             (saved.Device.Ready ? KeepBoot : saved.Device.Large ? Expanded : Standard).IsChecked = true;
             UpdateImpact();
         }

@@ -294,8 +294,21 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn('原厂机', Path('installer/Assistant/Wizard.Install.cs').read_text())
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         route = source.split('recovery_change_sbe1v1k_profile(', 1)[1].split('\n}', 1)[0]
-        self.assertLess(route.index('layout_id == active_sbe1v1k_layout'), route.index('recovery_select_sbe1v1k_profile('))
-        self.assertLess(route.index('recovery_select_sbe1v1k_profile('), route.index('recovery_repartition_factory('))
+        order = ['recovery_verify_sbe1v1k_gpt(source, true)', 'recovery_boot_image(', 'ENV_PREFLIGHT_BOOT',
+                 'layout_id != active_sbe1v1k_layout', 'recovery_write_sbe1v1k_gpt(layout)',
+                 'recovery_verify_sbe1v1k_gpt(layout, true)', 'recovery_install_chainloader_fit(',
+                 'ENV_WRITE_BOOT', 'recovery_apply_sbe1v1k_layout(']
+        self.assertEqual(sorted(order, key=route.index), order)
+        self.assertIn('!boot_sha256[0]', route)
+        self.assertNotIn('recovery_clone_sbe1v1k_hlos_1', source)
+        parser = source.split('static int recovery_layout_from_uri(', 1)[1].split('\n}', 1)[0]
+        for layout in ('mainline', 'large'):
+            self.assertIn(f'"?from={layout}&layout="', parser)
+            self.assertIn(f'strcmp(value, "{layout}")', parser)
+        self.assertIn('return -EINVAL;', parser)
+        self.assertIn('desc->lba - 34 <', source)
+        self.assertIn('双向切换', Path(GUIDE).read_text())
+        self.assertNotIn('大分区不能切回', Path(GUIDE).read_text())
         for key in ('boot_ready', 'boot_sha256'):
             self.assertIn(key, Path('installer/Assistant/Recovery.cs').read_text())
             self.assertEqual(source.count(r'\"' + key + r'\"'), 2)

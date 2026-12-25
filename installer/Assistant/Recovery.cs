@@ -39,7 +39,7 @@ internal static partial class Recovery
             data.GetProperty("firmware_locked").GetInt32() != 0)
             throw new InvalidDataException("恢复环境、容量或分区布局不符，停止安装。");
         int ready = data.TryGetProperty("boot_ready", out var state) ? state.GetInt32() : -1;
-        bool paired = ready is 0 or 1 && data.TryGetProperty("sbe_api", out var api) && api.GetInt32() == 2 &&
+        bool paired = ready is 0 or 1 && data.TryGetProperty("sbe_api", out var api) && api.GetInt32() == 3 &&
             data.TryGetProperty("boot_sha256", out var pin) && pin.GetString() == BootPins.SecondSha;
         return new(large, paired && ready == 1, paired);
     }
@@ -152,6 +152,8 @@ internal static partial class Recovery
     // Never trust filenames or checksums read back from an editable SHA256SUMS.
     internal sealed record Backup(string Folder, IReadOnlyList<(string FileName, long Size, string Digest)> Manifest, Device Device)
     {
+        public bool CanMainline { get; init; } = true;
+
         public async Task VerifyAsync(CancellationToken token = default)
         {
             if (Manifest.Count == 0) throw new InvalidDataException("备份清单为空。");
@@ -220,7 +222,7 @@ internal static partial class Recovery
 
         log("正在回读分区和清单，核对 SHA-256…");
         await SaveText("SHA256SUMS", string.Concat(sums.Select(row => $"{row.Digest}  {row.FileName}{Environment.NewLine}")));
-        var backup = new Backup(temp, sums.AsReadOnly(), device);
+        var backup = new Backup(temp, sums.AsReadOnly(), device) { CanMainline = layout.CanMainline };
         await backup.VerifyAsync(token);
         token.ThrowIfCancellationRequested();
         Directory.Move(temp, final);

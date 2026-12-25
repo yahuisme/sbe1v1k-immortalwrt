@@ -175,7 +175,7 @@ Reject(() => Layout.Parse(json.Replace("\"start\":110626,", "\"start\":110627,")
 Reject(() => Layout.Parse(json.Replace("\"number\":26,", "\"number\":25,")), "duplicate partition");
 Reject(() => Layout.Parse(json.Replace("\"block_size\":512", "\"block_size\":4096")), "wrong block size");
 Reject(() => Layout.Parse(json.Replace("\"size\":4194304", "\"size\":0")), "wrong boot size");
-const string profileJson = """{"sbe_api":2,"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
+const string profileJson = """{"sbe_api":3,"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
 Check(!Recovery.CheckProfile(profileJson).Paired, "older recovery is backup only");
 string about = profileJson[..^1] + ",\"boot_ready\":1,\"boot_sha256\":\"" + BootPins.SecondSha + "\"}";
 Check(Recovery.CheckProfile(about.Replace("135266304", "134217728")) == new Recovery.Device(false, true, true), "paired mainline");
@@ -197,7 +197,12 @@ foreach (var (label, blocks) in new[] { ("chainloader",8192L), ("kernel",65536L)
     sector += blocks;
 }
 string largeJson = Table(largeRows);
-Check(Layout.Parse(largeJson, full: true, large: true).Images.Count == 32, "full YYH large map");
+var fullLarge = Layout.Parse(largeJson, full: true, large: true);
+Check(fullLarge.Images.Count == 32 && fullLarge.CanMainline, "full YYH large map");
+long tooSmall = Layout.Mainline.Sum(p => p.Blocks) + 34 - 2281506;
+string smallMap = largeJson.Replace("12988349", tooSmall.ToString())
+    .Replace((12988349L * 512).ToString(), (tooSmall * 512).ToString());
+Check(!Layout.Parse(smallMap, large: true).CanMainline, "no space for p43");
 Reject(() => Layout.Parse(Table(largeRows.Append(rows[^1])), large: true), "large stale GPT tail");
 var sandbox = Directory.CreateTempSubdirectory();
 try
