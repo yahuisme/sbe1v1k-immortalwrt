@@ -132,19 +132,21 @@ echo 'Upgrade completed'
                 self.assertEqual(invoke('write', backup='').returncode, 0)
                 self.assertEqual((root / d).read_bytes()[:4096], bytes(4096))
                 for fault, mode in ((k, 'fail'), (k, 'second'), (r, 'fail'), (r, 'short'),
-                                    (r, 'source'), (k, 'tee'), (d, 'fail')):
+                                    (r, 'source'), (k, 'tee'), (d, 'fail'), (d, 'short')):
                     with self.subTest(targets=expected, fault=fault, mode=mode):
                         trace.write_text('')
                         extracts.write_text('')
-                        result = invoke('write', fault, mode)
+                        result = invoke('write', fault, mode, '' if fault == d and mode == 'short' else 'config')
                         self.assertNotEqual(result.returncode, 0)
                         self.assertNotIn('Upgrade completed', result.stdout)
                         self.assertIn('of=' + fault, trace.read_text())
                         if mode == 'second':
                             self.assertEqual(trace.read_text().count('of=' + k + ' '), 2)
-                            self.assertNotIn('of=' + d, trace.read_text())
-                        if fault == r:
+                            self.assertIn('of=' + d, trace.read_text())
+                        if fault in (r, d):
                             self.assertEqual(trace.read_text().count('of=' + k + ' '), 1)
+                            self.assertEqual((root / k).read_bytes()[:4096], bytes(4096))
+                        if fault == r:
                             self.assertNotIn('of=' + d, trace.read_text())
 
             part(25, '0:HLOS', 81954, 14336)

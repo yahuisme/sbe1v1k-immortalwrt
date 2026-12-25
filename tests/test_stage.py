@@ -330,6 +330,20 @@ class PublishTests(unittest.TestCase):
         for cue in ('状态不明', '断电', '拔线', '改网', '刷新', '重启', '重复提交'):
             self.assertIn(cue, warnings)
 
+    def test_delayed_flash_reserves_storage(self):
+        source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        finished = source.split('void httpd_post_finished(', 1)[1].split('\n}', 1)[0]
+        self.assertRegex(finished, r'flash_request = -1;\s+sys_timeout\(FLASH_START_DELAY_MS, post_delay_cb, NULL\);')
+        self.assertRegex(source, r'post_delay_cb\(void \*arg\)[^}]+flash_request = 1;')
+        self.assertRegex(source, r'if \(flash_request > 0\) \{[^}]+flash_image\(&status_leds\);\s+flash_request = 0;')
+        busy = source.split('static bool recovery_storage_busy(void)', 1)[1].split('\n}', 1)[0]
+        for flag in ('post_connection', 'flash_request', 'prepare_request', 'restore_prepare_request'):
+            self.assertRegex(busy, rf'\b{flag}\b')
+        for entry, before in [('httpd_post_begin', 'post_ok = 0'), ('recovery_open_backup', 'blk_get_device_by_str'),
+                              ('recovery_open_partitions', 'blk_get_device_by_str')]:
+            body = source.split(entry + '(', 1)[1].split('\n}', 1)[0]
+            self.assertLess(body.index('recovery_storage_busy()'), body.index(before))
+
     def test_stock_recovery_network(self):
         # Stock Reset checks the /16 lease and requests the first image at a fixed IP.
         guide = Path(GUIDE).read_text()

@@ -126,13 +126,13 @@ sbe1v1k_upgrade() (
 		backup_size="$(wc -c < "$UPGRADE_BACKUP")" || return 1
 		[ "$backup_size" -gt 0 ] && [ "$backup_size" -le 536870912 ] || return 1
 	fi
-	# Invalidate the kernel first. Leave it invalid on rootfs write failure.
+	# Keep the kernel invalid until both rootfs and configuration are verified.
 	sbe1v1k_write "$EMMC_KERN_DEV" 4096 head -c 4096 /dev/zero || return 1
 	sbe1v1k_write "$EMMC_ROOT_DEV" "$root_size" tar -xOf "$1" "$dir/root" || return 1
-	sbe1v1k_write "$EMMC_KERN_DEV" "$kernel_size" tar -xOf "$1" "$dir/kernel" || return 1
 	if [ -n "$UPGRADE_BACKUP" ]; then
 		sbe1v1k_write "$EMMC_DATA_DEV" "$backup_size" cat "$UPGRADE_BACKUP"
 	else
 		sbe1v1k_write "$EMMC_DATA_DEV" 4096 head -c 4096 /dev/zero
-	fi
+	fi || return 1
+	sbe1v1k_write "$EMMC_KERN_DEV" "$kernel_size" tar -xOf "$1" "$dir/kernel"
 )

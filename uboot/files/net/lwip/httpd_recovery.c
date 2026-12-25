@@ -7148,6 +7148,14 @@ static int recovery_backup_append_source_json(char *json, size_t json_size,
 				 source->bytes);
 }
 
+/* A delayed request owns storage from acceptance through completion. */
+static bool recovery_storage_busy(void)
+{
+	return post_connection || flash_request || prepare_request ||
+	       restore_prepare_request || recovery_stream.verifying ||
+	       (prog_phase > 0 && prog_phase < 3) || prog_reboot || reboot_request;
+}
+
 static int recovery_open_partitions(struct fs_file *file)
 {
 	static char page[RECOVERY_PARTITIONS_JSON_MAX + 256];
@@ -7163,9 +7171,7 @@ static int recovery_open_partitions(struct fs_file *file)
 	if (recovery_backup_active)
 		return recovery_http_error(file, "409 Conflict",
 					   "A backup stream is already active.\n");
-	if ((prog_phase > 0 && prog_phase < 3) || recovery_stream.active ||
-	    recovery_restore.receiving || restore_prepare_request || flash_request ||
-	    prog_reboot || reboot_request)
+	if (recovery_storage_busy() || recovery_stream.active || recovery_restore.receiving)
 		return recovery_http_error(file, "409 Conflict",
 					   "A destructive storage operation is active.\n");
 
@@ -7282,9 +7288,7 @@ static int recovery_open_backup(struct fs_file *file, const char *path)
 	if (recovery_backup_active)
 		return recovery_http_error(file, "409 Conflict",
 					   "A backup stream is already active.\n");
-	if ((prog_phase > 0 && prog_phase < 3) || recovery_stream.active ||
-	    recovery_restore.active || restore_prepare_request || flash_request ||
-	    prog_reboot || reboot_request)
+	if (recovery_storage_busy() || recovery_stream.active || recovery_restore.active)
 		return recovery_http_error(file, "409 Conflict",
 					   "A destructive storage operation is active.\n");
 
@@ -8082,8 +8086,8 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 	 */
 	if (post_auto_wnd)
 		*post_auto_wnd = 0;
-	if (post_connection || recovery_stream.verifying) {
-		printf("httpd: rejecting concurrent POST connection\n");
+	if (recovery_storage_busy() || recovery_backup_active) {
+		printf("httpd: rejecting POST while storage is busy\n");
 		strlcpy(response_uri, "/400.html", response_uri_len);
 		return ERR_USE;
 	}
@@ -8119,15 +8123,7 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 			return ERR_ARG;
 		}
 	}
-	if (recovery_backup_active) {
-		printf("httpd: rejecting destructive operation while %u backup stream(s) are active\n",
-		       recovery_backup_active);
-		strlcpy(response_uri, "/400.html", response_uri_len);
-		return ERR_USE;
-	}
-	if (prepare_request || restore_prepare_request || flash_request ||
-	    (prog_phase > 0 && prog_phase < 3) || prog_reboot || reboot_request ||
-	    (recovery_restore.active && !current_restore_chunk &&
+	if ((recovery_restore.active && !current_restore_chunk &&
 	     !current_restore_prepare) ||
 	    (recovery_stream.active &&
 	     (current_restore_prepare || current_restore_chunk))) {
@@ -8629,10 +8625,12 @@ void httpd_post_finished(void *connection, char *response_uri, u16_t response_ur
      * response before erase/write work blocks the network loop.
      */
 	if (post_ok && recv_total && recv_off >= recv_total) {
-		if (recovery_stream_completed)
+		if (recovery_stream_completed) {
 			sys_timeout(REBOOT_DELAY_MS, reboot_delay_cb, NULL);
-		else
+		} else {
+			flash_request = -1;
 			sys_timeout(FLASH_START_DELAY_MS, post_delay_cb, NULL);
+		}
 	} else if (recovery_stream.active) {
 		post_ok = 0;
 		prog_phase = -1;
@@ -9010,13 +9008,13 @@ int run_http_recovery(void)
 			}
 		}
 		if (prepare_request > 0) {
-			prepare_request = 0;
 			recovery_debug_printf("Preparing destructive eMMC stream for %lu bytes...\n",
 					      (ulong)prepare_size);
 			rc = recovery_mmc_stream_prepare(prepare_target,
 							 prepare_size,
 							 prepare_stream_format,
 							 prepare_stream_profile);
+			prepare_request = 0;
 			if (rc) {
 				prog_phase = -1;
 				printf("Destructive stream preparation failed: %d\n",
@@ -9030,21 +9028,21 @@ int run_http_recovery(void)
 			unsigned long long restore_size = restore_prepare_size;
 
 			strlcpy(restore_id, restore_prepare_id, sizeof(restore_id));
-			restore_prepare_request = 0;
 			restore_prepare_id[0] = '\0';
 			restore_prepare_size = 0;
 			rc = recovery_restore_prepare_partition(restore_id, restore_size,
 							 &status_leds);
+			restore_prepare_request = 0;
 			if (rc) {
 				prog_phase = -1;
 				printf("Partition restore preparation failed: %d\n",
 				       rc);
 			}
 		}
-		if (flash_request) {
-			flash_request = 0;
+		if (flash_request > 0) {
 			recovery_debug_printf("Upload done, flashing...\n");
 			rc = flash_image(&status_leds);
+			flash_request = 0;
 			if (!rc) {
 				if (prog_reboot) {
 					recovery_debug_printf("Flashing complete. Rebooting in %dms...\n",
