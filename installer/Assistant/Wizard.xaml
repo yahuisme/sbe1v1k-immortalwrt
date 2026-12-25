@@ -167,7 +167,7 @@
         <Run Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap">© 2026 yahuisme</TextBlock>
+      <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap"><Run Text="© 2026 "/><Hyperlink NavigateUri="https://ryanz.de" RequestNavigate="OpenRepository" TextDecorations="None" ToolTip="https://ryanz.de"><Run Text="RyanZ"/></Hyperlink><Run Text=" 制作"/></TextBlock>
      </StackPanel>
     </Border>
     <ItemsControl x:Name="Steps" AutomationProperties.Name="向导步骤" AutomationProperties.LiveSetting="Polite">

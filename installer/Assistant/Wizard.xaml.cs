@@ -209,8 +209,8 @@ public partial class Wizard : Window
     }
 
     void UpdateFolderHint() => FolderHint.Text = FullBackup.IsChecked == true
-        ? "本地固定磁盘 · NTFS 或 exFAT · 非同步目录 · 至少 9 GiB"
-        : "关键分区 · 本地固定磁盘 · 非同步目录 · 至少 256 MiB";
+        ? "备份所有分区（含系统和用户数据） · NTFS 或 exFAT · 非同步目录 · 至少 9 GiB"
+        : "仅备份关键分区（含原厂第 40 分区），不含系统和用户数据 · 本地固定磁盘 · 非同步目录 · 至少 256 MiB";
 
     void ScopeChanged(object sender, RoutedEventArgs e)
     {

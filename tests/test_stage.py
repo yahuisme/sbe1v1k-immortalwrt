@@ -99,11 +99,14 @@ class PublishTests(unittest.TestCase):
             source = (assistant / file).read_text()
             if file == 'Wizard.xaml':
                 # Only the user-initiated project link may leave the offline UI.
-                link = 'NavigateUri="https://github.com/yahuisme/sbe1v1k-immortalwrt"'
-                self.assertEqual(source.count(link), 1)
-                source = source.replace(link, '')
-            self.assertNotRegex(source,
-                                r'PrepareAsync|HttpClient|https://|下载引导文件|PickImages|Inputs\.Text')
+                for link in (
+                    'NavigateUri="https://github.com/yahuisme/sbe1v1k-immortalwrt"',
+                    'NavigateUri="https://ryanz.de"',
+                ):
+                    self.assertEqual(source.count(link), 1)
+                    source = source.replace(link, '')
+                source = source.replace('https://ryanz.de', '')
+            self.assertNotRegex(source, r'PrepareAsync|HttpClient|https://|下载引导文件|PickImages|Inputs\.Text')
         self.assertIn('Images.Load(AppContext.BaseDirectory)', (assistant / 'Wizard.xaml.cs').read_text())
         images = (assistant / 'Images.cs').read_text()
         for file in (boot_bundle.FIRST, boot_bundle.SECOND):
@@ -188,7 +191,11 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(sidebar.get('Grid.RowSpan'), '2')
         self.assertEqual(nodes['Viewport'].get('Grid.Column'), '1')
         text = ''.join(sidebar.itertext())
-        self.assertIn('© 2026 yahuisme', text)
+        source = Path('installer/Assistant/Wizard.xaml').read_text()
+        self.assertIn('<Run Text="© 2026 "/>', source)
+        self.assertIn('<Run Text="RyanZ"/>', source)
+        self.assertIn('<Run Text=" 制作"/>', source)
+        self.assertIn('NavigateUri="https://ryanz.de"', source)
         self.assertIn('刷机助手', text)
         self.assertNotRegex(text, r'(?i)immortalwrt|openwrt')
         link = nodes['Repository']
@@ -391,6 +398,25 @@ class PublishTests(unittest.TestCase):
         self.assertNotRegex(guide + wizard, '另存|仅结束备份|复制到另一块磁盘')
         self.assertIn('自动获取 IP 和 DNS', guide)
         self.assertNotIn('退出助手，正常重启', guide)
+
+    def test_install_waits_follow_progress(self):
+        install = Path('installer/Assistant/Install.cs').read_text()
+        self.assertIn('CancellationTokenSource(TimeSpan.FromMinutes(30))', install)
+        expect = install.split('async Task Expect(')[1].split('        report(Phase.Check);')[0]
+        self.assertIn('int done = Field("done");', expect)
+        self.assertIn('const int idleMinutes = 4;', expect)
+        self.assertIn('wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));', expect)
+        self.assertIn('done > lastDone', expect)
+        self.assertIn('phase != lastPhase', expect)
+
+    def test_web_result_wait_and_unsupported_factory_message(self):
+        page = Path('uboot/files/lib/lwip/httpd/htdocs/index.html').read_text()
+        self.assertIn('const RESULT_TIMEOUT_MS=90000;', page)
+        self.assertIn('resultTimer=setTimeout(function(){unconfirmed("")},RESULT_TIMEOUT_MS);', page)
+        self.assertIn('未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。', page)
+        self.assertIn('.file-name.selected{color:var(--ink);font-weight:640;white-space:normal;overflow-wrap:break-word;word-break:normal;', page)
+        self.assertIn('@media(max-width:620px)', page)
+        self.assertIn('.workspace{padding:22px 19px 32px}', page)
 
     def test_one_elevation(self):
         directory = Path('installer/Assistant')

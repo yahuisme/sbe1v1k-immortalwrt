@@ -251,7 +251,7 @@ button{touch-action:manipulation}
 .choose-button:hover:not(:disabled){color:var(--accent);background:var(--accent-soft)}
 .choose-button:disabled{cursor:default;opacity:.45}
 .file-name{min-width:0;padding:0 15px;overflow:hidden;color:var(--muted);text-overflow:ellipsis;white-space:nowrap}
-.file-name.selected{color:var(--ink);font-weight:640;white-space:normal;overflow-wrap:anywhere;padding-block:8px}
+.file-name.selected{color:var(--ink);font-weight:640;white-space:normal;overflow-wrap:break-word;word-break:normal;padding-block:8px}
 .file-size{padding:0 15px;color:var(--muted);font:11px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap}
 .file-help{min-height:20px;margin:8px 0 0;color:var(--muted);font-size:12px}
 .file-help.ok{color:var(--green)}
@@ -296,6 +296,7 @@ button{touch-action:manipulation}
 .primary-button:hover:not(:disabled){background:#004eac;transform:translateY(-1px)}
 .danger-button{border-color:#842f29;background:var(--danger)}
 .danger-button:hover:not(:disabled){background:#842f29;transform:translateY(-1px)}
+.danger-button:not(:disabled){box-shadow:0 4px 12px rgba(132,47,41,.18)}
 .primary-button:disabled,.danger-button:disabled{cursor:default;opacity:.4;transform:none}
 .progress-section{padding:0 32px 29px}
 .progress-inner{padding-top:23px;border-top:1px solid var(--line)}
@@ -391,8 +392,9 @@ button{touch-action:manipulation}
   .fact-label{flex:none;margin:0}
   .fact-value{text-align:right;min-width:0;overflow-wrap:anywhere}
   .fact:first-child{border-top:0}
-  .workspace{padding:22px 19px 24px}
+  .workspace{padding:22px 19px 32px}
   .file-picker{grid-template-columns:auto minmax(0,1fr)}
+  .warning{margin-top:16px}
   .file-size{display:none}
   .actions{align-items:stretch;flex-direction:column}
   .primary-button,.danger-button{width:100%}
@@ -870,7 +872,7 @@ function configureActiveLayout(data){
     data.uboot_part===(large?"0#chainloader":"0#rsvd_2")&&
     Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
   lockReason=!data?"无法读取设备信息，请停止操作。":
-    !valid?"设备布局不受支持，请停止操作。":
+    !valid?(data.layout==="factory"||data.layout==="unknown"?"未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。":"设备布局不受支持，请停止操作。"):
     data.firmware_locked!==0?"设备写入锁未解除，请停止操作。":
     (!partitionsLoaded||partitionLayout!==data.layout)?"无法核实设备分区表，请停止操作。":
     migrated&&data.layout!==installTarget?"实际分区与所选布局不符，请停止操作。":"";
@@ -1210,9 +1212,10 @@ function requestRejected(xhr){
 
 // Only forward progress extends the wait, not repeated or stale status replies.
 var resultTimer,lastDone;
+const RESULT_TIMEOUT_MS=90000;
 function waitForResult(){
   clearTimeout(resultTimer);
-  resultTimer=setTimeout(function(){unconfirmed("")},30000);
+  resultTimer=setTimeout(function(){unconfirmed("")},RESULT_TIMEOUT_MS);
 }
 
 function stopPolling(){

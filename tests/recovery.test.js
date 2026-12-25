@@ -386,7 +386,7 @@ async function main() {
   await missed.advance(10000);
   assert.match(missed.visible('status-message').textContent, /暂时/);
   missed.context.fetch = async () => { throw Error('offline'); };
-  for (let i = 0; i < 120 && missed.timers[500]; i++) {
+  for (let i = 0; i < 220 && missed.timers[500]; i++) {
     missed.timers[500]();
     await missed.advance(500);
   }
@@ -432,7 +432,7 @@ async function main() {
   assert.equal(back.posts.length, 1);
   back.posts[0].emit('load');
   await flush();
-  await back.advance(60000);
+  await back.advance(100000);
   assert.match(back.visible('status-message').textContent, /写入结果未确认/);
   back.get('return-button').emit('click');
   assert.equal(back.get('upload-view').hidden, true);

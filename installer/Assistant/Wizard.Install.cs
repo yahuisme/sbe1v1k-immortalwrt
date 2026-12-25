@@ -18,7 +18,7 @@ public partial class Wizard
             Recovery.Phase.Boot => "正在安装 Web U-Boot",
             Recovery.Phase.Confirm => "正在核对分区和写入权限",
             Recovery.Phase.Erase => "正在擦除系统和配置",
-            Recovery.Phase.Upload => "正在上传固件并等待写入确认",
+            Recovery.Phase.Upload => "固件已上传，正在等待设备校验并自动重启",
             _ => throw new InvalidOperationException()
         };
         Present(Press, text, "请保持供电和连接，勿重启、退出助手或打开恢复页。");

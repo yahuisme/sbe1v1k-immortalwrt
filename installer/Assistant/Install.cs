@@ -16,7 +16,7 @@ internal static partial class Recovery
     {
         using var client = Client(link);
         client.Timeout = TimeSpan.FromMinutes(5);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(30));
         await Install(client, saved, image, large, report, deadline.Token);
     }
 
@@ -55,12 +55,21 @@ internal static partial class Recovery
         async Task Expect(int expected, int reboot = 0)
         {
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
-            wait.CancelAfter(TimeSpan.FromMinutes(4));
+            const int idleMinutes = 4;
+            int lastDone = -1, lastPhase = -1;
+            wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));
             while (true)
             {
                 using var status = JsonDocument.Parse(await Read(client, "/status", wait.Token));
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
                 int phase = Field("phase");
+                int done = Field("done");
+                if (phase != lastPhase || done > lastDone)
+                {
+                    lastPhase = phase;
+                    lastDone = Math.Max(lastDone, done);
+                    wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));
+                }
                 if (Field("error") != 0 || phase < 0) throw new InvalidDataException("设备报告操作失败。");
                 if (phase == expected && Field("in_progress") == 0 && Field("reboot") == reboot &&
                     Field("prepared") == (expected == 4 ? 1 : 0) && Field("ok") == (expected == 3 ? 1 : 0) &&
