@@ -11,14 +11,15 @@ public partial class Wizard
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>
     {
         attempted |= phase == Recovery.Phase.Boot;
-        uploaded |= phase == Recovery.Phase.Upload;
+        uploaded |= phase == Recovery.Phase.AwaitWrite;
         string text = phase switch
         {
             Recovery.Phase.Check => "正在复核备份与设备",
             Recovery.Phase.Boot => "正在安装 Web U-Boot",
             Recovery.Phase.Confirm => "正在核对分区和写入权限",
             Recovery.Phase.Erase => "正在擦除系统和配置",
-            Recovery.Phase.Upload => "固件已上传，正在等待设备校验并自动重启",
+            Recovery.Phase.Upload => "正在上传固件",
+            Recovery.Phase.AwaitWrite => "固件已上传，正在核对写入结果",
             _ => throw new InvalidOperationException()
         };
         Present(Press, text, "请保持供电和连接，勿重启、退出助手或打开恢复页。");
@@ -84,8 +85,8 @@ public partial class Wizard
     {
         if (!uploaded)
         {
-            // Ambiguous migration/erase: never restore DHCP or offer a second submission.
-            if (MessageBox.Show(this, "写入结果未确认，建议保留窗口和运行记录。退出后不会恢复网卡。\n请保持供电和连接，勿重启或重复提交。仍要退出？",
+            // No upload acknowledgement: leave the adapter untouched even on exit.
+            if (MessageBox.Show(this, "未确认固件上传完成。建议保留窗口和运行记录。退出后不会恢复网卡。\n请保持供电和连接，勿重启或重复提交。仍要退出？",
                 "保留现场", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
             leaveNetwork = true;
             return true;

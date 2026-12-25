@@ -164,13 +164,17 @@ public partial class Wizard
                 ReportInstall(phase);
                 CheckSteps(4);
                 if (RequestStop() || automatic.IsCompleted || Handoff.Visibility != Visibility.Collapsed ||
-                    attempted != (phase != Recovery.Phase.Check) || uploaded != (phase == Recovery.Phase.Upload))
+                    attempted != (phase != Recovery.Phase.Check) || uploaded != (phase == Recovery.Phase.AwaitWrite))
                     throw new InvalidOperationException("Unsafe install progress");
+                if (phase == Recovery.Phase.Upload && !Status.Text.Contains("正在上传固件"))
+                    throw new InvalidOperationException("Premature upload acknowledgement");
                 if (phase == last) break;
             }
             result.SetException(new TimeoutException("offline"));
             await pendingWrite;
             CheckSteps(4);
+            if (Cue.Text.Contains("退出核对版本") != (last == Recovery.Phase.AwaitWrite))
+                throw new InvalidOperationException("Unexpected reboot guidance after failure");
             if (completed || installing || firmware != null || !Stop.IsEnabled || Equals(Stop.Content, "完成") ||
                 Status.Text != (attempted ? "写入结果未确认" : "复核未通过"))
                 throw new InvalidOperationException("Failure presented as success");

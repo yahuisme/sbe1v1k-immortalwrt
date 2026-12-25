@@ -10,7 +10,7 @@ namespace Assistant;
 
 internal static partial class Recovery
 {
-    internal enum Phase { Check, Boot, Confirm, Erase, Upload }
+    internal enum Phase { Check, Boot, Confirm, Erase, Upload, AwaitWrite }
 
     public static async Task Install(Link link, Backup saved, byte[] image, bool large, Action<Phase> report)
     {
@@ -98,6 +98,7 @@ internal static partial class Recovery
         var upload = new ByteArrayContent(image);
         upload.Headers.ContentType = new("application/octet-stream");
         await Post("/upload/firmware" + suffix, upload);
+        report(Phase.AwaitWrite);
         await Expect(3, reboot: 1);
     }
 }
