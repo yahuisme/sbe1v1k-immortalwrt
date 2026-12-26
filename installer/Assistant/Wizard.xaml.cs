@@ -22,21 +22,14 @@ public partial class Wizard : Window
     Images.Package? firmware;
     string imageName = "";
 
-    readonly Func<Link, bool, string?> networkError;
+    readonly Func<Link, bool, (string? Error, bool Pending)> inspectNetwork;
     NetworkInterface[]? refreshing;
 
-    public Wizard() : this(null)
-    {
-        Loaded += (_, _) =>
-        {
-            if (Adapters.SelectedItem is Link link && !CheckNetwork(link) && AdapterLease.CanConfigure(link))
-                Configure.Visibility = Visibility.Visible;
-        };
-    }
+    public Wizard() : this(null) { }
 
-    internal Wizard(Func<Link, bool, string?>? check)
+    internal Wizard(Func<Link, bool, (string? Error, bool Pending)>? check)
     {
-        networkError = check ?? Inspect;
+        inspectNetwork = check ?? Inspect;
         InitializeComponent();
         KeepBoot.Checked += (_, _) => UpdateImpact();
         Standard.Checked += (_, _) => UpdateImpact();
@@ -131,7 +124,7 @@ public partial class Wizard : Window
     void ListAdapters(Link[] links)
     {
         Adapters.ItemsSource = links;
-        var eligible = links.Where(link => networkError(link, true) == null).Take(2).ToArray();
+        var eligible = links.Where(link => inspectNetwork(link, true).Error == null).Take(2).ToArray();
         if (eligible.Length == 1) Adapters.SelectedItem = eligible[0];
         else if (links.Length == 1) Adapters.SelectedItem = links[0];
     }
@@ -140,12 +133,7 @@ public partial class Wizard : Window
     {
         Confirmed.IsChecked = false;
         Notify("");
-        Configure.Visibility = Visibility.Collapsed;
-        if (Adapters.SelectedItem is Link link)
-        {
-            if (!CheckNetwork(link) && temporary == null && IsVisible && AdapterLease.CanConfigure(link))
-                Configure.Visibility = Visibility.Visible;
-        }
+        if (Adapters.SelectedItem is Link link) CheckNetwork(link);
         else
         {
             ManualAddress.Visibility = NetworkHint.Visibility = Visibility.Collapsed;
@@ -153,26 +141,27 @@ public partial class Wizard : Window
         }
     }
 
-    string? Inspect(Link link, bool allowDown)
+    (string? Error, bool Pending) Inspect(Link link, bool allowDown)
     {
-        try { link.Check(allowDown, refreshing); return null; }
-        catch (Exception ex) { return ex.Message; }
+        try { return (null, link.Check(allowDown, refreshing)); }
+        catch (Exception ex) { return (ex.Message, false); }
     }
 
     bool CheckNetwork(Link link, bool allowDown = true)
     {
-        string? error = temporary != null && !link.SameAdapter(temporary.Adapter) ? "请使用本次临时配置的网卡。" : networkError(link, allowDown);
-        NetworkResult(error);
+        var (error, pending) = inspectNetwork(link, allowDown);
+        NetworkResult(error, pending);
         return error == null;
     }
 
-    void NetworkResult(string? error)
+    void NetworkResult(string? error, bool pending = false)
     {
         if (error != null) Confirmed.IsChecked = false;
         Confirmed.IsEnabled = error == null;
-        ManualAddress.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
-        NetworkHint.Text = error == null ? "网卡配置正常" : error + " 修改后点「刷新」。";
-        NetworkHint.Foreground = error == null ? Brushes.DarkGreen : Brushes.Firebrick;
+        ManualAddress.Visibility = error == null && !pending ? Visibility.Collapsed : Visibility.Visible;
+        NetworkHint.Text = error != null ? error :
+            pending ? "网卡未连接，可继续准备。通电后自动核对 IPv4。" : "网卡配置正常";
+        NetworkHint.Foreground = error != null ? Brushes.Firebrick : pending ? Brushes.DarkSlateGray : Brushes.DarkGreen;
         NetworkHint.Visibility = Visibility.Visible;
     }
 
@@ -221,8 +210,8 @@ public partial class Wizard : Window
             ? Visibility.Visible : Visibility.Collapsed;
         PrepTitle.Text = BackupMode ? "备份准备" : "安装准备";
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
-        BootHint.Text = retryBackup ? "保持供电和连接。本次仅备份。"
-            : BackupMode ? "断电启动请等提示再通电；已在恢复页请保持供电。" : "请先断电，按提示通电。";
+        BootHint.Text = retryBackup ? "保持供电和连接，仅备份。"
+            : BackupMode ? "按提示通电；已在恢复页请保持供电。" : "路由器保持断电，等待通电提示。";
         if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
     }
 
@@ -348,8 +337,6 @@ public partial class Wizard : Window
         else Present(Power, "正在准备引导", "路由器暂勿通电。");
     }
 
-    const string Restore = "未写入可退出并恢复原网络设置。状态不明时保持连接，勿改网。";
-
     void Verified(Recovery.Backup saved, bool backupOnly)
     {
         resetPrompted = false;
@@ -359,7 +346,7 @@ public partial class Wizard : Window
         Step(4, backupOnly);
         string layout = saved.Device.Large ? "大分区" : "默认布局";
         string hint = blocked ? (saved.Device.Paired ? "缺少已校验的固件。" : "恢复环境与助手不匹配。") + "仅可备份，请勿刷写。"
-            : backupOnly ? "未刷入固件。退出后请核对网卡设置。"
+            : backupOnly ? "未刷入固件。退出后请手动恢复网卡原设置。"
             : $"{layout} · {(saved.Device.Ready ? "已识别 Web U-Boot" : "需安装 Web U-Boot")}";
         Present(Check, backupOnly ? "备份完成" : "备份已完成", hint);
         Activity.IsIndeterminate = false;
@@ -399,14 +386,17 @@ public partial class Wizard : Window
     {
         SetRetry(retry && atPage);
         bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected, allowDown: !atPage) && selected.SameAdapter(link);
-        if (retry && valid && Connected) ChooseDestination();
+        if (retry && valid && Connected)
+        {
+            ChooseDestination();
+            if (atPage && Resume.IsEnabled) message += " 确认仍在恢复页且未写入后，点「重新备份」。";
+        }
         else
         {
             Confirmed.IsChecked = false;
             Navigate(Connection);
         }
-        if (retry && atPage) message += " 仍在恢复页且未写入时，可点「重新备份」。";
-        if (message.Length != 0) Notify(message + "\n" + Restore);
+        if (message.Length != 0) Notify(message);
     }
 
     async void Run(object sender, RoutedEventArgs e)
@@ -518,7 +508,7 @@ public partial class Wizard : Window
             message = StopMessage(message);
             if (closeAfterStop)
             {
-                if (message.Length != 0) MessageBox.Show(this, message + "\n" + Restore, "结束助手");
+                if (message.Length != 0) MessageBox.Show(this, message + "\n未写入可手动恢复原网络设置。状态不明请保持连接，勿改网。", "结束助手");
                 Close();
             }
             else ReturnToSetup(link, message, retry, atPage);
@@ -538,7 +528,7 @@ public partial class Wizard : Window
 
     bool RequestStop()
     {
-        if (installing || changingAddress) return false;
+        if (installing) return false;
         if (attempted && !ConfirmReboot()) return false;
         Stop.IsEnabled = false;
         if (done != null) done.TrySetResult(true);
@@ -554,21 +544,11 @@ public partial class Wizard : Window
         if (done != null) Close();
         else RequestStop();
     }
-    async void OnClosing(object? sender, CancelEventArgs e)
+    void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (changingAddress || installing) { e.Cancel = true; return; }
-        if (active != null)
-        {
-            e.Cancel = true;
-            closeAfterStop = RequestStop();
-            return;
-        }
-        if (temporary == null) return;
+        if (installing) { e.Cancel = true; return; }
+        if (active == null) return;
         e.Cancel = true;
-        var lease = temporary;
-        temporary = null;
-        await FinishAddress(lease);
-        await System.Windows.Threading.Dispatcher.Yield();
-        Close();
+        closeAfterStop = RequestStop();
     }
 }

@@ -28,7 +28,7 @@ public partial class Wizard
         Impact.Text = keep ? "保留 Web U-Boot、启动设置和分区表。" :
             (large == saved.Device.Large ? "保留分区表。" : "重建分区表，第 27 分区起的数据将丢失。") +
             $"更新 Web U-Boot（第 {(large ? 27 : 40)} 分区）和启动设置。" +
-            (saved.Device.Large && !large ? "不恢复原厂系统和数据。" : "");
+            (saved.Device.Large && !large ? "覆盖第 25 分区的旧内核，不恢复原厂系统和数据。" : "");
     }
 
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>
@@ -117,15 +117,12 @@ public partial class Wizard
     {
         if (!writeRequestConfirmed)
         {
-            // No final write request acknowledgement: leave the adapter untouched even on exit.
-            if (MessageBox.Show(this, "未确认最终写入请求。请保留窗口和运行记录。\n保持供电和连接，勿重启或重复提交。\n\n退出后不会恢复网卡。仍要退出？",
-                "保留现场", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
-            leaveNetwork = true;
-            return true;
+            return MessageBox.Show(this, "未确认最终写入请求。请保留窗口和运行记录。\n保持供电和连接，勿改网、重启或重复提交。\n\n仍要退出？",
+                "保留现场", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
         }
         return MessageBox.Show(this,
             (completed ? "设备已报告写入完成。" : "写入结果未确认，退出不代表成功。") +
-            "\n设备确认最终写入请求后，是否已亲眼看到设备自动重启？\n未看到请选「否」继续等待。\n选「是」退出，助手会尝试恢复临时配置的网卡。",
+            "\n设备确认最终写入请求后，是否已亲眼看到设备自动重启？\n未看到请选「否」继续等待。\n选「是」退出后，请手动将有线网卡改为自动获取 IP 和 DNS。",
             "确认自动重启", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 }

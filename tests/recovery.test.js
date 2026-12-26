@@ -10,7 +10,7 @@ const board = 'BOARD=askey_sbe1v1k\n';
 const pin = 'SBE1V1K_LAYOUT=mainline\n';
 const dual = 'SBE1V1K_LAYOUTS=mainline,large\n';
 const MiB = 1 << 20;
-const about = {sbe_api: 4, boot_ready: 1, boot_sha256: 'a'.repeat(64), u_boot: 'U-Boot test', layout: 'mainline', kernel_pad: 7 * MiB,
+const about = {sbe_api: 4, backup_active: 0, boot_ready: 1, boot_sha256: 'a'.repeat(64), u_boot: 'U-Boot test', layout: 'mainline', kernel_pad: 7 * MiB,
   firmware_max: 129 * MiB, firmware_locked: 0, rootarg: '/dev/mmcblk0p27', uboot_part: '0#rsvd_2'};
 
 // Independent layout oracle: the installer's complete Mainline map.
@@ -125,9 +125,12 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
     constructor() { super(); this.upload = new Element(); this.status = 200; this.responseText = 'OK'; }
     open(method, url) { assert.equal(method, 'POST'); this.url = url; }
     setRequestHeader() {}
-    send(body) { this.body = body; posts.push(this); }
+    send(body) {
+      this.body = body; posts.push(this);
+      status.update_id = new URL(this.url, 'http://test/').searchParams.get('id') || '';
+    }
   }
-  const status = {update_sha256: '', phase: 0, done: 0, write_total: 0, error: 0, in_progress: 0, prepared: 0, ok: 0, reboot: 0};
+  const status = {update_id: '', update_sha256: '', phase: 0, done: 0, write_total: 0, error: 0, in_progress: 0, prepared: 0, ok: 0, reboot: 0};
   function prepared() {
     Object.assign(status, {phase: 4, prepared: 1, ok: 0, write_total: context.selectedFile.size, write_done: 0});
   }
@@ -147,7 +150,7 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
   const context = vm.createContext({Blob, AbortController, document: {getElementById: get, querySelectorAll: () => nav,
     querySelector: selector => selector === '.file-picker' ? new Element() :
       nav.find(el => selector === `[data-view="${el['data-view']}"]`), createElement: () => new Element()},
-    location: {hash, replace(value) { this.hash = value; }}, window: new Element(), XMLHttpRequest: XHR,
+    location: {hash, replace(value) { this.hash = value; }}, window: Object.assign(new Element(), {crypto: require('node:crypto').webcrypto}), XMLHttpRequest: XHR,
     FileReader: class extends Element {
       async readAsArrayBuffer(file) { this.result = await file.arrayBuffer(); this.emit('load'); }
     },
@@ -208,7 +211,8 @@ function checkNativeLayouts() {
   assert.match(src, /storage_touched = true;\s*ret = write_gpt_table\(/);
   assert.match(src, /prog_phase = storage_touched \? -1 : -2;/);
   assert.equal(src.match(/storage_touched = false;/g).length, 1);
-  assert.match(flash, /recovery_free_update\(\);[\s\S]*if \(!storage_touched\)\s*boot_ready = recovery_boot_ready\(\);\s*recovery_fail\(\);/);
+  assert.match(flash, /recovery_free_update\(\);[\s\S]*if \(ret\) \{\s*recovery_fail_staged\(\);/);
+  assert.match(src, /static void recovery_fail_staged\(void\)\s*\{\s*recovery_mmc_stream_reset\(\);\s*if \(!storage_touched\)\s*boot_ready = recovery_boot_ready\(\);\s*recovery_fail\(\);/);
   assert.match(flash, /if \(!ret\) \{\s*boot_ready = recovery_boot_ready\(\);[\s\S]*prog_phase = 3;/);
   for (const gate of ['part.start != layout->uboot_start', 'part.size != layout->uboot_size', 'memalign('])
     assert.ok(install.includes(gate) && install.indexOf(gate) < install.indexOf('recovery_mmc_erase_resolved('));
@@ -348,8 +352,48 @@ async function checkUpdate() {
     input.value = sha; input.emit('input');
     return p.visible('upload-button');
   }
+  const lost = await page(ready, partitions(), '#uboot');
+  (await select(lost)).emit('click'); lost.get('confirm-write').emit('click');
+  lost.posts[0].emit('error'); lost.finished(1);
+  lost.status.update_sha256 = digest; delete lost.status.update_id;
+  await flush(); await lost.timers[500](); await flush(); await lost.advance(91000);
+  assert.match(lost.visible('view-title').textContent, /未确认/);
+  assert.doesNotMatch(lost.get('view-copy').textContent, /恢复网卡/);
+  assert.equal(lost.posts.length, 1);
+  for (const event of ['error', 'silent']) {
+    const p = await page(ready, partitions(), '#uboot');
+    (await select(p)).emit('click'); p.get('confirm-write').emit('click');
+    const id = p.status.update_id;
+    p.finished(1); p.status.update_sha256 = digest; p.status.update_id = 'stale';
+    if (event === 'error') p.posts[0].emit(event);
+    await flush();
+    assert.ok(p.timers[500], 'keep checking after a lost update receipt');
+    await p.timers[500](); await flush();
+    assert.doesNotMatch(p.get('view-title').textContent, /完成/);
+    p.status.update_id = id;
+    await p.timers[500](); await flush();
+    assert.equal(p.get('view-title').textContent, 'Web U-Boot 更新完成');
+    assert.match(p.get('view-copy').textContent, /自动重启.*网卡.*原设置.*原管理地址/);
+    assert.equal(p.posts.length, 1);
+  }
   for (const [state, rows] of [[ready, partitions()], [{...ready, ...largeInfo}, largeRows()]]) {
     const p = await page(state, rows, '#uboot');
+    const save = p.visible('backup-boot'), urls = [], doc = p.context.document;
+    doc.body = {appendChild() {}, removeChild() {}};
+    const create = doc.createElement;
+    doc.createElement = () => ({style: {}, click() { assert.equal(this.download, ''); urls.push(this.href); }});
+    const selected = await select(p);
+    save.emit('click'); save.emit('click');
+    doc.createElement = create;
+    assert.deepEqual(urls, [`/backup/partition-${state.layout === 'large' ? 27 : 40}.bin`]);
+    assert.ok(save.disabled && selected.disabled);
+    p.info.backup_active = 1;
+    await p.advance(1100); await p.timers[1000]();
+    selected.emit('click'); p.get('confirm-write').emit('click');
+    assert.ok(save.disabled && selected.disabled && !p.posts.length);
+    p.info.backup_active = 0; await p.timers[1000]();
+    assert.ok(!save.disabled && !selected.disabled && p.context.selectedFile);
+    assert.equal(p.get('update-digest').value, digest);
     const button = await select(p, bytes, `${digest}  ${name}`);
     assert.equal(button.disabled, false, p.get('file-help').textContent);
     assert.equal(p.get('file-input').accept, '.itb');
@@ -361,7 +405,8 @@ async function checkUpdate() {
     button.emit('click'); p.get('confirm-write').emit('click');
     button.emit('click'); p.get('confirm-write').emit('click');
     assert.equal(p.posts.length, 1);
-    assert.equal(p.posts[0].url, `/upload/uboot?layout=${p.info.layout}&sha256=${digest}`);
+    assert.match(p.status.update_id, /^[a-f0-9]{16}$/);
+    assert.equal(p.posts[0].url, `/upload/uboot?layout=${p.info.layout}&sha256=${digest}&id=${p.status.update_id}`);
     assert.deepEqual(Buffer.from(await p.posts[0].body.arrayBuffer()), bytes);
     p.finished(1); p.posts[0].emit('load'); await flush();
     assert.doesNotMatch(p.get('view-title').textContent, /完成/);
@@ -421,6 +466,17 @@ async function checkUpdate() {
 async function main() {
   await checkUpdate();
   assert.ok(!/data-view="layout"|repartition|#layout|安装 Web U-Boot|backup-all|backup\/all\.tar|下载全部分区/.test(html), 'recovery only');
+  const active = await page({backup_active: 1});
+  await active.select(image());
+  const action = active.get('upload-button');
+  action.emit('click');
+  assert.ok(action.disabled && !active.posts.length);
+  active.info.backup_active = 0; await active.timers[1000]();
+  assert.equal(action.disabled, false);
+  const unsupported = await page({boot_sha256: '', web_update: 1}, partitions(), '#uboot');
+  delete unsupported.context.window.crypto;
+  await unsupported.select(image());
+  assert.match(unsupported.get('file-help').textContent, /浏览器/);
   const backup = await page({boot_ready: 0}, partitions(), '#backup');
   assert.equal(backup.get('firmware-actions').hidden, true);
   const downloaded = [];
@@ -432,7 +488,9 @@ async function main() {
     choose.value = id; choose.emit('change');
     const download = backup.visible('backup-button');
     assert.equal(download.disabled, false);
-    download.emit('click');
+    download.emit('click'); download.emit('click');
+    assert.ok(download.disabled);
+    await backup.advance(1100); await backup.timers[1000]();
   }
   assert.deepEqual(downloaded, ['/backup/boot0.bin', '/backup/partition-40.bin']);
   assert.equal(backup.posts.length, 0);
@@ -573,7 +631,8 @@ async function main() {
   const unknown = missed.visible('status-message').textContent;
   assert.match(unknown, /写入结果未确认.*保持供电.*重复提交/);
   assert.doesNotMatch(missed.get('view-title').textContent, /完成/);
-  assert.match(missed.visible('view-copy').textContent, /若.*自动重启.*自动获取 IP 和 DNS.*192\.168\.6\.1.*核对/);
+  assert.match(missed.visible('view-copy').textContent, /保留本页.*勿.*改网.*手动重启/);
+  assert.doesNotMatch(missed.visible('view-copy').textContent, /自动获取|192\.168\.6\.1/);
   late({ok: true, json: async () => ({ok: 1, reboot: 1})});
   upload.emit('error');
   upload.upload.emit('progress', {lengthComputable: true, loaded: 1, total: 2});

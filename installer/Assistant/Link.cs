@@ -2,6 +2,7 @@ using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 
 namespace Assistant;
 
@@ -23,26 +24,69 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
         });
 
     // Physical cabling cannot be inferred. Require explicit confirmation in addition to isolation.
-    public void Check(bool allowDown = false, NetworkInterface[]? snapshot = null)
+    public bool Check(bool allowDown = false, NetworkInterface[]? snapshot = null)
     {
         var all = snapshot ?? NetworkInterface.GetAllNetworkInterfaces();
         var nic = all.SingleOrDefault(n => n.Id == Id && Ethernet(n));
-        if (nic == null || (!allowDown && nic.OperationalStatus != OperationalStatus.Up))
+        if (nic == null || (nic.OperationalStatus != OperationalStatus.Up &&
+                            !(allowDown && nic.OperationalStatus == OperationalStatus.Down)))
             throw new IOException("请确认所选专用网卡和 LAN1 链路。");
         if (all.Any(n => n.Id != Id && n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
                          n.OperationalStatus == OperationalStatus.Up))
             throw new IOException("请断开其他网络（含 Wi-Fi、VPN 和虚拟网卡）。");
         var props = nic.GetIPProperties();
         var ip = props.GetIPv4Properties();
-        var addresses = props.UnicastAddresses.Where(x => x.Address.AddressFamily == AddressFamily.InterNetwork).ToArray();
+        var addresses = props.UnicastAddresses.Where(x => x.Address.AddressFamily == AddressFamily.InterNetwork)
+            .Select(x => (x.Address, x.PrefixLength, x.DuplicateAddressDetectionState)).ToArray();
         if (ip.Index != Index || nic.GetPhysicalAddress().ToString() != Mac) throw new IOException("网卡已变化。");
         if (ip.IsForwardingEnabled) throw new IOException("请关闭网络共享和转发。");
         if (ip.IsDhcpEnabled) throw new IOException("请改用静态 IPv4。");
-        if (props.GatewayAddresses.Count != 0) throw new IOException("请清空直连网卡的默认网关。");
+        if (HasDefaultRoute())
+            throw new IOException($"「{nic.Name}」仍有 IPv4 默认路由，请检查默认网关。");
+        return CheckAddress(nic.OperationalStatus, allowDown, addresses);
+    }
+
+    // True means preparation only: Windows has not exposed the static address yet.
+    internal static bool CheckAddress(OperationalStatus status, bool allowDown,
+        (IPAddress Address, int PrefixLength, DuplicateAddressDetectionState State)[] addresses)
+    {
+        if (allowDown && status == OperationalStatus.Down && addresses.Length == 0) return true;
         if (addresses.Length != 1 || !addresses[0].Address.Equals(Boot) || addresses[0].PrefixLength != 16)
-            throw new IOException($"请仅保留 {Boot}，子网掩码设为 255.255.0.0。");
-        if (!allowDown && addresses[0].DuplicateAddressDetectionState != DuplicateAddressDetectionState.Preferred)
+            throw new IOException("请核对 IPv4 和子网掩码，仅保留一个 IPv4 地址。");
+        if (status == OperationalStatus.Up && addresses[0].State != DuplicateAddressDetectionState.Preferred)
             throw new IOException("IPv4 地址尚不可用。请检查地址冲突和 LAN1 链路。");
+        return false;
+    }
+
+    [DllImport("iphlpapi.dll", ExactSpelling = true)]
+    static extern uint GetIpForwardTable([Out] uint[] table, ref uint bytes, bool order);
+
+    // GetIpForwardTable returns only active IPv4 routes. Never infer a default
+    // from the number of gateway records in GetAdaptersAddresses.
+    internal bool HasDefaultRoute()
+    {
+        uint bytes = 4096;
+        for (int i = 0; i < 3 && bytes is > 0 and <= 16777216; i++)
+        {
+            var table = new uint[(bytes + 3) / 4];
+            uint code = GetIpForwardTable(table, ref bytes, false);
+            if (code == 122) continue; // ERROR_INSUFFICIENT_BUFFER: retry with the returned size
+            if (code == 232) return false; // ERROR_NO_DATA: empty table
+            if (code != 0) throw new IOException($"无法读取 IPv4 路由表（Windows 错误 {code}）。");
+            return HasDefaultRoute(table);
+        }
+        throw new IOException("无法完整读取 IPv4 路由表。");
+    }
+
+    internal bool HasDefaultRoute(ReadOnlySpan<uint> table)
+    {
+        // MIB_IPFORWARDTABLE: DWORD count, then 14 DWORDs per MIB_IPFORWARDROW.
+        const int stride = 14;
+        if (Index <= 0 || table.IsEmpty || table[0] > (table.Length - 1) / stride)
+            throw new IOException("无法核实网卡的 IPv4 路由。");
+        for (int row = 0, offset = 1; row < table[0]; row++, offset += stride)
+            if (table[offset + 4] == Index && table[offset] == 0 && table[offset + 1] == 0) return true;
+        return false;
     }
 
     public async Task WaitReady(CancellationToken token)
@@ -64,8 +108,14 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
             // Windows IP_UNICAST_IF takes the interface index in network byte order.
             s.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)31, IPAddress.HostToNetworkOrder(Index));
             s.EnableBroadcast = port == 67;
-            s.Bind(new IPEndPoint(port == 67 ? IPAddress.Any : Boot, port));
+            // Listeners start before power-on; only the transfer socket needs a local source address.
+            s.Bind(new IPEndPoint(port == 0 ? Boot : IPAddress.Any, port));
             return s;
+        }
+        catch (SocketException ex) when (port != 0 && ex.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+        {
+            s.Dispose();
+            throw new IOException($"无法使用 UDP {port}，请检查端口占用或系统限制。", ex);
         }
         catch { s.Dispose(); throw; }
     }

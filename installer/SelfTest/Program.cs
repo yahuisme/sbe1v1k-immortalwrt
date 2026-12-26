@@ -16,7 +16,7 @@ void Reject(Action work, string name)
     throw new Exception($"accepted: {name}");
 }
 
-await LeaseChecks.Run(Check);
+LinkChecks.Run(Check);
 Reject(() => Images.Verify(Images.First, [1, 2]), "wrong image digest");
 if (args.Length == 1)
 {
@@ -86,7 +86,7 @@ foreach (string name in new[] { Images.Second, Images.First, Images.First, Image
     if (session.Request(Rrq(name)) is not string file) continue;
     sent.Add(file); // BootAsync prompts once, then finishes this transfer before reading queued RRQs.
     var reply = new byte[] { 0, 4, 0, 1 };
-    Check(await Tftp.Transfer(file, [1], reply, (data, _) => ValueTask.FromResult(data.Length),
+    Check(await Tftp.Transfer([1], reply, (data, _) => ValueTask.FromResult(data.Length),
             _ => ValueTask.FromResult<int?>(4), CancellationToken.None),
         "confirmed transfer: " + file);
     Check(session.Started && session.Reply(renewed) == null && session.Reply(restart) == null, "DHCP stays closed");
@@ -96,7 +96,6 @@ Check(sent.SequenceEqual(new[] { Images.First, Images.Second }), "late first RRQ
 foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "bad", "stale", "cancel", "retry", "success" })
 {
     using var cancel = new CancellationTokenSource();
-    string file = fault == "first" ? Images.First : Images.Second;
     int attempts = 0, reads = 0;
     bool firstBlock = false;
     var buffer = new byte[2048];
@@ -130,12 +129,21 @@ foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "b
     }
     try
     {
-        bool confirmed = await Tftp.Transfer(file, new byte[fault == "empty" ? 512 : 513], buffer, Send, Receive, cancel.Token);
+        if (fault == "first") Check(lease.Request(Rrq(Images.First)) == Images.First, "request launcher before transfer");
+        bool confirmed = await Tftp.Transfer(new byte[fault == "empty" ? 512 : 513], buffer, Send, Receive, cancel.Token);
+        if (fault == "first")
+        {
+            Check(!confirmed && attempts == 6 &&
+                lease.Request(Rrq(Images.First)) == null && lease.Request(Rrq(Images.Second)[..^1]) == null &&
+                lease.Request(Rrq(Images.Second)) == Images.Second && lease.Request(Rrq(Images.Second)) == null,
+                "lost first final ACK: require one valid second RRQ");
+            continue;
+        }
         Check(confirmed ? (fault, attempts) is ("success", 1) or ("retry", 2) or ("stale", 1)
                         : (fault is "last" or "empty") && attempts == 6,
             "final block outcome: " + fault);
     }
-    catch (IOException) when (fault is "first" or "middle" or "error" or "bad")
+    catch (IOException) when (fault is "middle" or "error" or "bad")
     {
         Check(attempts == (fault == "error" ? 1 : 6), "transfer stopped: " + fault);
     }
@@ -176,7 +184,7 @@ Reject(() => Layout.Parse(json.Replace("\"number\":26,", "\"number\":25,")), "du
 Reject(() => Layout.Parse("{\"partitions\":[]," + json[1..]), "duplicate partition list");
 Reject(() => Layout.Parse(json.Replace("\"block_size\":512", "\"block_size\":4096")), "wrong block size");
 Reject(() => Layout.Parse(json.Replace("\"size\":4194304", "\"size\":0")), "wrong boot size");
-const string profileJson = """{"sbe_api":4,"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
+const string profileJson = """{"sbe_api":4,"backup_active":0,"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
 Check(!Recovery.CheckProfile(profileJson).Paired, "older recovery is backup only");
 string about = profileJson[..^1] + ",\"boot_ready\":1,\"boot_sha256\":\"" + BootPins.SecondSha + "\"}";
 Check(Recovery.CheckProfile(about) == new Recovery.Device(false, true, true), "paired mainline");

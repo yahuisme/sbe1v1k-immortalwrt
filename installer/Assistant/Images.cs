@@ -104,11 +104,12 @@ internal static class Images
             for (int i = 0; i < 512; i++) if (i < 148 || i >= 156) sum += header[i];
             int size = Octal(header.Slice(124, 12));
             byte[] path = Encoding.ASCII.GetBytes("sysupgrade-askey_sbe1v1k/" + name);
-            // The POSIX prefix overlaps GNU atime/ctime. Neither format may redirect a member.
+            // Recovery checks prefix[0] even where a GNU header stores atime.
             bool gnu = header.Slice(257, 8).SequenceEqual("ustar  \0"u8);
             if (!header.StartsWith(path) || header[path.Length..100].ContainsAnyExcept((byte)0) ||
                 (!gnu && (!header.Slice(257, 6).SequenceEqual("ustar\0"u8) || !header.Slice(263, 2).SequenceEqual("00"u8))) ||
-                header[(gnu ? 369 : 345)..500].ContainsAnyExcept((byte)0) || sum != Octal(header.Slice(148, 8)) ||
+                header[345] != 0 || header[(gnu ? 369 : 345)..500].ContainsAnyExcept((byte)0) ||
+                sum != Octal(header.Slice(148, 8)) ||
                 (name == "" ? header[156] != '5' : header[156] is not (0 or 48)) ||
                 size < min || size > max || size > bytes.Length - offset)
                 throw new InvalidDataException("sysupgrade tar 结构或容量不符：" + name);

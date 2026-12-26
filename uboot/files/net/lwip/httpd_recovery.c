@@ -356,6 +356,7 @@ static char boot_sha256[SHA256_SUM_LEN * 2 + 1];
 static bool web_update_ready;
 static u8 *update_fit;
 static char update_sha256[sizeof(boot_sha256)];
+static char update_id[17];
 
 struct recovery_led_ctrl {
 	struct udevice *mdio_dev;
@@ -2537,6 +2538,20 @@ static int recovery_write_sbe1v1k_gpt(const struct recovery_sbe1v1k_layout_desc 
 		ret = -ENOMEM;
 		goto out;
 	}
+	/* Large boots P28. Before publishing a map that boots P25 again,
+	 * retire its stale FIT header; P27 does not yet contain a rootfs. */
+	if (!large) {
+		ret = -EIO;
+		storage_touched = true;
+		memset(verify, 0, 512);
+		if (blk_dwrite(desc, RECOVERY_SBE1V1K_HLOS_START, 1, verify) != 1)
+			goto out;
+		blkcache_invalidate(desc->uclass_id, desc->devnum);
+		memset(verify + 512, 0xff, 512);
+		if (blk_dread(desc, RECOVERY_SBE1V1K_HLOS_START, 1, verify + 512) != 1 ||
+		    memcmp(verify, verify + 512, 512))
+			goto out;
+	}
 	/* Native writer computes both CRCs and leaves the backup header in memory. */
 	header->header_crc32 = 0;
 	storage_touched = true;
@@ -3945,7 +3960,7 @@ static int recovery_http_json(struct fs_file *file, char *page,
 static int recovery_open_status(struct fs_file *file)
 {
 	static char page[640];
-	char json[384];
+	char json[448];
 	int json_len;
 
 	json_len = snprintf(json, sizeof(json),
@@ -3953,7 +3968,7 @@ static int recovery_open_status(struct fs_file *file)
 			    "\"erase_done\":%u,\"erase_total\":%u,"
 			    "\"write_done\":%u,\"write_total\":%u,"
 			    "\"prepared\":%d,\"ok\":%d,\"error\":%d,\"phase\":%d,"
-			    "\"reboot\":%d,\"update_sha256\":\"%s\"}\n",
+			    "\"reboot\":%d,\"update_sha256\":\"%s\",\"update_id\":\"%s\"}\n",
 			    prog_phase > 0 && prog_phase < 3,
 			    (unsigned int)prog_done, (unsigned int)prog_total,
 			    (unsigned int)prog_erase_done,
@@ -3962,7 +3977,7 @@ static int recovery_open_status(struct fs_file *file)
 			    (unsigned int)prog_write_total,
 			    recovery_stream.prepared,
 			    prog_phase == 3, prog_phase < 0, prog_phase,
-			    prog_reboot, update_sha256);
+			    prog_reboot, update_sha256, update_id);
 	if (json_len < 0 || (size_t)json_len >= sizeof(json))
 		return 0;
 
@@ -3987,12 +4002,12 @@ static int recovery_open_about(struct fs_file *file)
 	json_len = snprintf(json, sizeof(json),
 			    "{\"sbe_api\":4,\"boot_ready\":%d,\"boot_sha256\":\"%s\",\"u_boot\":\"%s\","
 			    "\"layout\":\"%s\",\"kernel_pad\":%lu,\"firmware_max\":%lu,"
-			    "\"rootarg\":\"%s\",\"uboot_part\":\"%s\",\"firmware_locked\":%d,\"web_update\":%d}\n",
+			    "\"rootarg\":\"%s\",\"uboot_part\":\"%s\",\"firmware_locked\":%d,\"backup_active\":%u,\"web_update\":%d}\n",
 			    boot_ready, boot_sha256, version, layout_name,
 			    layout ? (ulong)layout->kernel_pad : 0UL,
 			    layout ? recovery_firmware_limit(layout->id) : 0UL,
 			    layout ? layout->rootarg : "", layout ? layout->uboot_part : "",
-			    !layout || prog_phase == -1,
+			    !layout || prog_phase == -1, recovery_backup_active,
 			    boot_ready && web_update_ready && !boot_sha256[0] && prog_phase != -1);
 	if (json_len < 0 || (size_t)json_len >= sizeof(json))
 		return 0;
@@ -4235,7 +4250,8 @@ static void recovery_free_update(void)
 static bool recovery_begin_update(const char *query, size_t size)
 {
 	const char *prefix;
-	const char *digest;
+	const char *digest, *id;
+	const size_t len = sizeof(update_sha256) - 1;
 	size_t i;
 
 	if (!boot_ready || !web_update_ready || boot_sha256[0] ||
@@ -4251,16 +4267,23 @@ static bool recovery_begin_update(const char *query, size_t size)
 	if (strncmp(query, prefix, strlen(prefix)))
 		return false;
 	digest = query + strlen(prefix);
-	if (strlen(digest) != sizeof(update_sha256) - 1)
+	if (strlen(digest) != len + 4 + sizeof(update_id) - 1 ||
+	    memcmp(digest + len, "&id=", 4))
 		return false;
-	for (i = 0; digest[i]; i++)
+	id = digest + len + 4;
+	for (i = 0; i < len; i++)
 		if (!strchr("0123456789abcdef", digest[i]))
+			return false;
+	for (i = 0; id[i]; i++)
+		if (!strchr("0123456789abcdef", id[i]))
 			return false;
 
 	update_fit = memalign(ARCH_DMA_MINALIGN, size);
 	if (!update_fit)
 		return false;
-	memcpy(update_sha256, digest, sizeof(update_sha256));
+	memcpy(update_sha256, digest, len);
+	update_sha256[len] = '\0';
+	memcpy(update_id, id, sizeof(update_id));
 	return true;
 }
 
@@ -4347,7 +4370,7 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 		prog_reboot = 0;
 	}
 	if (!update_fit)
-		update_sha256[0] = '\0';
+		update_sha256[0] = update_id[0] = '\0';
 	upload_done = 0;
 	recv_off = 0;
 	recv_total = content_len;
@@ -4469,6 +4492,15 @@ static int recovery_update_boot(struct recovery_status_led_ctrl *status_leds)
 	return recovery_install_chainloader_fit(layout, status_leds, update_fit, recv_total);
 }
 
+/* Re-probe after releasing staging memory, never after a possible write. */
+static void recovery_fail_staged(void)
+{
+	recovery_mmc_stream_reset();
+	if (!storage_touched)
+		boot_ready = recovery_boot_ready();
+	recovery_fail();
+}
+
 static int flash_image(struct recovery_status_led_ctrl *status_leds)
 {
 	int ret;
@@ -4486,11 +4518,7 @@ static int flash_image(struct recovery_status_led_ctrl *status_leds)
 			ret = -EIO;
 	}
 	if (ret) {
-		recovery_mmc_stream_reset();
-		/* Re-probe the installed loader after releasing staging memory. */
-		if (!storage_touched)
-			boot_ready = recovery_boot_ready();
-		recovery_fail();
+		recovery_fail_staged();
 	} else {
 		prog_phase = 3;
 	}
@@ -4543,7 +4571,7 @@ int run_http_recovery(void)
 	memset(&dhcp, 0, sizeof(dhcp));
 	/* /about polls every second: probe once, recheck at destructive boundaries. */
 	boot_sha256[0] = '\0';
-	update_sha256[0] = '\0';
+	update_sha256[0] = update_id[0] = '\0';
 	boot_ready = false;
 	if (recovery_board_is_sbe1v1k() && recovery_backend_is_mmc() &&
 	    !recovery_detect_sbe1v1k_layout() &&
@@ -4646,14 +4674,15 @@ int run_http_recovery(void)
 				recovery_fit_digest(recovery_stream.data, recovery_stream.total_expected,
 						    recovery_stream.digest);
 				recovery_stream.verifying = false;
+				recovery_stream.prepared_at = get_timer(0);
 				prog_phase = 5;
 				continue;
 			}
-			recovery_mmc_stream_reset();
 			if (rc) {
-				recovery_fail();
+				recovery_fail_staged();
 				printf("Firmware validation or write failed: %d\n", rc);
 			} else {
+				recovery_mmc_stream_reset();
 				prog_phase = 3;
 				prog_reboot = 1;
 				sys_timeout(REBOOT_DELAY_MS, reboot_delay_cb, NULL);
@@ -4665,8 +4694,7 @@ int run_http_recovery(void)
 			rc = recovery_mmc_stream_prepare(prepare_size);
 			prepare_request = 0;
 			if (rc) {
-				recovery_mmc_stream_reset();
-				recovery_fail();
+				recovery_fail_staged();
 				printf("Firmware upload preparation failed: %d\n",
 				       rc);
 			} else {
@@ -4685,7 +4713,8 @@ int run_http_recovery(void)
 		}
 		if (reboot_request)
 			do_reset(NULL, 0, 0, NULL);
-		if (recovery_stream.prepared && !storage_touched && !recovery_storage_busy() &&
+		if ((recovery_stream.prepared || prog_phase == 5) &&
+		    !storage_touched && !recovery_storage_busy() &&
 		    get_timer(recovery_stream.prepared_at) >= RECOVERY_PREPARE_TIMEOUT_MS) {
 			recovery_mmc_stream_reset();
 			recovery_fail();

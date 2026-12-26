@@ -7,8 +7,6 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is ["--adapter-lease", ..])
-            return AdapterLease.Run(args).GetAwaiter().GetResult();
         // Smoke-test the published WPF app and its adjacent boot files without starting services.
         if (args is ["--check-bundle"])
         {
@@ -20,7 +18,7 @@ internal static class Program
                 {
                     try
                     {
-                        var window = new Wizard((link, _) => link.Index == 0 ? "无效网卡" : null);
+                        var window = new Wizard((link, down) => (link.Index == 0 ? "无效网卡" : null, down && link.Index == 3));
                         await window.CheckPresentation();
                         window.Close();
                         app.Shutdown(0);

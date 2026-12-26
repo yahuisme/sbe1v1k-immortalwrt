@@ -13,7 +13,7 @@ internal sealed class Dhcp
     // Called only for datagrams from the leased address on the selected interface.
     public string? Request(ReadOnlySpan<byte> packet)
     {
-        // BootAsync reads again only after a successful transfer. Ignore queued duplicate RRQs.
+        // After the last DATA, only the expected next request may advance the handoff.
         if (!Ready || nextFile == null || Tftp.ReadRequest(packet) != nextFile) return null;
         string file = nextFile;
         nextFile = file == Images.First ? Images.Second : null;

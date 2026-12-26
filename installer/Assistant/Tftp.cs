@@ -32,7 +32,7 @@ internal static class Tftp
         data.Length == 4 && data[0] == 0 && data[1] == 4 && BinaryPrimitives.ReadUInt16BigEndian(data[2..]) == block;
 
     // A send owns one deadline. Repeated ACKs must neither resend DATA nor extend the wait.
-    internal static async Task<bool> Transfer(string file, byte[] image, byte[] buffer,
+    internal static async Task<bool> Transfer(byte[] image, byte[] buffer,
         Func<byte[], CancellationToken, ValueTask<int>> send,
         Func<CancellationToken, ValueTask<int?>> receive, CancellationToken token)
     {
@@ -45,7 +45,8 @@ internal static class Tftp
                 token.ThrowIfCancellationRequested();
                 if (attempt == 6)
                 {
-                    if (file == Images.Second && last && onlyTimeouts) return false;
+                    // A missing final ACK is not success. Require the next RRQ or the paired page.
+                    if (last && onlyTimeouts) return false;
                     throw new IOException($"TFTP 第 {block} 块未收到确认。请检查直连和入站规则。");
                 }
                 if (await send(data, token) != data.Length) throw new IOException("TFTP 数据块发送不完整。");
@@ -126,11 +127,12 @@ internal static class Tftp
             prompt(file == Images.First ? Cue.FirstImage : Cue.SecondImage);
             using var transfer = link.Udp(0);
             transfer.Connect(client); // fixed client address and TID
-            bool confirmed = await Transfer(file, file == Images.First ? first : second, buffer,
+            bool confirmed = await Transfer(file == Images.First ? first : second, buffer,
                 (data, ct) => transfer.SendAsync(data.AsMemory(), SocketFlags.None, ct),
                 async ct => await transfer.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, ct), token);
             token.ThrowIfCancellationRequested();
-            log(file + (confirmed ? " 已收到末块确认" : " 末块确认超时，仅尝试只读识别恢复页。"));
+            log(file + (confirmed ? " 已收到末块确认" : file == Images.First
+                ? " 末块确认超时，等待设备请求第二份引导文件。" : " 末块确认超时，仅尝试只读识别恢复页。"));
             if (file == Images.Second) return;
         }
     }

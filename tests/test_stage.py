@@ -328,6 +328,34 @@ class PublishTests(unittest.TestCase):
         ready = src.split('static bool recovery_boot_ready(void)\n{', 1)[1].split('\n}', 1)[0]
         self.assertIn('recovery_validate_chainloader_fit(fit, size)', ready)
 
+    def test_reverse_kernel_guard(self):
+        src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        gpt = src.split('static int recovery_write_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
+        self.assertIn('if (!large) {', gpt)
+        guard = gpt.split('if (!large) {')[1].split('\n\t}')[0]
+        order = ['storage_touched = true;', 'memset(verify, 0, 512)',
+                 'blk_dwrite(desc, RECOVERY_SBE1V1K_HLOS_START, 1, verify) != 1',
+                 'blkcache_invalidate(', 'blk_dread(desc, RECOVERY_SBE1V1K_HLOS_START, 1, verify + 512) != 1',
+                 'memcmp(verify, verify + 512, 512)']
+        self.assertEqual(guard.count('goto out;'), 2)
+        self.assertLess(guard.index('goto out;'), guard.index('blkcache_invalidate('))
+        self.assertTrue(guard.rstrip().endswith('goto out;'))
+        for token in order:
+            self.assertIn(token, guard)
+        self.assertEqual(sorted(order, key=guard.index), order)
+        self.assertLess(gpt.index('recovery_read_sbe1v1k_map('), gpt.index(guard))
+        self.assertLess(gpt.index(guard), gpt.index('write_gpt_table('))
+        self.assertIn('第 25 分区', Path('installer/Assistant/Wizard.Install.cs').read_text())
+        self.assertIn('第 25 分区', Path(GUIDE).read_text())
+
+    def test_reprobe_after_firmware_failure(self):
+        src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        cleanup = src.split('static void recovery_fail_staged(void)')[-1].split('\n}')[0]
+        self.assertRegex(cleanup, r'recovery_mmc_stream_reset\(\);\s+if \(!storage_touched\)\s+'
+                         r'boot_ready = recovery_boot_ready\(\);\s+recovery_fail\(\);')
+        for message in ('Firmware validation or write failed', 'Firmware upload preparation failed'):
+            self.assertIn('recovery_fail_staged();', src.split(message)[0][-80:])
+
     def test_reinstall_contract(self):
         _, nodes = self.wizard_nodes()
         self.assertEqual(nodes['KeepBoot'].get('GroupName'), nodes['Expanded'].get('GroupName'))
@@ -442,9 +470,11 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn('erase', prepare)
         self.assertIn('recovery_stream.prepared_at = get_timer(0);', prepare)
         loop = source.split('int run_http_recovery(void)', 1)[1]
-        self.assertRegex(loop, r'if \(recovery_stream.prepared && !storage_touched && !recovery_storage_busy\(\) &&\s+'
+        self.assertRegex(loop, r'if \(\(recovery_stream.prepared \|\| prog_phase == 5\) &&\s+'
+                        r'!storage_touched && !recovery_storage_busy\(\) &&\s+'
                         r'get_timer\(recovery_stream.prepared_at\) >= RECOVERY_PREPARE_TIMEOUT_MS\) \{\s+'
                         r'recovery_mmc_stream_reset\(\);\s+recovery_fail\(\);')
+        self.assertRegex(loop, r'recovery_stream.prepared_at = get_timer\(0\);\s+prog_phase = 5;')
         migration = source.split('recovery_change_sbe1v1k_profile(', 1)[1].split('\n}', 1)[0]
         self.assertLess(migration.index('!recovery_stream.validated'), migration.index('recovery_write_sbe1v1k_gpt('))
         client = Path('installer/Assistant/Install.cs').read_text().split('        report(Phase.Check);')[1]
@@ -561,13 +591,14 @@ class PublishTests(unittest.TestCase):
         self.assertIn('恢复原网络设置', wizard)
         self.assertIn('Recovery.CheckFolder(', wizard.split('void PickBackup(')[1].split('void Present(')[0])
         stop = wizard.split('bool RequestStop()')[1].split('void Finish(')[0]
-        self.assertIn('if (installing || changingAddress) return false;', stop)
+        self.assertIn('if (installing) return false;', stop)
         self.assertIn('if (attempted && !ConfirmReboot()) return false;', stop)
         install = Path('installer/Assistant/Wizard.Install.cs').read_text()
         confirm = install.split('bool ConfirmReboot()')[1]
         self.assertIn('writeRequestConfirmed |= phase == Recovery.Phase.AwaitWrite;', install)
         self.assertIn('if (!writeRequestConfirmed)', confirm)
-        self.assertIn('leaveNetwork = true;', confirm)
+        self.assertIn('勿改网', confirm)
+        self.assertIn('手动', confirm)
         self.assertIn('退出不代表成功', confirm)
         self.assertEqual(confirm.count('MessageBoxResult.No'), 2)
         for text in (confirm, guide.split('**写入报错或状态不明？**')[1]):
@@ -575,6 +606,8 @@ class PublishTests(unittest.TestCase):
             self.assertNotIn('未确认上传完成', text)
             self.assertRegex(text, r'(?s)写入结果未确认.*亲眼看到设备自动重启')
         self.assertRegex(install, '勿改网.*重启.*重复提交')
+        setup = wizard.split('void ReturnToSetup(')[1].split('async void Run(')[0]
+        self.assertNotRegex(setup, r'Restore|恢复原网络设置', 'hide unrelated restoration warning during preparation')
         self.assertIn('重新备份', guide)
         self.assertIn('仅备份（已在恢复页）', guide)
         self.assertNotRegex(guide + wizard, '另存|仅结束备份|复制到另一块磁盘')
@@ -600,25 +633,62 @@ class PublishTests(unittest.TestCase):
         self.assertIn('@media(max-width:620px)', page)
         self.assertIn('.workspace{padding:22px 19px 32px}', page)
 
-    def test_one_elevation(self):
-        directory = Path('installer/Assistant')
-        ui = (directory / 'Wizard.Network.cs').read_text()
-        close = (directory / 'Wizard.xaml.cs').read_text()
-        program = (directory / 'Program.cs').read_text()
-        self.assertNotIn('Verb = "runas"', ui)
-        self.assertIn('AdapterLease.Open', ui)
-        self.assertIn('await FinishAddress(lease)', close)
-        self.assertIn('await lease.Finish(!leaveNetwork)', ui)
-        self.assertIn('leaveNetwork = true', (directory / 'Wizard.Install.cs').read_text())
-        self.assertIn('AdapterLease.Run', program)
-        self.assertNotIn('requireAdministrator', (directory / 'Assistant.csproj').read_text())
-        lease = (directory / 'AdapterLease.cs').read_text()
-        self.assertEqual(lease.count('Verb = "runas"'), 1)
-        self.assertIn('GetNamedPipeClientProcessId', lease)
-        self.assertIn('GetNamedPipeServerProcessId', lease)
-        self.assertIn('store=active', lease)
-        self.assertIn('UseShellExecute = false', lease)
-        self.assertIn('一次授权', Path(GUIDE).read_text())
+    def test_adapter_preflight(self):
+        src = Path('installer/Assistant')
+        link = (src / 'Link.cs').read_text()
+        boot = (src / 'Tftp.cs').read_text().split('Task BootAsync(')[1]
+        self.assertFalse('GatewayAddresses.Count' in link, 'counts unrelated Windows gateway records')
+        self.assertIn('GetIpForwardTable', link)
+        self.assertIn('OperationalStatus.Down', link)
+        self.assertIn('DuplicateAddressDetectionState.Preferred', link)
+        # Detect occupied ports before prompting; allow the operator the whole boot window.
+        self.assertLess(boot.index('link.Udp(69)'), boot.index('prompt(Cue.Ready)'))
+        self.assertLess(boot.index('link.Udp(67)'), boot.index('prompt(Cue.Ready)'))
+        self.assertIn('port == 0 ? Boot : IPAddress.Any', link)
+        self.assertLess(boot.index('rx.PacketInformation.Interface != link.Index'), boot.index('session.Reply('))
+        self.assertLess(boot.index('!destination.Equals(Link.Boot) || !client.Address.Equals(Link.Peer)'), boot.index('session.Request('))
+        self.assertIn('await link.WaitReady(token)', boot.split('session.Reply(')[1].split('dhcp.SendToAsync(')[0])
+        self.assertIn('link.Check();', boot.split('session.Request(')[1].split('await Transfer(')[0])
+        self.assertIn('link.Check();', (src / 'Recovery.cs').read_text().split('ConnectCallback =')[1])
+
+    def test_tar_prefix_matches_recovery(self):
+        self.assertIn('hdr->prefix[0]', Path('uboot/files/net/lwip/httpd_recovery.c').read_text())
+        self.assertIn('bytes[345]', Path(boot_bundle.PAGE.replace('licenses/', 'uboot/')).read_text())
+        self.assertTrue('header[345] != 0' in Path('installer/Assistant/Images.cs').read_text(),
+                        'GNU prefix can pass PC preflight but fail on device')
+
+    def test_first_final_ack_loss(self):
+        source = Path('installer/Assistant/Tftp.cs').read_text()
+        self.assertIn('if (last && onlyTimeouts) return false;', source)
+        boot = source.split('Task BootAsync(')[1]
+        self.assertIn('if (file == Images.Second) return;', boot.split('await Transfer(')[1])
+        self.assertIn('Tftp.ReadRequest(packet) != nextFile', Path('installer/Assistant/Dhcp.cs').read_text())
+
+    def test_manual_adapter_only(self):
+        src = Path('installer/Assistant')
+        _, nodes = self.wizard_nodes()
+        self.assertFalse('Configure' in nodes, 'automatic adapter button remains')
+        self.assertEqual([b.get('Click') for b in nodes['Connection'].iter() if b.tag.endswith('}Button')],
+                         ['Refresh', 'ContinueSetup'])
+        source = ''.join(p.read_text() for p in src.glob('*.cs'))
+        for retired in ('AdapterLease', '--adapter-lease', 'netsh', 'runas', 'FinishAddress', 'NamedPipe'):
+            self.assertNotIn(retired, source)
+        self.assertNotIn('requireAdministrator', (src / 'Assistant.csproj').read_text())
+        self.assertIn('if (args.Length != 0) return 1;', (src / 'Program.cs').read_text())
+        self.assertIn('new Dhcp()', (src / 'Tftp.cs').read_text())
+        self.assertIn('LinkChecks.Run(Check)', Path('installer/SelfTest/Program.cs').read_text())
+
+    def test_manual_ip_guidance(self):
+        _, nodes = self.wizard_nodes()
+        guide = Path(GUIDE).read_text()
+        self.assertNotIn('临时配置', guide)
+        self.assertIn('手动设置', ''.join(nodes['ManualAddress'].itertext()))
+        self.assertIn('LAN1', ''.join(nodes['Confirmed'].itertext()))
+        # The address card already shows both values. Don't repeat them in the error.
+        self.assertNotIn('255.255.0.0', Path('installer/Assistant/Link.cs').read_text())
+        self.assertIn('手动', ''.join(nodes['Success'].itertext()))
+        self.assertIn('手动恢复', guide)
+        self.assertIn('手动恢复', Path('installer/Assistant/Wizard.xaml.cs').read_text())
 
     def test_hold_until_identified(self):
         ui = Path('installer/Assistant/Wizard.xaml.cs').read_text()
@@ -675,7 +745,7 @@ class PublishTests(unittest.TestCase):
         from scripts.verify_staged import WEB_UBOOT
         guide = Path(GUIDE).read_text().split('<a id="web-uboot"></a>')[1].split('## 常见问题')[0]
         html = Path('uboot/files/lib/lwip/httpd/htdocs/index.html').read_text()
-        for label in (WEB_UBOOT, '选择更新文件', '确认更新', 'Web U-Boot 更新完成', '校验未通过，未写入'):
+        for label in (WEB_UBOOT, '备份当前引导', '选择更新文件', '确认更新', 'Web U-Boot 更新完成', '校验未通过，未写入'):
             self.assertIn(label, guide)
             self.assertIn(label, html)
         server = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()

@@ -275,7 +275,6 @@
       </ComboBox>
       <Button Grid.Column="1" Margin="8,0,0,0" Click="Refresh">刷新</Button>
      </Grid>
-     <Button x:Name="Configure" Click="ConfigureLink" Style="{StaticResource Plain}" Visibility="Collapsed">临时配置此网卡</Button>
      <TextBlock x:Name="NetworkHint" Style="{StaticResource Note}" TextAlignment="Left" FontSize="14"
                 Margin="2,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
      <Border x:Name="ManualAddress" Visibility="Collapsed" Background="{StaticResource Soft}" CornerRadius="14" Padding="16,12" Margin="0,8,0,0">
@@ -295,12 +294,12 @@
          </Viewbox>
         </StackPanel>
        </Grid>
-       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">网关和 DNS 留空。</TextBlock>
+       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">手动设置 IPv4，网关和 DNS 留空。保存后刷新。</TextBlock>
       </StackPanel>
      </Border>
      <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
                IsEnabled="False" Checked="UpdateNext" Unchecked="UpdateNext">
-      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已用专用物理网卡直连，不经交换机，期间不换线。</TextBlock>
+      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已设置静态 IPv4，专用物理网卡直连 LAN1，期间不换线。</TextBlock>
      </CheckBox>
      <Button x:Name="Next" Style="{StaticResource Primary}" Click="ContinueSetup" IsEnabled="False">继续</Button>
     </StackPanel>
@@ -330,7 +329,7 @@
      </Border>
      <TextBlock Style="{StaticResource Note}">备份仅供本机使用，请勿公开。</TextBlock>
      <CheckBox x:Name="BackupOnly" Margin="0,16,0,0" HorizontalAlignment="Center">仅备份，不刷入固件</CheckBox>
-     <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0">请先断电，按提示通电。</TextBlock>
+     <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0"/>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
      <Button x:Name="ChooseImage" Visibility="Collapsed" Style="{StaticResource Plain}" Click="Run" IsEnabled="False">选择其他固件…</Button>
      <Button x:Name="Resume" Click="Run" Style="{StaticResource Plain}" Visibility="Collapsed" IsEnabled="False">仅备份（已在恢复页）</Button>
@@ -381,7 +380,7 @@
        <TextBlock Foreground="{StaticResource Muted}">首次登录</TextBlock>
       </Expander.Header>
       <StackPanel Margin="0,8,0,0">
-       <TextBlock TextWrapping="Wrap">退出后，确认网卡自动获取 IP 和 DNS。</TextBlock>
+       <TextBlock TextWrapping="Wrap">退出后，手动将有线网卡改为自动获取 IP 和 DNS。</TextBlock>
        <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号以固件发布说明为准。</TextBlock>
        <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">核对型号和版本，设置管理员密码并修改 Wi-Fi 密码。</TextBlock>
       </StackPanel>

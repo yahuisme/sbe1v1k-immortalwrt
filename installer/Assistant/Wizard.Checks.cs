@@ -57,12 +57,15 @@ public partial class Wizard
         if (Confirmed.IsEnabled || Next.IsEnabled || NetworkHint.Visibility != Visibility.Visible ||
             ManualAddress.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Unknown adapter accepted");
-        Adapters.SelectedIndex = 1;
+        ListAdapters([invalid, valid with { Index = 3 }]);
+        if (Next.IsEnabled || !Confirmed.IsEnabled || !NetworkHint.Text.Contains("通电后") ||
+            ManualAddress.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Pending address bypassed confirmation or lost cue");
         Confirmed.IsChecked = true;
         if (!Next.IsEnabled) throw new InvalidOperationException("Missing next action");
         Adapters.SelectedIndex = -1;
         if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Changed adapter");
-        Adapters.SelectedIndex = 1;
+        ListAdapters([invalid, valid]);
         Confirmed.IsChecked = true;
         ChooseDestination();
         CheckSteps(2);
@@ -114,7 +117,7 @@ public partial class Wizard
             !BackupMode || BackupOnly.Visibility != Visibility.Collapsed || !BootHint.Text.Contains("保持供电") ||
             Resume.Visibility != Visibility.Visible || !Equals(Resume.Content, "重新备份") ||
             !Resume.IsEnabled || Resume.Style != FindResource("Primary") || Start.Visibility != Visibility.Collapsed ||
-            !Notice.Text.Contains("重新备份") || !Notice.Text.Contains(Restore))
+            !Notice.Text.Contains("重新备份") || Notice.Text.Contains("恢复原网络设置"))
             throw new InvalidOperationException("Missing backup retry or network instructions");
         GoBack(Back, new RoutedEventArgs());
         CheckSteps(1, true);
@@ -140,7 +143,8 @@ public partial class Wizard
         NetworkResult(null);
         Confirmed.IsChecked = true;
         ReturnToSetup(invalid, "下载失败", true, true);
-        if (Connection.Visibility != Visibility.Visible || Confirmed.IsChecked == true || Next.IsEnabled || Confirmed.IsEnabled)
+        if (Connection.Visibility != Visibility.Visible || Confirmed.IsChecked == true || Next.IsEnabled || Confirmed.IsEnabled ||
+            Notice.Text.Contains("重新备份"))
             throw new InvalidOperationException("Isolation not rechecked");
         Adapters.SelectedIndex = 1;
         ReturnToSetup(valid, "不兼容，已停止。", false, false);
@@ -203,7 +207,7 @@ public partial class Wizard
                 throw new InvalidOperationException("Wrong GPT impact");
             Standard.IsChecked = true;
             if (Selection != Recovery.Plan.Mainline || Impact.Text.Contains("重建") != large ||
-                Impact.Text.Contains("不恢复原厂") != large || !Impact.Text.Contains("40"))
+                Impact.Text.Contains("第 25 分区") != large || Impact.Text.Contains("不恢复原厂") != large || !Impact.Text.Contains("40"))
                 throw new InvalidOperationException("Wrong mainline target or reverse warning");
             firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Large } };
             UpdateImpact();
@@ -279,15 +283,15 @@ public partial class Wizard
             await pendingWrite;
             CheckSteps(4);
             if (attempted != unknown || writeRequestConfirmed != (!refused && last == Recovery.Phase.AwaitWrite) ||
-                Cue.Text.Contains("退出核对版本") != writeRequestConfirmed || leaveNetwork ||
+                Cue.Text.Contains("退出核对版本") != writeRequestConfirmed ||
                 Cue.Text.Contains("未确认最终写入请求") != (unknown && !writeRequestConfirmed) ||
                 !Equals(Stop.Content, unknown ? "退出说明" : "退出助手"))
                 throw new InvalidOperationException("Unexpected exit or reboot guidance after failure");
             if (completed || installing || firmware != null || !Stop.IsEnabled || InstallOptions.Visibility != Visibility.Collapsed ||
                 Status.Text != (unknown ? "写入结果未确认" : refused ? "设备已拒绝，未写入" : "尚未发起写入"))
                 throw new InvalidOperationException("Failure presented as success or retry");
-            if (!unknown && (!RequestStop() || !automatic.IsCompletedSuccessfully || leaveNetwork))
-                throw new InvalidOperationException("Safe exit must allow DHCP restoration");
+            if (!unknown && (!RequestStop() || !automatic.IsCompletedSuccessfully))
+                throw new InvalidOperationException("Safe exit did not complete");
             done = null;
             BeginSession(false);
             firmware = sample;

@@ -110,6 +110,14 @@ internal static class InstallChecks
             """{"supported_devices":"askey,sbe1v1k"}""", """{"supported_devices":[],"supported_devices":["askey,sbe1v1k"]}""" })
             Reject(() => Images.Inspect(Archive(metadata: bad)), "metadata " + bad);
         // Recompute CRC so the parser itself must reject the damaged tar / files.
+        static byte[] Gnu(byte prefix) => Archive(alter: bytes =>
+        {
+            "ustar  \0"u8.CopyTo(bytes.AsSpan(257));
+            bytes[345] = prefix;
+            SetDirectoryChecksum(bytes);
+        });
+        check(Images.Inspect(Gnu(0)).Layout == Images.Mark.Dual, "GNU without prefix");
+        Reject(() => Images.Inspect(Gnu((byte)'0')), "GNU prefix rejected by recovery");
         Reject(() => Images.Inspect(Archive(alter: bytes =>
         {
             bytes.AsSpan(124, 12).Clear();
@@ -308,6 +316,7 @@ internal static class InstallChecks
                 erase_total = Step == 3 && fault == "badBootRefusal" ? erase - 1 : erase,
                 error = phase < 0 && fault is not ("validation" or "missingError") ? 1 : 0,
                 in_progress = phase is 1 or 2 ? 1 : 0,
+                update_id = "",
                 update_sha256 = (Step == 0 && fault == "webIdle" || Step == 3 && fault == "webBoot" ||
                     Step == 4 && fault == "webWrite") ? new string('a', 64) : "",
                 prepared = phase == 4 ? 1 : 0, ok = phase == 3 ? 1 : 0, reboot = Step == 4 && phase == 3 && fault != "stale" ? 1 : 0,
