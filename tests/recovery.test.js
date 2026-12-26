@@ -870,11 +870,14 @@ async function main() {
   assert.equal(q.posts.length, 1, 'do not repeat a failed operation');
 
   for (const change of [{layout: 'large'}, {layout: 'qwrt', qwrt_unlocked: 1}, {layout: 'factory'},
+    ...['tail','gap','compact'].map(factory_source => ({layout: 'factory', factory_source, boot_ready: 0,
+      firmware_locked: 1, kernel_pad: 0, firmware_max: 0, rootarg: '', uboot_part: ''})),
     {layout: 'unknown'}, {firmware_locked: 1}, {firmware_locked: undefined}, {kernel_pad: 32 * MiB},
     {rootarg: ''}, {uboot_part: '0#chainloader'}, {firmware_max: 1}]) {
     const r = await page(change);
     await r.select(image());
     r.get('upload-button').emit('click');
+    if (change.factory_source) assert.match(r.get('device-layout').textContent, /助手完整安装/);
     assert.equal(r.get('upload-button').disabled, true, JSON.stringify(change));
     assert.equal(r.posts.length, 0);
   }

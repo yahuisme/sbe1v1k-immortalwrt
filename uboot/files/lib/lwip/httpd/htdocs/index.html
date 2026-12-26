@@ -773,6 +773,7 @@ function configureActiveLayout(data){
     Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
   if(valid&&partitionsLoaded&&partitionLayout!==data.layout)partitionMismatch=true;
   lockReason=!data?"无法读取设备信息，请停止操作。":
+    data.layout==="factory"&&["tail","gap","compact"].includes(data.factory_source)?"原厂布局需由刷机助手完整安装，网页写入已锁定。":
     !valid?(data.layout==="factory"||data.layout==="unknown"?"未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。":"设备布局不受支持，请停止操作。"):
     data.firmware_locked!==0?"设备写入锁未解除，请停止操作。":
     (!partitionsLoaded||partitionMismatch)?"无法核实设备分区表，请停止操作。":"";

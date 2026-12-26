@@ -40,13 +40,16 @@ internal sealed class Layout
     }
     static InvalidDataException Bad(string what) => new("备份核对失败：" + what);
 
-    public static Layout Parse(string json, bool full = false, bool large = false)
+    public static Layout Parse(string json, bool full = false, bool large = false, string factory = "")
     {
         using var doc = JsonDocument.Parse(json);
         Recovery.RequireUniqueFields(doc.RootElement);
         var rows = doc.RootElement.GetProperty("partitions");
         var map = large ? Large : Mainline;
-        if (rows.GetArrayLength() != map.Length + 2) throw Bad("分区数量不符");
+        if (factory is not ("" or "tail" or "gap" or "compact") || (large && factory != ""))
+            throw Bad("原厂迁移状态不符");
+        bool missing = factory is "gap" or "compact";
+        if (rows.GetArrayLength() != map.Length + 2 - (missing ? 1 : 0)) throw Bad("分区数量不符");
         var files = new List<BackupImage>();
         long next = 34;
         for (int i = 0; i < rows.GetArrayLength(); i++)
@@ -62,7 +65,10 @@ internal sealed class Layout
             string? id = row.GetProperty("id").GetString();
             string? name = row.GetProperty("name").GetString();
             // Never use a device-provided URL or filename as a download target.
-            string route = i < 2 ? $"/backup/boot{i}.bin" : $"/backup/partition-{i - 1}.bin";
+            // A gap keeps physical GPT numbering; compact omits the empty entry.
+            int number = i - 1 + (missing && i >= 27 ? 1 : 0);
+            int actual = number - (factory == "compact" && number >= 27 ? 1 : 0);
+            string route = i < 2 ? $"/backup/boot{i}.bin" : $"/backup/partition-{actual}.bin";
             if (row.GetProperty("path").GetString() != route) throw Bad("分区下载地址不符");
             if (i < 2)
             {
@@ -72,15 +78,15 @@ internal sealed class Layout
                 files.Add(new(route, $"emmc-boot{i}.img", size));
                 continue;
             }
-            int number = i - 1;
-            var expected = map[i - 2];
-            if (kind != "gpt" || id != $"partition-{number}" || row.GetProperty("number").GetInt32() != number ||
+            if (missing && number == 27) next += Mainline[25].Blocks;
+            var expected = map[number - 1];
+            if (kind != "gpt" || id != $"partition-{actual}" || row.GetProperty("number").GetInt32() != actual ||
                 name != expected.Name || start != next || (expected.Blocks != 0 && expected.Blocks != blocks))
-                throw Bad($"p{number:00} 与目标布局不符，停止安装");
-            if (next + blocks > 16777216 - 33 || (large && number == 30 && blocks < 1048576))
+                throw Bad($"p{actual:00} 与预期布局不符，停止安装");
+            if (next + blocks > 16777216 - (factory != "" && number == 43 ? 0 : 33) || (large && number == 30 && blocks < 1048576))
                 throw Bad("分区容量超出支持范围");
             if (full || number <= 26 || number == (large ? 27 : 40))
-                files.Add(new(route, $"p{number:00}-{expected.Name.Replace(':', '_')}.img", size));
+                files.Add(new(route, $"p{actual:00}-{expected.Name.Replace(':', '_')}.img", size));
             next += blocks;
         }
         return new Layout(files, next);

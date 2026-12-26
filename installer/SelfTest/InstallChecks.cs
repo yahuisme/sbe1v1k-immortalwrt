@@ -147,6 +147,36 @@ internal static class InstallChecks
     public static string Large(string about) => about.Replace("mainline","large").Replace("7340032","33554432")
         .Replace("135266304", "1073741824").Replace("/dev/mmcblk0p27","PARTLABEL=rootfs").Replace("0#rsvd_2","0#chainloader");
 
+    public static string Factory(string variant) => System.Text.Json.JsonSerializer.Serialize(new {
+        sbe_api = 4, backup_active = 0, boot_ready = 0, boot_sha256 = BootPins.SecondSha,
+        u_boot = "U-Boot test", layout = "factory", factory_source = variant, kernel_pad = 0,
+        firmware_max = 0, rootarg = "", uboot_part = "", firmware_locked = 1, web_update = 0
+    });
+
+    public static async Task FactoryInstall(Recovery.Backup saved, string factoryMap, string map, string largeMap,
+        string about, Action<bool, string> check)
+    {
+        var bytes = Archive();
+        var package = new Images.Package(bytes, Images.Inspect(bytes));
+        foreach (var plan in Enum.GetValues<Recovery.Plan>())
+        foreach (bool stale in new[] { false, true })
+        {
+            var fake = new Protocol(false, plan == Recovery.Plan.Large, false, "", map, largeMap, about,
+                bytes, () => { }, saved.Device.Factory, factoryMap, stale);
+            using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
+            bool success = false;
+            try
+            {
+                await Recovery.Install(client, saved, package, plan, _ => { }, CancellationToken.None);
+                success = true;
+            }
+            catch (InvalidDataException) when (stale || plan == Recovery.Plan.SystemOnly) { }
+            bool keep = plan == Recovery.Plan.SystemOnly;
+            check(success == (!keep && !stale) && fake.Posts == (keep ? 0 : stale ? 3 : 4),
+                $"factory {saved.Device.Factory} {plan} stale={stale}");
+        }
+    }
+
     public static async Task Run(Recovery.Backup saved, string map, string largeMap, string about, Action<bool, string> check)
     {
         if (!saved.Device.Large) CheckArchive(check);
@@ -234,7 +264,7 @@ internal static class InstallChecks
     }
 
     sealed class Protocol(bool fromLarge, bool large, bool keep, string fault, string map, string largeMap, string about,
-        byte[] file, Action cancel) : HttpMessageHandler
+        byte[] file, Action cancel, string factory = "", string factoryMap = "", bool stale = false) : HttpMessageHandler
     {
         int Step => keep && Posts == 2 ? 4 : Posts;
         public int Posts { get; private set; }
@@ -246,7 +276,7 @@ internal static class InstallChecks
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             string path = req.RequestUri!.PathAndQuery;
-            string origin = fromLarge ? "large" : "mainline";
+            string origin = factory != "" ? "factory" : fromLarge ? "large" : "mainline";
             string layout = large ? "large" : "mainline";
             string suffix = $"?format=tar&profile={layout}&board=askey_sbe1v1k";
             static HttpResponseMessage Text(string s) => new(HttpStatusCode.OK) { Content = new StringContent(s) };
@@ -283,6 +313,11 @@ internal static class InstallChecks
                 });
             bool interruptArt = fault == "transient" && path == "/backup/partition-20.bin" && Step == (keep ? 0 : 3) && !ArtInterrupted;
             if (!interruptArt && path != "/status" && !identityReads.Add((Step, path))) throw new Exception("repeated identity check: " + path);
+            if (factory != "" && (Step == 0 || stale))
+            {
+                if (path == "/about") return Text(Factory(factory));
+                if (path == "/partitions") return Text(factoryMap);
+            }
             bool liveLarge = Step == 0 || fault == "staleLayout" ? fromLarge : large;
             if (path == "/partitions")
             {

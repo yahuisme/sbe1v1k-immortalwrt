@@ -73,22 +73,22 @@ internal static partial class Recovery
         byte[] image = package.Bytes;
         bool keep = plan == Plan.SystemOnly;
         bool large = TargetLarge(plan, source);
-        if (!source.Paired || (keep && !source.Ready) || (!large && !saved.CanMainline))
+        if (!source.Paired || (keep && (!source.Ready || source.Factory != "")) || (!large && !saved.CanMainline))
             throw new InvalidDataException("当前引导或分区布局不支持此操作。");
         string target = large ? "large" : "mainline";
         string suffix = "?format=tar&profile=" + target + "&board=askey_sbe1v1k";
         async Task Identify(bool migrated)
         {
             // Before conversion /about describes the source, not the target partitions.
-            int required = migrated || source.Large == large ? image.Length : 0;
+            int required = migrated || (source.Factory == "" && source.Large == large) ? image.Length : 0;
             var device = CheckProfile(await InstallRead(ct => Read(client, "/about", ct, install: true), token), required);
             if (device != (migrated ? new Device(large, true, true) : source))
                 throw new InvalidDataException("引导或布局与预期不符。");
             string json = await InstallRead(ct => Read(client, "/partitions", ct, install: true), token);
-            var live = Layout.Parse(json, large: device.Large);
+            var live = Layout.Parse(json, large: device.Large, factory: device.Factory);
             string Expected(string name) => saved.Manifest.Single(row => row.FileName == name).Digest;
             if (!large && !live.CanMainline) throw new InvalidDataException("容量不足，无法使用默认布局。");
-            if (source.Large == device.Large && !string.Equals(Expected("partitions.json"),
+            if (source.Factory == device.Factory && source.Large == device.Large && !string.Equals(Expected("partitions.json"),
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("当前分区表与备份不符。");
             // Compare the device's calibration partition without logging its contents.
@@ -172,7 +172,7 @@ internal static partial class Recovery
         await saved.VerifyAsync(token);
         await Identify(false);
         await Expect(0);
-        string origin = source.Large ? "large" : "mainline";
+        string origin = source.Factory != "" ? "factory" : source.Large ? "large" : "mainline";
         string migration = $"?from={origin}&layout={target}";
         string digest = keep ? "" : Convert.ToHexString(SHA256.HashData(image)).ToLowerInvariant();
         report(Phase.Prepare);

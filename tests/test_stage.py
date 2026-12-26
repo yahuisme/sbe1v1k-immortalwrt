@@ -369,7 +369,19 @@ class PublishTests(unittest.TestCase):
                  'ENV_WRITE_BOOT', 'recovery_apply_sbe1v1k_layout(']
         self.assertEqual(sorted(order, key=route.index), order)
         self.assertIn('!boot_sha256[0]', route)
+        gpt = source.split('static int recovery_write_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
+        order = ['recovery_read_sbe1v1k_map(', 'header->last_usable_lba = cpu_to_le64(desc->lba - 34)',
+                 'if (fill)', 'recovery_copy_factory_slot(', 'if (!large)', 'write_gpt_table(']
+        self.assertEqual(sorted(order, key=gpt.index), order)
+        copy = source.split('static int recovery_copy_factory_slot(', 1)[1].split('\n}', 1)[0]
+        order = ['blk_dread(desc, src', 'storage_touched = true', 'blk_dwrite(desc, dst',
+                 'blkcache_invalidate(', 'blk_dread(desc, dst', 'memcmp(buf, check']
+        self.assertEqual(sorted(order, key=copy.index), order)
+        self.assertIn('memcmp(factory_digest, digest, sizeof(digest))', source)
+        self.assertIn('!recovery_valid_end(factory, slot + 1, end, last)', source)
         self.assertNotIn('recovery_clone_sbe1v1k_hlos_1', source)
+        self.assertIn('"?from=factory&layout="', source)
+        self.assertIn('source.Factory', Path('installer/Assistant/Install.cs').read_text())
         parser = source.split('static int recovery_layout_from_uri(', 1)[1].split('\n}', 1)[0]
         for layout in ('mainline', 'large'):
             self.assertIn(f'"?from={layout}&layout="', parser)
@@ -381,6 +393,17 @@ class PublishTests(unittest.TestCase):
         for key in ('boot_ready', 'boot_sha256'):
             self.assertIn(key, Path('installer/Assistant/Recovery.cs').read_text())
             self.assertEqual(source.count(r'\"' + key + r'\"'), 1)
+
+    def test_unmarked_secondary_loader(self):
+        source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        detect = source.split('static int recovery_detect_sbe1v1k_layout(void)', 1)[1].split('\n}', 1)[0]
+        for layout in ('large', 'mainline'):
+            check = f'ret == -ENOENT || marker == RECOVERY_SBE1V1K_LAYOUT_{layout.upper()}'
+            self.assertLess(detect.index('LAYOUT_QWRT'), detect.index(check))
+            self.assertLess(detect.index(check), detect.index(f'recovery_verify_sbe1v1k_gpt(&sbe1v1k_layout_{layout}, false)'))
+        ready = source.split('static bool recovery_boot_ready(void)\n{', 1)[1].split('\n}', 1)[0]
+        self.assertIn('ENV_CHECK_BOOT', ready)
+        self.assertIn('recovery_validate_chainloader_fit(', ready)
 
     def test_assistant_profile(self):
         source = Path('installer/Assistant/Recovery.cs').read_text()
@@ -415,7 +438,7 @@ class PublishTests(unittest.TestCase):
         for check in ('DriveType.Fixed', 'AvailableFreeSpace', 'FileMode.CreateNew', 'Flush(', 'Delete('):
             self.assertIn(check, probe)
         publish = recovery.split('Task<Backup> SaveCritical(')[1]
-        self.assertIn('Layout.Parse(value, full, device.Large)', publish)
+        self.assertIn('Layout.Parse(value, full, device.Large, device.Factory)', publish)
         self.assertIn('progress, full, layout.Images', publish)
         self.assertLess(publish.index('CheckFolder(folder, full,'), publish.index('await Download('))
         self.assertLess(publish.index('VerifyAsync(token)'), publish.index('Directory.Move('))

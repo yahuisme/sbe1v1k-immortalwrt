@@ -26,9 +26,10 @@ public partial class Wizard
         FirmwareHint.Text = warning;
         FirmwareHint.Visibility = warning.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         Impact.Text = keep ? "保留 Web U-Boot、启动设置和分区表。" :
-            (large == saved.Device.Large ? "保留分区表。" : "重建分区表，第 27 分区起的数据将丢失。") +
+            (saved.Device.Factory is "gap" or "compact" ? "复制第 25 分区到空闲区，补建第 26 分区。" : "") +
+            (saved.Device.Factory == "" && large == saved.Device.Large ? "保留分区表。" : "重建分区表，第 27 分区起的数据将丢失。") +
             $"更新 Web U-Boot（第 {(large ? 27 : 40)} 分区）和启动设置。" +
-            (saved.Device.Large && !large ? "覆盖第 25 分区的旧内核，不恢复原厂系统和数据。" : "");
+            ((saved.Device.Large || saved.Device.Factory != "") && !large ? "覆盖第 25 分区的旧内核，不恢复原厂系统和数据。" : "");
     }
 
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>

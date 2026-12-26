@@ -28,6 +28,24 @@ class LayoutTests(unittest.TestCase):
                     apply(script)
                 self.assertEqual(script.read_text(), source)
 
+    def test_factory_tail(self):
+        # YYH sbe1v1k_261116, board/qualcomm/sbe1v1k-chainloader-fit/FACTORY_PARTITIONS.md.
+        # Evaluate the actual C boundary predicate with both the OEM and rebuilt P43.
+        source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        predicate = re.search(r'static bool recovery_valid_end\([^{}]+\{\s*return ([^;]+);', source)
+        self.assertIsNotNone(predicate, 'OEM p43 ends at 15269887, not 15269854; need a source-only bound')
+        expr = predicate[1].replace('&&', ' and ').replace('||', ' or ')
+        expr = ' '.join(expr.split())
+        self.assertRegex(expr, r'^[a-z0-9_ <>=()+-]+$')
+        for factory, number, end, expected in [
+            (False, 43, 15269854, True), (False, 43, 15269887, False),
+            (True, 43, 15269887, True), (True, 43, 15269888, False),
+            (True, 42, 15269887, False), (True, 43, 15269865, False),
+            (True, 43, 15269854, True), (False, 30, 15269887, False)]:
+            with self.subTest(factory=factory, number=number, end=end):
+                self.assertEqual(eval(expr, {'__builtins__': {}}, dict(factory=factory, number=number,
+                                     end=end, last=15269854)), expected)
+
     def test_stock_chainloader_boot(self):
         src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         profile = src.split('static int recovery_profile_env(', 1)[1].split('\n}', 1)[0]

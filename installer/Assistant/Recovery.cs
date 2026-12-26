@@ -22,7 +22,7 @@ internal static partial class Recovery
         html.Contains("id=\"firmware-actions\"", StringComparison.Ordinal) &&
         html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
 
-    internal sealed record Device(bool Large, bool Ready, bool Paired);
+    internal sealed record Device(bool Large, bool Ready, bool Paired, string Factory = "");
 
     // GetProperty otherwise accepts the last occurrence of a conflicting field.
     internal static void RequireUniqueFields(JsonElement data)
@@ -37,7 +37,22 @@ internal static partial class Recovery
         using var doc = JsonDocument.Parse(json);
         var data = doc.RootElement;
         RequireUniqueFields(data);
-        bool large = data.GetProperty("layout").GetString() == "large";
+        string? layout = data.GetProperty("layout").GetString();
+        bool large = layout == "large";
+        string? factory = data.TryGetProperty("factory_source", out var variant) ? variant.GetString() : "";
+        if (layout == "unknown") throw new InvalidDataException("未识别到受支持的分区布局或启动设置。");
+        if (layout == "factory")
+        {
+            // Locked to direct flashing. Only the paired full-install path can migrate it.
+            if (factory is not ("tail" or "gap" or "compact") || bytes != 0 ||
+                data.GetProperty("sbe_api").GetInt32() != 4 || data.GetProperty("boot_ready").GetInt32() != 0 ||
+                data.GetProperty("firmware_locked").GetInt32() != 1 || data.GetProperty("firmware_max").GetInt64() != 0 ||
+                data.GetProperty("kernel_pad").GetInt64() != 0 || data.GetProperty("rootarg").GetString() != "" ||
+                data.GetProperty("uboot_part").GetString() != "" || string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()))
+                throw new InvalidDataException("原厂布局未通过迁移检查。");
+            return new(false, false, data.GetProperty("boot_sha256").GetString() == BootPins.SecondSha, factory);
+        }
+        if (factory != "") throw new InvalidDataException("布局与迁移状态冲突。");
         // Backup-only also works with earlier project recovery pages. Never write to those.
         long max = data.GetProperty("firmware_max").GetInt64();
         if (string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()) || max <= 0 || max < bytes || max > ((large ? 1024L : 129L) << 20) ||
@@ -186,19 +201,20 @@ internal static partial class Recovery
     internal static async Task<Backup> SaveCritical(HttpClient client, string folder, Action<string> log,
         CancellationToken token, Action<int, int>? progress = null, bool full = false)
     {
-        static T Validate<T>(string data, Func<string, T> parse)
+        static T Validate<T>(string endpoint, string data, Func<string, T> parse)
         {
             try { return parse(data); }
             catch (Exception ex) when (ex is InvalidDataException or JsonException or InvalidOperationException
                 or KeyNotFoundException or FormatException)
             {
-                throw new Incompatible("恢复环境或分区表未通过校验。", ex);
+                string reason = ex is InvalidDataException ? ex.Message : "响应缺少必要字段或格式错误。";
+                throw new Incompatible($"{endpoint}：{reason}", ex);
             }
         }
         string about = await Read(client, "/about", token);
-        var device = Validate(about, value => CheckProfile(value));
+        var device = Validate("恢复环境 /about", about, value => CheckProfile(value));
         string json = await Read(client, "/partitions", token);
-        var layout = Validate(json, value => Layout.Parse(value, full, device.Large));
+        var layout = Validate("分区清单 /partitions", json, value => Layout.Parse(value, full, device.Large, device.Factory));
         return await SavePartitions(client, folder, log, token, progress, full, layout.Images,
             (about, json, device, layout.CanMainline));
     }

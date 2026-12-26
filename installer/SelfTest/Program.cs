@@ -273,8 +273,9 @@ try
             await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
             throw new Exception("accepted incompatible recovery");
         }
-        catch (Recovery.Incompatible)
+        catch (Recovery.Incompatible ex)
         {
+            Check(ex.Message.Contains(calls == 1 ? "/about" : "/partitions"), "identify failed endpoint");
             Check(device.Calls == calls && !sandbox.EnumerateFileSystemInfos().Any(), "incompatible: no backup requests");
         }
     }
@@ -306,6 +307,38 @@ try
         }
         Check(device.Calls == images.Length && progress.SequenceEqual(Enumerable.Range(1,
             images.Length - (truncate ? 1 : 0)).Select(n => (n, images.Length))), "full backup GETs and progress");
+    }
+    foreach (string variant in new[] { "tail", "gap", "compact" })
+    {
+        string profile = InstallChecks.Factory(variant);
+        bool missingSlot = variant != "tail";
+        int slot = variant == "compact" ? 39 : 40;
+        var factoryRows = rows.Take(27).ToList();
+        long start = 96290;
+        for (int i = 25; i < Layout.Mainline.Length; i++)
+        {
+            var (name, length) = Layout.Mainline[i];
+            long blocks = length == 0 ? 20480 : length;
+            int number = i + (variant == "compact" ? 0 : 1);
+            if (!missingSlot || i != 25)
+                factoryRows.Add(new { id = $"partition-{number}", kind = "gpt", path = $"/backup/partition-{number}.bin",
+                    number, name, start, blocks, block_size = 512, size = blocks * 512 });
+            start += blocks;
+        }
+        string table = Table(factoryRows);
+        Check(start == 15269888 && Layout.Parse(table, full: true, factory: variant).Images.Count == factoryRows.Count,
+            "OEM factory inventory " + variant);
+        Reject(() => Layout.Parse(table.Replace("110626", "110625"), factory: variant), "overlapping factory rootfs");
+        Reject(() => Layout.Parse(table, factory: missingSlot ? "tail" : "gap"), "changed factory variant");
+        Reject(() => Recovery.CheckProfile(profile.Replace("locked\":1", "locked\":0")), "unlocked factory");
+        Check(!Recovery.CheckProfile(profile.Replace(BootPins.SecondSha, "wrong")).Paired, "unpaired factory backup only");
+        var fake = new FakeDevice(profile, table,
+            [.. routes.Take(missingSlot ? 29 : 30), $"/backup/partition-{slot}.bin"],
+            [.. names.Take(missingSlot ? 27 : 28), $"p{slot}-rsvd_2.img"], "");
+        using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
+        var saved = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
+        Check(saved.Device == new Recovery.Device(false, false, true, variant), "paired OEM source");
+        await InstallChecks.FactoryInstall(saved, table, json, largeJson, about, Check);
     }
     var largeDevice = new FakeDevice(InstallChecks.Large(about), largeJson,
         [.. routes[..^1], "/backup/partition-27.bin"], [.. names[..^1], "p27-chainloader.img"], "");

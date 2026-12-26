@@ -357,7 +357,7 @@ public partial class Wizard : Window
         bool blocked = !backupOnly && (!saved.Device.Paired || firmware == null);
         backupOnly |= blocked;
         Step(4, backupOnly);
-        string layout = saved.Device.Large ? "大分区" : "默认布局";
+        string layout = saved.Device.Factory != "" ? "原厂布局" : saved.Device.Large ? "大分区" : "默认布局";
         string hint = blocked ? (saved.Device.Paired ? "缺少已校验的固件。" : "恢复环境与助手不匹配。") + "仅可备份，请勿刷写。"
             : backupOnly ? "未刷入固件。退出后请手动恢复网卡原设置。"
             : $"{layout} · {(saved.Device.Ready ? "已识别 Web U-Boot" : "需安装 Web U-Boot")}";
