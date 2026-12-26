@@ -136,25 +136,34 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(Path('uboot/boot.cmd').read_text().splitlines(), [
             'setenv serverip 172.16.252.252', 'tftpboot 0x80000000 initramfs.itb && bootm 0x80000000'])
         spec = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())
-        runs = [step.get('run', '') for step in spec['jobs']['installer']['steps']]
-        prepare = runs.index('python scripts/boot_bundle.py prepare')
-        self.assertIn('dotnet publish', runs[prepare + 1])
-        package = runs[prepare + 3]
+        steps = spec['jobs']['installer']['steps']
+        prepare, = (i for i, step in enumerate(steps) if step.get('run') == 'python scripts/boot_bundle.py prepare')
+        publish, protocols, window, package, upload = steps[prepare + 1:]
+        self.assertIn('dotnet publish', publish['run'])
+        self.assertEqual(publish['id'], 'publish')
+        self.assertIn('dotnet run --project installer/SelfTest', protocols['run'])
+        self.assertIn('$env:GITHUB_WORKSPACE/output', protocols['run'])
+        # A protocol failure must not hide WPF errors or allow packaging/upload.
+        self.assertEqual(window['if'], "${{ !cancelled() && steps.publish.outcome == 'success' }}")
+        for step in (publish, protocols, window, package, upload):
+            self.assertNotIn('continue-on-error', step)
+            if step is not window:
+                self.assertNotIn('if', step)
+        self.assertEqual((package['id'], upload['id']), ('package', 'artifact'))
+        smoke = window['run']
+        package = package['run']
         exe = 'SBE1V1K 刷机助手.exe'
-        self.assertIn(f"-NewName '{exe}' -PassThru", package)
-        self.assertIn("Start-Process -FilePath $exe.FullName -ArgumentList '--check-bundle'", package)
-        self.assertIn('-RedirectStandardError $checkLog', package)
-        self.assertIn('if ($check.ExitCode -ne 0) { throw', package)
-        self.assertLess(package.index('Get-Content -LiteralPath $checkLog'), package.index('$check.ExitCode'))
-        self.assertLess(package.index('$check.ExitCode'), package.index('CreateFromDirectory'))
+        self.assertIn(f"-NewName '{exe}' -PassThru", smoke)
+        self.assertIn("Start-Process -FilePath $exe.FullName -ArgumentList '--check-bundle'", smoke)
+        self.assertIn('-RedirectStandardError $checkLog', smoke)
+        self.assertIn('if ($check.ExitCode -ne 0) { throw', smoke)
+        self.assertLess(smoke.index('Get-Content -LiteralPath $checkLog'), smoke.index('$check.ExitCode'))
+        self.assertNotIn('CreateFromDirectory', smoke)
+        self.assertIn('CreateFromDirectory', package)
         self.assertIn(f'Copy-Item {GUIDE} output/', package.splitlines())
         for doc in ('README.md', GUIDE):
             self.assertIn(f'`{exe}`', Path(doc).read_text())
         self.assertIn('python3 /cache-scripts/pin_layout.py', str(spec['jobs']['firmware']['steps']))
-        prepare += 1
-        self.assertIn('dotnet run --project installer/SelfTest', runs[prepare + 1])
-        self.assertIn('$env:GITHUB_WORKSPACE/output', runs[prepare + 1])
-        self.assertIn('CreateFromDirectory', runs[prepare + 2])
 
     @staticmethod
     def wizard_nodes():
@@ -297,7 +306,7 @@ class PublishTests(unittest.TestCase):
         included = set(project.parent.glob(compile_item.get('Include')))
         for pattern in compile_item.get('Exclude', '').split(';'):
             included.difference_update(project.parent.glob(pattern))
-        for name in ('Dhcp.cs', 'Link.cs', 'Tftp.cs', 'Recovery.cs', 'Layout.cs'):
+        for name in ('Dhcp.cs', 'Link.cs', 'Tftp.cs', 'Recovery.cs', 'Layout.cs', 'Images.cs', 'Install.cs'):
             self.assertIn(project.parent / '../Assistant' / name, included)
 
     def test_chainloader_boot_contract(self):

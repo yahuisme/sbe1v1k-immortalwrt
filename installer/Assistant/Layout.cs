@@ -43,6 +43,7 @@ internal sealed class Layout
     public static Layout Parse(string json, bool full = false, bool large = false)
     {
         using var doc = JsonDocument.Parse(json);
+        Recovery.RequireUniqueFields(doc.RootElement);
         var rows = doc.RootElement.GetProperty("partitions");
         var map = large ? Large : Mainline;
         if (rows.GetArrayLength() != map.Length + 2) throw Bad("分区数量不符");
@@ -51,8 +52,7 @@ internal sealed class Layout
         for (int i = 0; i < rows.GetArrayLength(); i++)
         {
             var row = rows[i];
-            if (row.EnumerateObject().Select(p => p.Name).Distinct().Count() != row.EnumerateObject().Count())
-                throw Bad("分区字段重复");
+            Recovery.RequireUniqueFields(row);
             long blocks = row.GetProperty("blocks").GetInt64();
             long size = row.GetProperty("size").GetInt64();
             long start = row.GetProperty("start").GetInt64();

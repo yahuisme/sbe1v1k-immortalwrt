@@ -79,24 +79,32 @@ internal static partial class Recovery
             const int idleMinutes = 4;
             int lastDone = -1, lastPhase = -1;
             bool canRefuse = expected != 0 && !bootInstalled;
+            // API 4: boot writes the paired FIT and APPSBLENV; firmware counts the whole upload.
+            bool complete = expected == 3;
+            bool boot = complete && reboot == 0;
+            int bytes = expected == 0 ? 0 : boot ? BootPins.SecondSize + (256 << 10) : image.Length;
+            int erase = !complete ? 0 : boot ? 1000 : 3000;
+            int progress = complete ? erase + bytes : 0;
+            // A refusal can precede allocation of the erase/write counters.
+            int reserved = expected == 4 || boot ? 0 : image.Length;
             wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));
             while (true)
             {
                 using var status = JsonDocument.Parse(await Read(client, "/status", wait.Token));
-                var names = new HashSet<string>();
-                foreach (var field in status.RootElement.EnumerateObject())
-                    if (!names.Add(field.Name)) throw new InvalidDataException("设备状态字段重复。");
+                RequireUniqueFields(status.RootElement);
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
                 if (status.RootElement.GetProperty("update_sha256").GetString() != "")
                     throw new InvalidDataException("检测到网页更新状态，停止助手操作。");
                 int phase = Field("phase");
                 int done = Field("done");
+                int erased = Field("erase_done"), written = Field("write_done");
+                var totals = (Field("erase_total"), Field("write_total"), Field("total"));
                 // Only a clean refusal of this POST can disarm the first write.
                 // A later refusal cannot undo a previous GPT/boot installation.
-                if (phase == 1 || done != 0 || Field("erase_done") != 0 || Field("write_done") != 0)
+                if (phase == 1 || done != 0 || erased != 0 || written != 0)
                     canRefuse = false;
-                if (canRefuse && phase == -2 && Field("error") == 1 && Field("total") >= 0 && Field("erase_total") >= 0 &&
-                    Field("write_total") >= 0 && (expected == 3 && !keep || Field("write_total") == (expected == 4 ? 0 : image.Length)) &&
+                if (canRefuse && phase == -2 && Field("error") == 1 &&
+                    (totals == (0, reserved, 0) || complete && totals == (erase, bytes, progress)) &&
                     Field("in_progress") == 0 && Field("prepared") == 0 && Field("ok") == 0 && Field("reboot") == 0)
                     throw new Refused();
                 if (phase != lastPhase || done > lastDone)
@@ -107,10 +115,9 @@ internal static partial class Recovery
                 }
                 if (Field("error") != 0 || phase < 0) throw new InvalidDataException("设备报告操作失败。");
                 if (phase == expected && Field("in_progress") == 0 && Field("reboot") == reboot &&
-                    Field("prepared") == (expected == 4 ? 1 : 0) && Field("ok") == (expected == 3 ? 1 : 0) &&
-                    (expected is not (4 or 5) || (Field("write_total") == image.Length && Field("write_done") == 0)) &&
-                    (expected != 3 || (Field("write_total") > 0 && Field("write_done") == Field("write_total"))) &&
-                    (reboot == 0 || Field("write_total") == image.Length)) return;
+                    Field("prepared") == (expected == 4 ? 1 : 0) && Field("ok") == (complete ? 1 : 0) &&
+                    totals == (erase, bytes, progress) && erased == erase &&
+                    written == (complete ? bytes : 0) && done == progress) return;
                 if (expected == 0 || phase is not (0 or 1 or 2) || Field("reboot") != 0 || Field("ok") != 0)
                     throw new InvalidDataException("设备状态与本次操作不匹配。");
                 await Task.Delay(350, wait.Token);

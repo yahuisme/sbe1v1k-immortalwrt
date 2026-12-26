@@ -24,10 +24,19 @@ internal static partial class Recovery
 
     internal sealed record Device(bool Large, bool Ready, bool Paired);
 
+    // GetProperty otherwise accepts the last occurrence of a conflicting field.
+    internal static void RequireUniqueFields(JsonElement data)
+    {
+        var names = new HashSet<string>();
+        foreach (var field in data.EnumerateObject())
+            if (!names.Add(field.Name)) throw new InvalidDataException("设备响应字段重复。");
+    }
+
     internal static Device CheckProfile(string json, int bytes = 0)
     {
         using var doc = JsonDocument.Parse(json);
         var data = doc.RootElement;
+        RequireUniqueFields(data);
         bool large = data.GetProperty("layout").GetString() == "large";
         // Backup-only also works with earlier project recovery pages. Never write to those.
         long max = data.GetProperty("firmware_max").GetInt64();

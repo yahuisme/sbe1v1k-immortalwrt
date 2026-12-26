@@ -173,12 +173,14 @@ Reject(() => Layout.Parse(Table(rows.Take(28))), "p26 is not the final partition
 Reject(() => Layout.Parse(json.Replace("0:HLOS_1", "kernel")), "wrong label");
 Reject(() => Layout.Parse(json.Replace("\"start\":110626,", "\"start\":110627,")), "wrong offset");
 Reject(() => Layout.Parse(json.Replace("\"number\":26,", "\"number\":25,")), "duplicate partition");
+Reject(() => Layout.Parse("{\"partitions\":[]," + json[1..]), "duplicate partition list");
 Reject(() => Layout.Parse(json.Replace("\"block_size\":512", "\"block_size\":4096")), "wrong block size");
 Reject(() => Layout.Parse(json.Replace("\"size\":4194304", "\"size\":0")), "wrong boot size");
 const string profileJson = """{"sbe_api":4,"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
 Check(!Recovery.CheckProfile(profileJson).Paired, "older recovery is backup only");
 string about = profileJson[..^1] + ",\"boot_ready\":1,\"boot_sha256\":\"" + BootPins.SecondSha + "\"}";
 Check(Recovery.CheckProfile(about) == new Recovery.Device(false, true, true), "paired mainline");
+Reject(() => Recovery.CheckProfile("{\"firmware_locked\":1," + about[1..]), "ambiguous device lock");
 Check(!Recovery.CheckProfile(about.Replace("sbe_api\":4", "sbe_api\":3")).Paired, "API 3 backup only");
 Check(Recovery.CheckProfile(InstallChecks.Large(about), 1024 << 20).Paired, "large device capacity");
 Reject(() => Recovery.CheckProfile(about, (129 << 20) + 1), "mainline device capacity");

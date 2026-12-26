@@ -115,18 +115,20 @@ internal static class InstallChecks
             bytes.AsSpan(124, 12).Clear();
             SetDirectoryChecksum(bytes);
         })), "missing directory size with valid checksum");
-        check(Images.Inspect(Archive()).Kernel == 512, "one-sector kernel with 40-byte FIT header");
+        var valid = Archive();
+        var expected = new Images.Contents(Images.Mark.Dual, 512, 96, valid.Length);
+        check(Images.Inspect(valid) == expected, "one-sector kernel with 40-byte FIT header");
         foreach (int size in new[] { 40, 511 })
             Reject(() => Images.Inspect(Archive(kernelSize: size)), "short kernel member " + size);
         foreach (uint size in new uint[] { 39, 513 })
             Reject(() => Images.Inspect(Archive(alter: bytes => WriteUInt32BigEndian(bytes.AsSpan(2052), size))), "FIT size " + size);
         foreach (int offset in new[] { 100, 2048, 3072 + 28, 3072 + 47, 3584, 4096 })
             Reject(() => Images.Inspect(Archive(alter: bytes => bytes[offset] ^= 1)), "archive offset " + offset);
-        var valid = Archive();
         Reject(() => Images.Inspect(valid[..4608]), "missing fwtool trailer");
         Reject(() => Images.Inspect(valid[..^1]), "truncated fwtool trailer");
         var signed = Append(valid, 0, [1, 2, 3]);
-        check(Images.Inspect(signed) == Images.Inspect(valid), "optional signature");
+        // The signature counts toward the upload, not the kernel or rootfs.
+        check(Images.Inspect(signed) == (expected with { Total = signed.Length }), "optional signature");
         signed[^17] ^= 1;
         Reject(() => Images.Inspect(signed), "signature CRC");
         valid[2056] ^= 1;
@@ -147,12 +149,13 @@ internal static class InstallChecks
         catch (InvalidDataException) { check(true, "image digest gate"); }
         foreach (var plan in Enum.GetValues<Recovery.Plan>())
         foreach (var (fault, step) in new[] { ("",4), ("initial",4), ("old",0), ("device",0), ("busy",0),
-            ("corrupt",0), ("wrongTarget",0), ("pin",0), ("changed",0), ("webIdle",0),
+            ("corrupt",0), ("wrongTarget",0), ("pin",0), ("changed",0), ("webIdle",0), ("staleIdle",0),
             ("prepare",1), ("stalePrepare",1), ("refusePrepare",1), ("beforeBody",2), ("upload",2), ("rejected",2),
             ("refuseUpload",2), ("unsafeError",2), ("badRefusal",2), ("missingError",2), ("afterErase",2),
-            ("refuseBoot",3), ("lateRefusal",3),
+            ("refuseBoot",3), ("refuseBootPlanned",3), ("badBootRefusal",3), ("lateRefusal",3),
             ("validation",2), ("migration",3), ("capacity",3), ("profile",3), ("staleLayout",3),
-            ("map",3), ("noBoot",3), ("shortBoot",3), ("webBoot",3), ("commit",4),
+            ("map",3), ("noBoot",3), ("shortBoot",3), ("wrongBootTotal",3), ("staleBoot",3),
+            ("webBoot",3), ("commit",4), ("shortErase",4), ("wrongProgress",4),
             ("webWrite",4), ("lostStatus",4), ("stale",4), ("shortWrite",4), ("wrongTotal",4), ("refuseCommit",4) })
         {
             bool keep = plan == Recovery.Plan.SystemOnly;
@@ -188,7 +191,7 @@ internal static class InstallChecks
             catch (Recovery.Refused) { refused = true; }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
             check(success == (initial || fault == "") && fake.Posts == expected &&
-                refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot") &&
+                refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot" or "refuseBootPlanned") &&
                 phases.Contains(Recovery.Phase.UploadAndWrite) == (keep && expected >= 2) &&
                 phases.Contains(Recovery.Phase.Repartition) == (expected >= 3), $"{saved.Device.Large} {plan} {fault}: POST sequence");
             if (fault == "afterErase") check(fake.FinalReads == 2, "refusal after erase indication remains unsafe");
@@ -275,20 +278,31 @@ internal static class InstallChecks
             phase = (Posts, fault) switch
             {
                 (1, "refusePrepare") or (2, "refuseUpload" or "badRefusal" or "missingError") or
-                    (3, "refuseBoot") or (4, "refuseCommit") => -2,
+                    (3, "refuseBoot" or "refuseBootPlanned" or "badBootRefusal") or (4, "refuseCommit") => -2,
                 (3, "lateRefusal") when bootReads == 2 => -2,
                 (2, "afterErase") => FinalReads == 1 ? 1 : -2,
                 (2, "unsafeError" or "validation") => -1,
                 _ => phase
             };
-            int total = Step == 3 ? 8192 : file.Length;
-            if (Step == 0 || phase < 0 && Posts != 2) total = 0;
+            // API 4 reports FIT + APPSBLENV for boot and the whole upload for firmware.
+            int total = Step == 3 ? BootPins.SecondSize + 262144 : file.Length;
+            bool planned = phase == 3 || (Step == 3 && fault is "refuseBootPlanned" or "badBootRefusal");
+            if (Step == 0 || phase < 0 && Posts != 2 && !planned) total = 0;
+            if (Step == 0 && fault == "staleIdle") total = file.Length;
+            if (Step == 3 && (fault == "wrongBootTotal" || fault == "staleBoot" && bootReads == 2)) total--;
             if (Step == 4 && fault == "wrongTotal") total--;
             int written = phase == 3 ? total : 0;
             if (phase == 4 && fault == "stalePrepare" || phase == -2 && fault == "badRefusal") written = 1;
             if (Step == 3 && fault == "shortBoot" || Step == 4 && fault == "shortWrite") written--;
-            return Text(System.Text.Json.JsonSerializer.Serialize(new { phase, done = phase == 3 ? written : 0,
-                total, erase_done = 0, erase_total = 0, error = phase < 0 && fault is not ("validation" or "missingError") ? 1 : 0,
+            int erase = planned ? (Step == 3 ? 1000 : 3000) : 0;
+            int erased = phase == 3 ? erase : 0;
+            if (Step == 4 && fault == "shortErase") erased--;
+            int done = erased + written;
+            if (Step == 4 && fault == "wrongProgress") done--;
+            return Text(System.Text.Json.JsonSerializer.Serialize(new { phase, done,
+                total = planned ? erase + total : 0, erase_done = erased,
+                erase_total = Step == 3 && fault == "badBootRefusal" ? erase - 1 : erase,
+                error = phase < 0 && fault is not ("validation" or "missingError") ? 1 : 0,
                 in_progress = phase is 1 or 2 ? 1 : 0,
                 update_sha256 = (Step == 0 && fault == "webIdle" || Step == 3 && fault == "webBoot" ||
                     Step == 4 && fault == "webWrite") ? new string('a', 64) : "",

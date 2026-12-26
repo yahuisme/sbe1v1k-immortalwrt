@@ -388,11 +388,12 @@ jobs:
           BOOT_SHA: ${{ needs.uboot.outputs.binding }}
         run: python scripts/boot_bundle.py prepare
       - name: Publish Windows x64 assistant
+        id: publish
         run: dotnet publish installer/Assistant -c Release -r win-x64 --self-contained true -p:DebugType=None -o output
       - name: Test offline bundle, protocols and backup
         run: dotnet run --project installer/SelfTest -c Release -- "$env:GITHUB_WORKSPACE/output"
-      - name: Check and package assistant
-        id: package
+      - name: Check published assistant UI
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         shell: pwsh
         run: |
           $items = (Get-ChildItem output -Force).Name
@@ -402,6 +403,10 @@ jobs:
           $check = Start-Process -FilePath $exe.FullName -ArgumentList '--check-bundle' -Wait -PassThru -RedirectStandardError $checkLog
           Get-Content -LiteralPath $checkLog | ForEach-Object { Write-Host "Assistant: $_" }
           if ($check.ExitCode -ne 0) { throw "Assistant check failed: $($check.ExitCode)" }
+      - name: Package validated assistant
+        id: package
+        shell: pwsh
+        run: |
           Copy-Item sbe1v1k-first-flash.md output/
           $zip = 'SBE1V1K-Assistant-win-x64.zip'
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path output).Path, (Join-Path $PWD $zip))
