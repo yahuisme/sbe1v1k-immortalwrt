@@ -7,12 +7,24 @@ public partial class Wizard
     Recovery.Plan Selection => KeepBoot.IsChecked == true ? Recovery.Plan.SystemOnly
         : Expanded.IsChecked == true ? Recovery.Plan.Large : Recovery.Plan.Mainline;
 
+    static string Compatibility(Images.Contents info, bool large)
+    {
+        if (!info.Accepts(large)) return "固件布局声明或容量与目标分区不符，请更换固件。";
+        if (info.Layout != Images.Mark.Unspecified) return "";
+        return "固件未声明布局。须向发布者确认支持" +
+            (large ? "大分区及后续升级写入 kernel。" : "默认布局及后续升级写入 0:HLOS。") + "不确定请取消。";
+    }
+
     void UpdateImpact()
     {
         bool keep = Selection == Recovery.Plan.SystemOnly;
         Write.Content = keep ? "重装系统" : "完整安装";
-        if (backup is not { } saved) return;
+        if (backup is not { } saved || firmware is not { } package) return;
         bool large = Recovery.TargetLarge(Selection, saved.Device);
+        Write.IsEnabled = package.Info.Accepts(large);
+        string warning = Compatibility(package.Info, large);
+        FirmwareHint.Text = warning;
+        FirmwareHint.Visibility = warning.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         Impact.Text = keep ? "保留 Web U-Boot、启动设置和分区表。" :
             (large == saved.Device.Large ? "保留分区表。" : "重建分区表，第 27 分区起的数据将丢失。") +
             $"更新第 {(large ? 27 : 40)} 分区和启动设置。" +
@@ -21,15 +33,15 @@ public partial class Wizard
 
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>
     {
-        attempted |= phase is Recovery.Phase.Boot or Recovery.Phase.Erase;
+        attempted |= phase is Recovery.Phase.Boot or Recovery.Phase.Prepare;
         uploaded |= phase == Recovery.Phase.AwaitWrite;
         string text = phase switch
         {
-            Recovery.Phase.Check => "正在复核备份与设备",
+            Recovery.Phase.Check => "正在复核固件、备份和设备",
             Recovery.Phase.Boot => "正在安装 Web U-Boot",
             Recovery.Phase.Confirm => "正在核对分区和写入权限",
-            Recovery.Phase.Erase => "正在擦除系统和配置",
-            Recovery.Phase.Upload => "正在上传固件",
+            Recovery.Phase.Prepare => "正在准备接收固件",
+            Recovery.Phase.Upload => "已准备接收，正在上传固件",
             Recovery.Phase.AwaitWrite => "固件已上传，正在核对写入结果",
             _ => throw new InvalidOperationException()
         };
@@ -40,17 +52,21 @@ public partial class Wizard
     async void InstallNow(object sender, RoutedEventArgs e)
     {
         if (installing || attempted || done == null || done.Task.IsCompleted ||
-            backup is not { } saved || current is not { } link || firmware is not { } bytes ||
+            backup is not { } saved || current is not { } link || firmware is not { } package ||
             InstallOptions.Visibility != Visibility.Visible) return;
         var plan = Selection;
         bool large = Recovery.TargetLarge(plan, saved.Device);
+        if (!package.Info.Accepts(large)) return;
+        string warning = Compatibility(package.Info, large);
         string action = plan == Recovery.Plan.SystemOnly ? "仅重装系统" : "安装 Web U-Boot 并刷入固件";
         if (MessageBox.Show(this,
             $"SBE1V1K · {(large ? "大分区" : "默认布局")}\n{imageName}\n\n{Impact.Text}\n" +
             "将清空系统和配置。备份不能保证整机还原。\n底层引导已更换或不明时，请取消。\n\n" +
+            (package.Pin == null ? "未验证来源，请核对发布者提供的 SHA-256。\n" : "") +
+            (warning.Length == 0 ? "" : warning + "\n") +
             $"确认{action}？", "确认写入", MessageBoxButton.YesNo, MessageBoxImage.Warning,
             MessageBoxResult.No) != MessageBoxResult.Yes) return;
-        await RunInstall(() => Task.Run(() => Recovery.Install(link, saved, bytes, plan, ReportInstall)));
+        await RunInstall(() => Task.Run(() => Recovery.Install(link, saved, package, plan, ReportInstall)));
     }
 
     async Task RunInstall(Func<Task> install)

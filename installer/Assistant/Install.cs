@@ -19,22 +19,23 @@ internal static partial class Recovery
         _ => throw new InvalidDataException("未知安装方式。")
     };
 
-    internal enum Phase { Check, Boot, Confirm, Erase, Upload, AwaitWrite }
+    internal enum Phase { Check, Prepare, Upload, Boot, Confirm, AwaitWrite }
 
-    public static async Task Install(Link link, Backup saved, byte[] image, Plan plan, Action<Phase> report)
+    public static async Task Install(Link link, Backup saved, Images.Package package, Plan plan, Action<Phase> report)
     {
         using var client = Client(link);
         client.Timeout = TimeSpan.FromMinutes(5);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(30));
-        await Install(client, saved, image, plan, report, deadline.Token);
+        await Install(client, saved, package, plan, report, deadline.Token);
     }
 
     // One session, no parallel readers or write retries. Only the exact status of
     // the previous POST can arm its successor; a lost response locks the wizard.
-    internal static async Task Install(HttpClient client, Backup saved, byte[] image, Plan plan,
+    internal static async Task Install(HttpClient client, Backup saved, Images.Package package, Plan plan,
         Action<Phase> report, CancellationToken token)
     {
         var source = saved.Device;
+        byte[] image = package.Bytes;
         bool keep = plan == Plan.SystemOnly;
         bool large = TargetLarge(plan, source);
         if (!source.Paired || (keep && !source.Ready) || (!large && !saved.CanMainline))
@@ -43,7 +44,9 @@ internal static partial class Recovery
         string suffix = "?format=tar&profile=" + target + "&board=askey_sbe1v1k";
         async Task Identify(bool migrated)
         {
-            var device = CheckProfile(await Read(client, "/about", token), image.Length);
+            // Before conversion /about describes the source, not the target partitions.
+            int required = migrated || source.Large == large ? image.Length : 0;
+            var device = CheckProfile(await Read(client, "/about", token), required);
             if (device != (migrated ? new Device(large, true, true) : source))
                 throw new InvalidDataException("引导或布局与预期不符。");
             string json = await Read(client, "/partitions", token);
@@ -91,7 +94,7 @@ internal static partial class Recovery
                 if (Field("error") != 0 || phase < 0) throw new InvalidDataException("设备报告操作失败。");
                 if (phase == expected && Field("in_progress") == 0 && Field("reboot") == reboot &&
                     Field("prepared") == (expected == 4 ? 1 : 0) && Field("ok") == (expected == 3 ? 1 : 0) &&
-                    (expected != 4 || (Field("write_total") == image.Length && Field("write_done") == 0)) &&
+                    (expected is not (4 or 5) || (Field("write_total") == image.Length && Field("write_done") == 0)) &&
                     (expected != 3 || (Field("write_total") > 0 && Field("write_done") == Field("write_total"))) &&
                     (reboot == 0 || Field("write_total") == image.Length)) return;
                 if (expected == 0 || phase is not (0 or 1 or 2) || Field("reboot") != 0 || Field("ok") != 0)
@@ -101,27 +104,32 @@ internal static partial class Recovery
         }
 
         report(Phase.Check);
+        package.Recheck(large);
         await saved.VerifyAsync(token);
         await Identify(false);
         await Expect(0);
-        if (!keep)
-        {
-            report(Phase.Boot);
-            string origin = source.Large ? "large" : "mainline";
-            await Post($"/action/repartition?from={origin}&layout={target}",
-                new StringContent("SBE1V1K_REPARTITION", Encoding.ASCII));
-            await Expect(3);
-            report(Phase.Confirm);
-            await Identify(true);
-            await Expect(3);
-        }
-        report(Phase.Erase);
-        await Post("/action/prepare/firmware" + suffix, new StringContent(image.Length.ToString(CultureInfo.InvariantCulture), Encoding.ASCII));
+        string origin = source.Large ? "large" : "mainline";
+        string migration = $"?from={origin}&layout={target}";
+        string digest = keep ? "" : Convert.ToHexString(SHA256.HashData(image)).ToLowerInvariant();
+        report(Phase.Prepare);
+        await Post("/action/prepare/firmware" + (keep ? suffix : migration),
+            new StringContent(image.Length.ToString(CultureInfo.InvariantCulture), Encoding.ASCII));
         await Expect(4);
         report(Phase.Upload);
         var upload = new ByteArrayContent(image);
         upload.Headers.ContentType = new("application/octet-stream");
         await Post("/upload/firmware" + suffix, upload);
+        if (!keep)
+        {
+            await Expect(5);
+            report(Phase.Boot);
+            await Post("/action/repartition" + migration, new StringContent("SBE1V1K_REPARTITION:" + digest, Encoding.ASCII));
+            await Expect(3);
+            report(Phase.Confirm);
+            await Identify(true);
+            await Expect(3);
+            await Post("/action/commit" + suffix, new StringContent(digest, Encoding.ASCII));
+        }
         report(Phase.AwaitWrite);
         await Expect(3, reboot: 1);
     }

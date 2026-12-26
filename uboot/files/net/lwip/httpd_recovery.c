@@ -10,6 +10,8 @@
 #include <env.h>
 #include <image.h>
 #include <log.h>
+#include <lmb.h>
+#include <mapmem.h>
 #include <malloc.h>
 #include <memalign.h>
 #include <command.h>
@@ -96,9 +98,7 @@ static bool recovery_board_is_sbe1v1k(void)
 }
 
 #define RECOVERY_MAX_UBOOT_SIZE_MMC (4 * 1024 * 1024UL)
-#define RECOVERY_FIRMWARE_MAX (129 * 1024 * 1024UL)
 #define RECOVERY_MMC_WRITE_CHUNK    (1024 * 1024UL)
-#define RECOVERY_MMC_STREAM_CHUNK   (1024 * 1024UL)
 #define RECOVERY_MMC_BACKUP_CHUNK   (16 * 1024 * 1024UL)
 #define RECOVERY_MMC_ERASE_CHUNK    (32 * 1024 * 1024ULL)
 #define RECOVERY_MMC_ERASE_PROGRESS_STEPS 1000U
@@ -175,7 +175,8 @@ static bool recovery_board_is_sbe1v1k(void)
 #define RECOVERY_APPSBLENV_PART "0#0:APPSBLENV"
 #define RECOVERY_APPSBLENV_SIZE (256 * 1024UL)
 #define RECOVERY_ENV_CRC_SIZE   4
-#define RECOVERY_SBE1V1K_REPARTITION_TOKEN "SBE1V1K_REPARTITION"
+#define RECOVERY_SBE1V1K_REPARTITION_TOKEN "SBE1V1K_REPARTITION:"
+#define RECOVERY_INSTALL_LEN (sizeof(RECOVERY_SBE1V1K_REPARTITION_TOKEN) - 1 + SHA256_SUM_LEN * 2)
 #define RECOVERY_SBE1V1K_CHAINLOADER_PART "0#chainloader"
 #define RECOVERY_SBE1V1K_FACTORY_UBOOT_PART "0#rsvd_2"
 #define RECOVERY_SBE1V1K_LAYOUT_ENV "sbe1v1k_partition_profile"
@@ -184,8 +185,6 @@ static bool recovery_board_is_sbe1v1k(void)
 #define RECOVERY_BACKUP_NAME_MAX      100U
 #define RECOVERY_TAR_CHKSUM_OFF        148U
 #define RECOVERY_TAR_CHKSUM_LEN        8U
-#define RECOVERY_SBE1V1K_CONTROL_MAX   256U
-#define RECOVERY_PREPARE_BODY_MAX     32U
 #define RECOVERY_PREPARE_START_DELAY_MS 100U
 
 struct recovery_backup_source {
@@ -218,7 +217,7 @@ struct recovery_backup_file {
 };
 
 /* Small controls and the bounded in-memory update never share a payload. */
-static u8 recv_base[RECOVERY_PREPARE_BODY_MAX + 1];
+static u8 recv_base[RECOVERY_INSTALL_LEN + 1];
 static u32 recv_off;
 static u32 recv_total;
 static int post_ok;
@@ -236,7 +235,7 @@ static volatile u32 prog_erase_total;
 static volatile u32 prog_erase_done;
 static volatile u32 prog_write_total;
 static volatile u32 prog_write_done;
-/* Phase 4 extends the original progress states with a prepared stream. */
+/* Phase 4: ready for upload. Phase 5: validated, waiting for installation. */
 static volatile int prog_phase; /* -2 update refused before erase, -1 error, 0 idle, 1 erase, 2 write, 3 done */
 static volatile int prog_reboot;
 static void post_delay_cb(void *arg)
@@ -333,8 +332,7 @@ static const struct recovery_sbe1v1k_layout_desc sbe1v1k_layout_large = {
 
 static bool current_prepare_only;
 static size_t prepare_size;
-static enum recovery_sbe1v1k_layout current_repartition_layout =
-	RECOVERY_SBE1V1K_LAYOUT_UNKNOWN;
+static u8 *post_dest;
 static enum recovery_sbe1v1k_layout active_sbe1v1k_layout =
 	RECOVERY_SBE1V1K_LAYOUT_UNKNOWN;
 /* Incomplete factory geometry is read-only, not a migration source. */
@@ -1641,6 +1639,9 @@ static int recovery_verify_fit_payload(const void *fit, size_t payload_size)
 static int
 recovery_validate_sbe1v1k_kernel_fit(const struct recovery_image_part *kernel)
 {
+	const void *dtb;
+	size_t size;
+	void *aligned;
 	u8 type, os, arch;
 	int conf, node, ret;
 
@@ -1672,8 +1673,20 @@ recovery_validate_sbe1v1k_kernel_fit(const struct recovery_image_part *kernel)
 		return -ENOEXEC;
 	}
 
-	recovery_debug_printf("SBE1V1K boot FIT validation passed\n");
-	return 0;
+	/* Embedded FDT data can be only 4-byte aligned inside the FIT. */
+	node = fit_conf_get_prop_node(kernel->data, conf, FIT_FDT_PROP, IH_PHASE_NONE);
+	if (node < 0 || fit_image_get_data(kernel->data, node, &dtb, &size) ||
+	    !recovery_data_range_ok(kernel->data, kernel->size, dtb, size) ||
+	    size < sizeof(struct fdt_header))
+		return -ENOEXEC;
+	aligned = malloc(size);
+	if (!aligned)
+		return -ENOMEM;
+	memcpy(aligned, dtb, size);
+	ret = fdt_check_full(aligned, size) ||
+	      fdt_node_check_compatible(aligned, 0, "askey,sbe1v1k");
+	free(aligned);
+	return ret ? -ENOEXEC : 0;
 }
 
 static int
@@ -1872,47 +1885,18 @@ static int recovery_mmc_erase_part(const char *spec,
 					    progress_base);
 }
 
-#define RECOVERY_MMC_STREAM_PARTS 2
-
-struct recovery_mmc_stream_part {
-	char spec[96];
-	struct blk_desc *desc;
-	struct disk_partition part;
-	size_t expected;
-	size_t written;
-};
-
-struct recovery_mmc_stream {
-	sha256_context rootfs_sha;
-	bool verifying;
-	struct recovery_mmc_stream_part parts[RECOVERY_MMC_STREAM_PARTS];
-	u8 *buf;
-	u8 kernel_head[512] __aligned(8);
-	u8 tar_header[512];
-	u8 tar_control[RECOVERY_SBE1V1K_CONTROL_MAX];
-	size_t buf_size;
-	size_t buf_used;
-	size_t input_received;
-	size_t tar_header_used;
-	size_t tar_control_used;
-	size_t tar_entry_remaining;
-	size_t tar_padding_remaining;
-	int part_count;
-	int part_index;
-	int tar_part_index;
-	int error;
-	enum recovery_sbe1v1k_layout profile;
+/* Stage the exact POST in free DRAM. No firmware erase in the HTTP callbacks. */
+static struct {
+	phys_addr_t addr;
+	u8 *data;
 	size_t total_expected;
-	bool tar_control_active;
-	bool tar_seen_control;
-	bool tar_seen_kernel;
-	bool tar_seen_rootfs;
-	bool tar_end;
-	bool active;
+	enum recovery_sbe1v1k_layout profile;
 	bool prepared;
-};
-
-static struct recovery_mmc_stream recovery_stream;
+	bool installing;
+	char digest[sizeof(boot_sha256)];
+	bool validated;
+	bool verifying;
+} recovery_stream;
 
 static const struct recovery_sbe1v1k_layout_desc *
 recovery_sbe1v1k_layout_desc(enum recovery_sbe1v1k_layout layout)
@@ -1932,503 +1916,249 @@ static int recovery_verify_sbe1v1k_gpt(
 
 static void recovery_mmc_stream_reset(void)
 {
-	free(recovery_stream.buf);
+	if (recovery_stream.data) {
+		unmap_sysmem(recovery_stream.data);
+		lmb_free(recovery_stream.addr, recovery_stream.total_expected, LMB_NONE);
+	}
 	memset(&recovery_stream, 0, sizeof(recovery_stream));
-	recovery_stream.tar_part_index = -1;
-}
-
-static int recovery_mmc_stream_add_part(const char *spec)
-{
-	struct recovery_mmc_stream_part *stream_part;
-	int ret;
-
-	if (recovery_stream.part_count >= RECOVERY_MMC_STREAM_PARTS)
-		return -ENOSPC;
-
-	stream_part = &recovery_stream.parts[recovery_stream.part_count];
-	strlcpy(stream_part->spec, spec, sizeof(stream_part->spec));
-	ret = recovery_get_mmc_part(stream_part->spec, &stream_part->desc,
-				    &stream_part->part);
-	if (ret)
-		return ret;
-
-	recovery_stream.part_count++;
-	return 0;
 }
 
 static int recovery_mmc_stream_prepare(size_t size)
 {
 	const struct recovery_sbe1v1k_layout_desc *layout =
 		recovery_sbe1v1k_layout_desc(active_sbe1v1k_layout);
-	ulong blksz;
+	int ret;
+
+	if (!layout || recovery_verify_sbe1v1k_gpt(layout, true) ||
+	    (!recovery_stream.installing && !recovery_boot_ready()))
+		return -EPERM;
+	ret = lmb_alloc_mem(LMB_MEM_ALLOC_ANY, ARCH_DMA_MINALIGN,
+			    &recovery_stream.addr, size, LMB_NOOVERWRITE);
+	if (ret || !recovery_stream.addr)
+		return ret ?: -ENOMEM;
+	/* The original network loader is still needed for installation. */
+	if (boot_sha256[0] && recovery_stream.addr < RECOVERY_SBE1V1K_FIT_TFTP_ADDR + RECOVERY_MAX_UBOOT_SIZE_MMC &&
+	    recovery_stream.addr + size > RECOVERY_SBE1V1K_FIT_TFTP_ADDR)
+		goto release;
+	recovery_stream.data = map_sysmem(recovery_stream.addr, size);
+	if (!recovery_stream.data)
+		goto release;
+	recovery_stream.total_expected = size;
+	recovery_stream.prepared = true;
+	prog_write_total = size;
+	prog_phase = 4;
+	return 0;
+
+release:
+	lmb_free(recovery_stream.addr, size, LMB_NONE);
+	return -ENOMEM;
+}
+
+static bool recovery_control_ok(const u8 *data, size_t len)
+{
+	static const char board[] = "BOARD=askey_sbe1v1k\n";
+	static const char dual[] = "SBE1V1K_LAYOUTS=mainline,large\n";
+	const char *pin = recovery_stream.profile == RECOVERY_SBE1V1K_LAYOUT_LARGE ?
+		"SBE1V1K_LAYOUT=large\n" : "SBE1V1K_LAYOUT=mainline\n";
+
+	if (len < sizeof(board) - 1 || memcmp(data, board, sizeof(board) - 1))
+		return false;
+	data += sizeof(board) - 1;
+	len -= sizeof(board) - 1;
+	return !len || (len == strlen(pin) && !memcmp(data, pin, len)) ||
+	       (len == sizeof(dual) - 1 && !memcmp(data, dual, len));
+}
+
+/* FWx0 metadata and optional signature: CRC covers all preceding bytes.
+ * This checks transport integrity, not publisher authenticity.
+ */
+static bool recovery_fwtool_ok(const u8 *data, size_t end, size_t tar_end)
+{
+	size_t stop[2], off = 0;
+	u32 crc = 0;
+	int i, last;
+
+	if (end < tar_end + 16)
+		return false;
+	last = data[end - 8] == 0;
+	for (i = last; i >= 0; i--) {
+		const u8 *trailer;
+		u32 size;
+
+		if (end < tar_end + 16)
+			return false;
+		stop[i] = end - 16;
+		trailer = data + stop[i];
+		size = get_unaligned_be32(trailer + 12);
+		if (memcmp(trailer, "FWx0", 4) ||
+		    get_unaligned_be32(trailer + 8) != (i ? 0 : 0x01000000) ||
+		    size <= (i ? 16 : 24) || size > 65536 || size > end - tar_end)
+			return false;
+		end -= size;
+	}
+	if (end % 512 || get_unaligned_be64(data + end))
+		return false;
+	for (; tar_end < end; tar_end += 512)
+		if (!recovery_tar_header_empty((const void *)(data + tar_end)))
+			return false;
+	for (i = 0; i <= last; i++) {
+		while (off < stop[i]) {
+			size_t len = min_t(size_t, stop[i] - off, RECOVERY_MMC_WRITE_CHUNK);
+
+			crc = crc32(crc, data + off, len);
+			off += len;
+			recovery_watchdog_poll();
+			recovery_service_runtime(recovery_runtime_status_leds);
+		}
+		if (~crc != get_unaligned_be32(data + stop[i] + 4))
+			return false;
+	}
+	return true;
+}
+
+struct recovery_payload {
+	struct recovery_image_part image;
+	struct blk_desc *desc;
+	struct disk_partition part;
+};
+
+static int recovery_parse_firmware(const struct recovery_sbe1v1k_layout_desc *layout,
+				   struct recovery_payload *kernel,
+				   struct recovery_payload *rootfs)
+{
+	static const char *const names[] = {
+		"sysupgrade-askey_sbe1v1k/", "sysupgrade-askey_sbe1v1k/CONTROL",
+		"sysupgrade-askey_sbe1v1k/kernel", "sysupgrade-askey_sbe1v1k/root",
+	};
+	const u8 *data = recovery_stream.data;
+	size_t size = recovery_stream.total_expected, off = 0, len;
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(names); i++) {
+		const struct recovery_tar_header *hdr = (const void *)(data + off);
+
+		if (size - off < 512 || memcmp(hdr->magic, "ustar", 5) ||
+		    hdr->prefix[0] || strncmp(hdr->name, names[i], sizeof(hdr->name)) ||
+		    recovery_tar_verify_checksum(hdr) ||
+		    recovery_tar_octal(hdr->size, sizeof(hdr->size), &len))
+			return -EINVAL;
+		off += 512;
+		if (!i) {
+			if (hdr->typeflag != '5' || len)
+				return -EINVAL;
+			continue;
+		}
+		if ((hdr->typeflag && hdr->typeflag != '0') || !len ||
+		    len > size - off || ALIGN(len, 512) > size - off)
+			return -EINVAL;
+		if (i == 1) {
+			if (!recovery_control_ok(data + off, len))
+				return -EINVAL;
+		} else {
+			struct recovery_payload *p = i == 2 ? kernel : rootfs;
+
+			if (len > (i == 2 ? layout->kernel_size : layout->rootfs_size) * 512ULL)
+				return -EFBIG;
+			p->image.data = data + off;
+			p->image.size = len;
+		}
+		off += ALIGN(len, 512);
+	}
+	if (size - off < 1024 || !recovery_tar_header_empty((const void *)(data + off)) ||
+	    !recovery_tar_header_empty((const void *)(data + off + 512)) ||
+	    !recovery_fwtool_ok(data, size, off + 1024))
+		return -EBADMSG;
+	return 0;
+}
+
+/* Compare each block with the verified upload, including the final partial block. */
+static int recovery_write_verified(const struct recovery_payload *p, size_t off,
+				   size_t count, u8 *buf)
+{
+	const u8 *src = p->image.data;
+	struct blk_desc *desc = p->desc;
+
+	while (count) {
+		size_t len = min_t(size_t, count, RECOVERY_MMC_WRITE_CHUNK);
+		lbaint_t blocks = DIV_ROUND_UP(len, 512);
+		lbaint_t blk = p->part.start + off / 512;
+
+		memcpy(buf, src + off, len);
+		memset(buf + len, 0, blocks * 512 - len);
+		if (blk_dwrite(desc, blk, blocks, buf) != blocks)
+			return -EIO;
+		blkcache_invalidate(desc->uclass_id, desc->devnum);
+		memset(buf, 0, blocks * 512);
+		if (blk_dread(desc, blk, blocks, buf) != blocks || memcmp(buf, src + off, len))
+			return -EIO;
+		off += len;
+		count -= len;
+		prog_write_done += len;
+		prog_done = prog_erase_done + prog_write_done;
+		recovery_watchdog_poll();
+		recovery_service_runtime(recovery_runtime_status_leds);
+	}
+	return 0;
+}
+
+static int recovery_flash_firmware(void)
+{
+	const struct recovery_sbe1v1k_layout_desc *layout =
+		recovery_sbe1v1k_layout_desc(recovery_stream.profile);
+	struct recovery_status_led_ctrl *leds = recovery_runtime_status_leds;
+	struct recovery_payload kernel, rootfs;
+	u8 *buf;
 	int ret;
 
 	if (!layout)
 		return -EPERM;
-	ret = recovery_verify_sbe1v1k_gpt(layout, true);
+	ret = recovery_parse_firmware(layout, &kernel, &rootfs);
 	if (ret)
 		return ret;
-	if (!recovery_boot_ready())
-		return -EPERM;
-
-	recovery_mmc_stream_reset();
-	recovery_stream.profile = active_sbe1v1k_layout;
-	recovery_stream.total_expected = size;
-	sha256_starts(&recovery_stream.rootfs_sha);
-	ret = recovery_mmc_stream_add_part(layout->kernel_part);
-	if (!ret)
-		ret = recovery_mmc_stream_add_part(layout->rootfs_part);
-	if (ret)
-		goto err;
-
-	blksz = recovery_stream.parts[0].part.blksz ?:
-		recovery_stream.parts[0].desc->blksz;
-	if (blksz != sizeof(recovery_stream.kernel_head)) {
-		ret = -EINVAL;
-		goto err;
-	}
-	recovery_stream.buf_size = ALIGN(RECOVERY_MMC_STREAM_CHUNK, blksz);
-	recovery_stream.buf = memalign(ARCH_DMA_MINALIGN,
-				       recovery_stream.buf_size);
-	if (!recovery_stream.buf) {
-		ret = -ENOMEM;
-		goto err;
-	}
-
-	prog_phase = 1;
-	prog_done = 0;
-	prog_erase_done = 0;
-	prog_erase_total = 3 * RECOVERY_MMC_ERASE_PROGRESS_STEPS;
-	prog_write_done = 0;
-	prog_write_total = size;
-	prog_total = prog_erase_total + prog_write_total;
-
-	ret = recovery_mmc_erase_part(layout->kernel_part,
-				      recovery_runtime_status_leds, 0);
-	if (ret)
-		goto err;
-	ret = recovery_mmc_erase_part(layout->rootfs_part,
-				      recovery_runtime_status_leds,
-				      RECOVERY_MMC_ERASE_PROGRESS_STEPS);
-	if (ret)
-		goto err;
-	ret = recovery_mmc_erase_part(layout->data_part,
-				      recovery_runtime_status_leds,
-				      2 * RECOVERY_MMC_ERASE_PROGRESS_STEPS);
-	if (ret)
-		goto err;
-
-	prog_phase = 4;
-	prog_erase_done = prog_erase_total;
-	prog_done = prog_erase_done;
-	recovery_stream.active = true;
-	recovery_stream.prepared = true;
-	recovery_debug_printf("Destructive eMMC stream prepared after complete target erase\n");
-	return 0;
-
-err:
-	prog_phase = -1;
-	recovery_mmc_stream_reset();
-	return ret;
-}
-
-static int recovery_mmc_stream_flush(void)
-{
-	struct recovery_mmc_stream_part *stream_part;
-	ulong blksz;
-	size_t write_len;
-	lbaint_t blk, blkcnt;
-
-	if (!recovery_stream.active || recovery_stream.error)
-		return recovery_stream.error ?: -EINVAL;
-	if (!recovery_stream.buf_used)
-		return 0;
-	if (recovery_stream.part_index >= recovery_stream.part_count)
-		return -EFBIG;
-
-	stream_part = &recovery_stream.parts[recovery_stream.part_index];
-	blksz = stream_part->part.blksz ?: stream_part->desc->blksz;
-	write_len = ALIGN(recovery_stream.buf_used, blksz);
-	if (write_len > recovery_stream.buf_used)
-		memset(recovery_stream.buf + recovery_stream.buf_used, 0,
-		       write_len - recovery_stream.buf_used);
-
-	/* Keep the FIT unbootable until both payloads pass readback. */
-	if (!recovery_stream.part_index && !stream_part->written) {
-		memcpy(recovery_stream.kernel_head, recovery_stream.buf, blksz);
-		memset(recovery_stream.buf, 0, blksz);
-	}
-	blk = stream_part->part.start + stream_part->written / blksz;
-	blkcnt = write_len / blksz;
-	if (blk_dwrite(stream_part->desc, blk, blkcnt,
-		       recovery_stream.buf) != blkcnt) {
-		printf("Destructive stream write failed at '%s' block " LBAF "\n",
-		       stream_part->spec, blk);
-		recovery_stream.error = -EIO;
-		return -EIO;
-	}
-
-	stream_part->written += recovery_stream.buf_used;
-	prog_write_done += recovery_stream.buf_used;
-	prog_done = prog_erase_done + prog_write_done;
-	recovery_stream.buf_used = 0;
-	return 0;
-}
-
-static int recovery_mmc_stream_append_raw(const void *data, size_t size)
-{
-	const u8 *src = data;
-
-	while (size) {
-		struct recovery_mmc_stream_part *stream_part;
-		size_t consumed, remaining, space, copy;
-		int ret;
-
-		if (recovery_stream.part_index >= recovery_stream.part_count)
-			return -EFBIG;
-		stream_part = &recovery_stream.parts[recovery_stream.part_index];
-		consumed = stream_part->written + recovery_stream.buf_used;
-		remaining = stream_part->expected - consumed;
-		space = recovery_stream.buf_size - recovery_stream.buf_used;
-		copy = min(size, min(remaining, space));
-		if (!copy)
-			return -EIO;
-
-		/* Hash received payload only, never tar padding or sector fill. */
-		if (recovery_stream.part_index == 1)
-			sha256_update(&recovery_stream.rootfs_sha, src, copy);
-		memcpy(recovery_stream.buf + recovery_stream.buf_used, src, copy);
-		recovery_stream.buf_used += copy;
-		src += copy;
-		size -= copy;
-		consumed += copy;
-
-		if (recovery_stream.buf_used == recovery_stream.buf_size ||
-		    consumed == stream_part->expected) {
-			ret = recovery_mmc_stream_flush();
-			if (ret)
-				return ret;
-			if (stream_part->written == stream_part->expected)
-				recovery_stream.part_index++;
-		}
-	}
-
-	return 0;
-}
-
-static int recovery_mmc_stream_tar_header(void)
-{
-	const struct recovery_tar_header *hdr =
-		(const struct recovery_tar_header *)recovery_stream.tar_header;
-	struct recovery_mmc_stream_part *stream_part;
-	unsigned long long capacity;
-	const char *name = hdr->name;
-	size_t entry_size;
-	int part_index = -1;
-	bool regular;
-	int ret;
-
-	if (recovery_tar_header_empty(hdr)) {
-		recovery_stream.tar_end = true;
-		return 0;
-	}
-	if (memcmp(hdr->magic, "ustar", 5)) {
-		printf("Streamed sysupgrade has an invalid tar header\n");
-		return -EINVAL;
-	}
-	ret = recovery_tar_verify_checksum(hdr);
-	if (ret) {
-		printf("Streamed sysupgrade has an invalid tar checksum\n");
-		return ret;
-	}
-	ret = recovery_tar_octal(hdr->size, sizeof(hdr->size), &entry_size);
-	if (ret)
-		return ret;
-
-	if (hdr->prefix[0] || !memchr(name, 0, sizeof(hdr->name)))
-		return -EINVAL;
-	regular = hdr->typeflag == '\0' || hdr->typeflag == '0';
-	if (hdr->typeflag == '5' && !strcmp(name, "sysupgrade-askey_sbe1v1k/") &&
-	    !entry_size && recovery_stream.input_received == 512)
-		return 0;
-	if (!regular)
-		return -EINVAL;
-	if (!strcmp(name, "sysupgrade-askey_sbe1v1k/CONTROL")) {
-		if (recovery_stream.tar_seen_control ||
-		    recovery_stream.tar_seen_kernel || !entry_size ||
-		    entry_size > sizeof(recovery_stream.tar_control))
-			return -EINVAL;
-		recovery_stream.tar_seen_control = true;
-		recovery_stream.tar_control_active = true;
-		recovery_stream.tar_control_used = 0;
-	} else if (!strcmp(name, "sysupgrade-askey_sbe1v1k/kernel")) {
-		if (!recovery_stream.tar_seen_control) {
-			printf("SBE1V1K sysupgrade CONTROL must precede the kernel payload\n");
-			return -EINVAL;
-		}
-		if (recovery_stream.tar_seen_kernel || recovery_stream.part_index != 0)
-			return -EINVAL;
-		part_index = 0;
-		recovery_stream.tar_seen_kernel = true;
-	} else if (!strcmp(name, "sysupgrade-askey_sbe1v1k/root")) {
-		if (!recovery_stream.tar_seen_kernel ||
-		    recovery_stream.tar_seen_rootfs ||
-		    recovery_stream.part_index != 1)
-			return -EINVAL;
-		part_index = 1;
-		recovery_stream.tar_seen_rootfs = true;
-	} else {
-		return -EINVAL;
-	}
-
-	if (part_index >= 0) {
-		if (!entry_size)
-			return -EINVAL;
-		stream_part = &recovery_stream.parts[part_index];
-		capacity = recovery_mmc_part_bytes(&stream_part->part);
-		if (entry_size > capacity) {
-			printf("Tar payload '%s' size %lu exceeds eMMC partition '%s' size %llu\n",
-			       name, (ulong)entry_size, stream_part->spec, capacity);
-			return -EFBIG;
-		}
-		stream_part->expected = entry_size;
-	}
-
-	recovery_stream.tar_part_index = part_index;
-	recovery_stream.tar_entry_remaining = entry_size;
-	recovery_stream.tar_padding_remaining = ALIGN(entry_size, 512) - entry_size;
-	return 0;
-}
-
-static int recovery_mmc_stream_finish_control(void)
-{
-	static const char control[] = "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUTS=mainline,large\n";
-
-	if (recovery_stream.tar_control_used != sizeof(control) - 1 ||
-	    memcmp(recovery_stream.tar_control, control, sizeof(control) - 1))
-		return -EINVAL;
-	recovery_stream.tar_control_active = false;
-	return 0;
-}
-
-static int recovery_mmc_stream_append_tar(const void *data, size_t size)
-{
-	const u8 *src = data;
-
-	while (size) {
-		size_t copy;
-		int ret;
-
-		if (recovery_stream.tar_end) {
-			recovery_stream.input_received += size;
-			break;
-		}
-		if (recovery_stream.tar_entry_remaining) {
-			copy = min(size, recovery_stream.tar_entry_remaining);
-			if (recovery_stream.tar_part_index >= 0) {
-				ret = recovery_mmc_stream_append_raw(src, copy);
-				if (ret)
-					return ret;
-			} else if (recovery_stream.tar_control_active) {
-				if (copy > sizeof(recovery_stream.tar_control) -
-				    recovery_stream.tar_control_used)
-					return -EFBIG;
-				memcpy(recovery_stream.tar_control +
-				       recovery_stream.tar_control_used, src, copy);
-				recovery_stream.tar_control_used += copy;
-			}
-			recovery_stream.tar_entry_remaining -= copy;
-			recovery_stream.input_received += copy;
-			src += copy;
-			size -= copy;
-			if (!recovery_stream.tar_entry_remaining) {
-				if (recovery_stream.tar_control_active) {
-					ret = recovery_mmc_stream_finish_control();
-					if (ret)
-						return ret;
-				}
-				recovery_stream.tar_part_index = -1;
-			}
-			continue;
-		}
-		if (recovery_stream.tar_padding_remaining) {
-			copy = min(size, recovery_stream.tar_padding_remaining);
-			recovery_stream.tar_padding_remaining -= copy;
-			recovery_stream.input_received += copy;
-			src += copy;
-			size -= copy;
-			continue;
-		}
-
-		copy = min(size, sizeof(recovery_stream.tar_header) -
-			   recovery_stream.tar_header_used);
-		memcpy(recovery_stream.tar_header + recovery_stream.tar_header_used,
-		       src, copy);
-		recovery_stream.tar_header_used += copy;
-		recovery_stream.input_received += copy;
-		src += copy;
-		size -= copy;
-		if (recovery_stream.tar_header_used ==
-		    sizeof(recovery_stream.tar_header)) {
-			ret = recovery_mmc_stream_tar_header();
-			recovery_stream.tar_header_used = 0;
-			if (ret)
-				return ret;
-		}
-	}
-
-	prog_write_done = recovery_stream.input_received;
-	prog_done = prog_erase_done + prog_write_done;
-	return 0;
-}
-
-static int recovery_mmc_stream_append(const void *data, size_t size)
-{
-	size_t remaining;
-	int ret;
-
-	if (recovery_stream.input_received > recovery_stream.total_expected)
-		return -EFBIG;
-	remaining = recovery_stream.total_expected -
-		recovery_stream.input_received;
-	if (size > remaining)
-		return -EFBIG;
-
-	ret = recovery_mmc_stream_append_tar(data, size);
-	if (ret)
-		recovery_stream.error = ret;
-	return ret;
-}
-
-static int
-recovery_mmc_stream_commit_kernel(const struct recovery_mmc_stream_part *part)
-{
-	struct recovery_image_part kernel;
-	struct blk_desc *desc = part->desc;
-	const u8 *header = recovery_stream.kernel_head;
-	size_t blksz = sizeof(recovery_stream.kernel_head);
-	lbaint_t blocks;
-	u8 *fit;
-	int ret;
-
-	if (part->expected < sizeof(struct fdt_header) || fdt_check_header(header))
+	if (kernel.image.size < 512 || recovery_validate_sbe1v1k_kernel_fit(&kernel.image) ||
+	    recovery_validate_sbe1v1k_rootfs(&rootfs.image))
 		return -ENOEXEC;
-	kernel.size = fit_get_size(header);
-	if (!kernel.size || kernel.size > part->expected ||
-	    kernel.size > recovery_mmc_part_bytes(&part->part))
-		return -EFBIG;
-
-	blocks = DIV_ROUND_UP(kernel.size, blksz);
-	fit = memalign(ARCH_DMA_MINALIGN, blocks * blksz);
-	if (!fit)
+	if (recovery_stream.installing && !recovery_stream.validated) {
+		recovery_stream.validated = true;
+		return 0;
+	}
+	if (layout->id != active_sbe1v1k_layout ||
+	    recovery_verify_sbe1v1k_gpt(layout, true) || !recovery_boot_ready() ||
+	    recovery_get_mmc_part(layout->kernel_part, &kernel.desc, &kernel.part) ||
+	    recovery_get_mmc_part(layout->rootfs_part, &rootfs.desc, &rootfs.part) ||
+	    kernel.desc != rootfs.desc || kernel.desc->blksz != 512 ||
+	    kernel.image.size > recovery_mmc_part_bytes(&kernel.part) ||
+	    rootfs.image.size > recovery_mmc_part_bytes(&rootfs.part))
+		return -EPERM;
+	buf = memalign(ARCH_DMA_MINALIGN, RECOVERY_MMC_WRITE_CHUNK);
+	if (!buf)
 		return -ENOMEM;
-
-	/* Reconstruct the FIT from the held sector and the on-disk body. */
-	ret = -EIO;
-	blkcache_invalidate(desc->uclass_id, desc->devnum);
-	if (blk_dread(desc, part->part.start, blocks, fit) != blocks)
-		goto out;
-	memcpy(fit, header, blksz);
-	kernel.data = fit;
-	ret = recovery_validate_sbe1v1k_kernel_fit(&kernel);
+	prog_write_total = recovery_stream.total_expected;
+	prog_erase_total = 3 * RECOVERY_MMC_ERASE_PROGRESS_STEPS;
+	prog_total = prog_erase_total + prog_write_total;
+	ret = recovery_mmc_erase_part(layout->kernel_part, leds, 0);
+	if (!ret)
+		ret = recovery_mmc_erase_part(layout->rootfs_part, leds,
+					      RECOVERY_MMC_ERASE_PROGRESS_STEPS);
+	if (!ret)
+		ret = recovery_mmc_erase_part(layout->data_part, leds,
+					      2 * RECOVERY_MMC_ERASE_PROGRESS_STEPS);
 	if (ret)
 		goto out;
-
-	ret = -EIO;
-	if (blk_dwrite(desc, part->part.start, 1, fit) != 1)
-		goto out;
-	blkcache_invalidate(desc->uclass_id, desc->devnum);
-	if (blk_dread(desc, part->part.start, 1, recovery_stream.buf) != 1 ||
-	    memcmp(recovery_stream.buf, header, blksz))
-		goto out;
-	ret = 0;
+	/* Commit the FIT header only after both payloads have passed readback. */
+	prog_phase = 2;
+	ret = recovery_write_verified(&rootfs, 0, rootfs.image.size, buf);
+	if (!ret)
+		ret = recovery_write_verified(&kernel, 512, kernel.image.size - 512, buf);
+	if (!ret)
+		ret = recovery_write_verified(&kernel, 0, 512, buf);
+	if (!ret) {
+		prog_write_done = prog_write_total;
+		prog_done = prog_total;
+	}
 out:
-	free(fit);
+	free(buf);
 	return ret;
-}
-
-static int
-recovery_mmc_stream_verify_rootfs(const struct recovery_mmc_stream_part *part)
-{
-	struct recovery_image_part rootfs;
-	sha256_context sha;
-	u8 received[SHA256_SUM_LEN], actual[SHA256_SUM_LEN];
-	size_t remaining = part->expected;
-	u8 *buf = recovery_stream.buf;
-	ulong blksz = part->part.blksz ?: part->desc->blksz;
-	lbaint_t blk = part->part.start;
-	int ret;
-
-	if (blksz != 512 || !buf || recovery_stream.buf_size < blksz ||
-	    recovery_stream.buf_size % blksz ||
-	    remaining < RECOVERY_SQUASHFS_HEADER_MIN ||
-	    remaining != part->written ||
-	    remaining > recovery_mmc_part_bytes(&part->part))
-		return -EINVAL;
-
-	sha256_finish(&recovery_stream.rootfs_sha, received);
-	sha256_starts(&sha);
-	blkcache_invalidate(part->desc->uclass_id, part->desc->devnum);
-	while (remaining) {
-		size_t len = min(remaining, recovery_stream.buf_size);
-		lbaint_t blocks = DIV_ROUND_UP(len, blksz);
-
-		if (blk_dread(part->desc, blk, blocks, buf) != blocks)
-			return -EIO;
-		if (blk == part->part.start) {
-			rootfs.data = buf;
-			rootfs.size = part->expected;
-			ret = recovery_validate_sbe1v1k_rootfs(&rootfs);
-			if (ret)
-				return ret;
-		}
-		sha256_update(&sha, buf, len);
-		remaining -= len;
-		blk += blocks;
-		recovery_watchdog_poll();
-		recovery_service_runtime(recovery_runtime_status_leds);
-	}
-	sha256_finish(&sha, actual);
-	if (memcmp(received, actual, SHA256_SUM_LEN)) {
-		printf("SBE1V1K rootfs SHA-256 readback mismatch\n");
-		return -EIO;
-	}
-	return 0;
-}
-
-static int recovery_mmc_stream_verify_sbe1v1k_firmware(void)
-{
-	int ret;
-
-	ret = recovery_mmc_stream_verify_rootfs(&recovery_stream.parts[1]);
-	if (ret)
-		return ret;
-
-	return recovery_mmc_stream_commit_kernel(&recovery_stream.parts[0]);
-}
-
-static int recovery_mmc_stream_finish(void)
-{
-	int ret;
-
-	ret = recovery_mmc_stream_flush();
-	if (ret)
-		return ret;
-	if (recovery_stream.input_received != recovery_stream.total_expected)
-		return -EIO;
-	if (!recovery_stream.tar_end || !recovery_stream.tar_seen_control ||
-	    !recovery_stream.tar_seen_kernel || !recovery_stream.tar_seen_rootfs ||
-	    recovery_stream.parts[0].written != recovery_stream.parts[0].expected ||
-	    recovery_stream.parts[1].written != recovery_stream.parts[1].expected)
-		return -EINVAL;
-	prog_write_done = prog_write_total;
-	prog_done = prog_total;
-
-	/* Never recurse into lwIP from httpd_post_finished(). Leave /status
-	 * in phase 2 until the main loop has verified both written payloads.
-	 */
-	recovery_stream.verifying = true;
-	return 0;
 }
 
 struct recovery_factory_part {
@@ -3583,7 +3313,16 @@ static void recovery_fit_digest(const void *fit, size_t size, char *hex)
 	size_t i;
 
 	sha256_starts(&sha);
-	sha256_update(&sha, fit, size);
+	while (size) {
+		size_t chunk = min_t(size_t, size, RECOVERY_MMC_WRITE_CHUNK);
+
+		sha256_update(&sha, fit, chunk);
+		fit = (const u8 *)fit + chunk;
+		size -= chunk;
+		recovery_watchdog_poll();
+		if (recovery_stream.verifying)
+			recovery_service_runtime(recovery_runtime_status_leds);
+	}
 	sha256_finish(&sha, digest);
 	for (i = 0; i < sizeof(digest); i++)
 		snprintf(hex + i * 2, 3, "%02x", digest[i]);
@@ -3650,10 +3389,12 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 	int ret;
 
 	if (!recovery_board_is_sbe1v1k() || !recovery_backend_is_mmc() || !boot_sha256[0] ||
+	    !recovery_stream.validated || layout_id != recovery_stream.profile ||
 	    (source != &sbe1v1k_layout_mainline && source != &sbe1v1k_layout_large) ||
 	    (layout != &sbe1v1k_layout_mainline && layout != &sbe1v1k_layout_large) ||
-	    recv_off != strlen(RECOVERY_SBE1V1K_REPARTITION_TOKEN) ||
-	    memcmp(recv_base, RECOVERY_SBE1V1K_REPARTITION_TOKEN, recv_off))
+	    recv_off != RECOVERY_INSTALL_LEN ||
+	    memcmp(recv_base, RECOVERY_SBE1V1K_REPARTITION_TOKEN, sizeof(RECOVERY_SBE1V1K_REPARTITION_TOKEN) - 1) ||
+	    memcmp(recv_base + sizeof(RECOVERY_SBE1V1K_REPARTITION_TOKEN) - 1, recovery_stream.digest, 64))
 		return -EPERM;
 
 	ret = recovery_verify_sbe1v1k_gpt(source, true);
@@ -3707,11 +3448,13 @@ static void recovery_service_runtime(struct recovery_status_led_ctrl *status_led
 }
 
 /* The assistant and recovery page accept the same dual-layout image. */
-static unsigned long recovery_firmware_limit(void)
+static unsigned long recovery_firmware_limit(enum recovery_sbe1v1k_layout profile)
 {
 	unsigned long limit = env_get_hex("recovery_max", 0);
+	unsigned long max_size = profile == RECOVERY_SBE1V1K_LAYOUT_LARGE ?
+		1024UL << 20 : 129UL << 20;
 
-	return limit && limit < RECOVERY_FIRMWARE_MAX ? limit : RECOVERY_FIRMWARE_MAX;
+	return limit ? min(limit, max_size) : max_size;
 }
 
 /* Only dynamic endpoints here; static files come from fsdata */
@@ -3971,7 +3714,7 @@ static int recovery_open_partitions(struct fs_file *file)
 	if (recovery_backup_active)
 		return recovery_http_error(file, "409 Conflict",
 					   "A backup stream is already active.\n");
-	if (recovery_storage_busy() || recovery_stream.active)
+	if (recovery_storage_busy() || (recovery_stream.data && prog_phase != 3))
 		return recovery_http_error(file, "409 Conflict",
 					   "A destructive storage operation is active.\n");
 
@@ -4083,7 +3826,7 @@ static int recovery_open_backup(struct fs_file *file, const char *path)
 	if (recovery_backup_active)
 		return recovery_http_error(file, "409 Conflict",
 					   "A backup stream is already active.\n");
-	if (recovery_storage_busy() || recovery_stream.active)
+	if (recovery_storage_busy() || (recovery_stream.data && prog_phase != 3))
 		return recovery_http_error(file, "409 Conflict",
 					   "A destructive storage operation is active.\n");
 
@@ -4219,7 +3962,7 @@ static int recovery_open_status(struct fs_file *file)
 			    (unsigned int)prog_erase_total,
 			    (unsigned int)prog_write_done,
 			    (unsigned int)prog_write_total,
-			    recovery_stream.active && recovery_stream.prepared,
+			    recovery_stream.prepared,
 			    prog_phase == 3, prog_phase < 0, prog_phase,
 			    prog_reboot, update_sha256);
 	if (json_len < 0 || (size_t)json_len >= sizeof(json))
@@ -4244,12 +3987,12 @@ static int recovery_open_about(struct fs_file *file)
 		;
 
 	json_len = snprintf(json, sizeof(json),
-			    "{\"sbe_api\":3,\"boot_ready\":%d,\"boot_sha256\":\"%s\",\"u_boot\":\"%s\","
+			    "{\"sbe_api\":4,\"boot_ready\":%d,\"boot_sha256\":\"%s\",\"u_boot\":\"%s\","
 			    "\"layout\":\"%s\",\"kernel_pad\":%lu,\"firmware_max\":%lu,"
 			    "\"rootarg\":\"%s\",\"uboot_part\":\"%s\",\"firmware_locked\":%d,\"web_update\":%d}\n",
 			    boot_ready, boot_sha256, version, layout_name,
 			    layout ? (ulong)layout->kernel_pad : 0UL,
-			    layout ? recovery_firmware_limit() : 0UL,
+			    layout ? recovery_firmware_limit(layout->id) : 0UL,
 			    layout ? layout->rootarg : "", layout ? layout->uboot_part : "",
 			    !layout || prog_phase == -1,
 			    boot_ready && web_update_ready && !boot_sha256[0] && prog_phase != -1);
@@ -4451,11 +4194,11 @@ int fs_read_custom(struct fs_file *file, char *buffer, int count)
 
 /* HTTP POST handlers */
 /* Accept exactly the profile and board sent by the paired clients. */
-static bool recovery_firmware_query(const char *query)
+static bool recovery_firmware_query(const char *query, enum recovery_sbe1v1k_layout profile)
 {
-	if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
+	if (profile == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
 		return !strcmp(query, "?format=tar&profile=mainline&board=askey_sbe1v1k");
-	if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE)
+	if (profile == RECOVERY_SBE1V1K_LAYOUT_LARGE)
 		return !strcmp(query, "?format=tar&profile=large&board=askey_sbe1v1k");
 	return false;
 }
@@ -4530,8 +4273,9 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 	static const char prepare[] = "/action/prepare/firmware";
 	static const char upload[] = "/upload/firmware";
 	static const char install[] = "/action/repartition";
+	static const char commit[] = "/action/commit";
 	static const char update[] = "/upload/uboot";
-	bool firmware;
+	enum recovery_sbe1v1k_layout target;
 
 	(void)http_request;
 	(void)http_request_len;
@@ -4552,35 +4296,51 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 	if (!recovery_board_is_sbe1v1k() || !recovery_backend_is_mmc() || content_len <= 0)
 		goto reject;
 
-	current_prepare_only = !strncmp(uri, prepare, sizeof(prepare) - 1) &&
-		recovery_firmware_query(uri + sizeof(prepare) - 1);
-	firmware = !strncmp(uri, upload, sizeof(upload) - 1) &&
-		recovery_firmware_query(uri + sizeof(upload) - 1);
-	if (firmware) {
-		if (!recovery_stream.active || !recovery_stream.prepared ||
-		    recovery_stream.profile != active_sbe1v1k_layout ||
+	current_prepare_only = false;
+	post_dest = recv_base;
+	if (recovery_stream.prepared) {
+		if (strncmp(uri, upload, sizeof(upload) - 1) ||
+		    !recovery_firmware_query(uri + sizeof(upload) - 1, recovery_stream.profile) ||
 		    recovery_stream.total_expected != content_len ||
 		    recovery_check_sbe1v1k_map(active_sbe1v1k_layout))
 			goto reject;
+		post_dest = recovery_stream.data;
 		recovery_stream.prepared = false;
 		prog_phase = 2;
 	} else {
-		/* Do not replace an erased, prepared stream with another operation. */
-		if (recovery_stream.active)
-			goto reject;
-		if (!strncmp(uri, update, sizeof(update) - 1)) {
+		if (recovery_stream.validated) {
+			if (prog_phase == 5) {
+				if (strncmp(uri, install, sizeof(install) - 1) ||
+				    uri[sizeof(install) - 1] != '?' || !boot_sha256[0] ||
+				    content_len != RECOVERY_INSTALL_LEN ||
+				    recovery_layout_from_uri(uri, &target) || target != recovery_stream.profile)
+					goto reject;
+			} else if (prog_phase != 3 || !boot_ready || content_len != 64 ||
+				   strncmp(uri, commit, sizeof(commit) - 1) ||
+				   !recovery_firmware_query(uri + sizeof(commit) - 1, active_sbe1v1k_layout)) {
+				goto reject;
+			}
+		} else if (!strncmp(uri, update, sizeof(update) - 1)) {
 			if (!recovery_begin_update(uri + sizeof(update) - 1, content_len))
 				goto reject;
-		} else if (content_len > RECOVERY_PREPARE_BODY_MAX) {
-			goto reject;
-		} else if (current_prepare_only) {
-			if (env_get_yesno("recovery_stream") != 1 || !boot_ready)
+			post_dest = update_fit;
+		} else {
+			if (strncmp(uri, prepare, sizeof(prepare) - 1) ||
+			    uri[sizeof(prepare) - 1] != '?' || content_len > 10 ||
+			    env_get_yesno("recovery_stream") != 1)
 				goto reject;
-		} else if (strncmp(uri, install, sizeof(install) - 1) ||
-			   uri[sizeof(install) - 1] != '?' || !boot_sha256[0] ||
-			   content_len != strlen(RECOVERY_SBE1V1K_REPARTITION_TOKEN) ||
-			   recovery_layout_from_uri(uri, &current_repartition_layout)) {
-			goto reject;
+			target = active_sbe1v1k_layout;
+			if (recovery_firmware_query(uri + sizeof(prepare) - 1, target)) {
+				if (!boot_ready)
+					goto reject;
+				recovery_stream.installing = false;
+			} else {
+				if (!boot_sha256[0] || recovery_layout_from_uri(uri, &target))
+					goto reject;
+				recovery_stream.installing = true;
+			}
+			recovery_stream.profile = target;
+			current_prepare_only = true;
 		}
 		prog_phase = 0;
 		prog_done = prog_total = 0;
@@ -4623,17 +4383,7 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p)
 			pbuf_free(p);
 			return ERR_ARG;
 		}
-		if (recovery_stream.active) {
-			if (recovery_mmc_stream_append(q->payload, clen)) {
-				post_ok = 0;
-				prog_phase = -1;
-				recovery_mmc_stream_reset();
-				pbuf_free(p);
-				return ERR_IF;
-			}
-		} else {
-			memcpy((update_fit ?: recv_base) + recv_off, q->payload, clen);
-		}
+		memcpy(post_dest + recv_off, q->payload, clen);
 		recv_off += clen;
 	}
     recved = p->tot_len;
@@ -4665,22 +4415,25 @@ void httpd_post_finished(void *connection, char *response_uri, u16_t response_ur
 		goto fail;
 	if (current_prepare_only) {
 		recv_base[recv_off] = '\0';
-		if (!recovery_string_is_uint((const char *)recv_base) || recv_off > 9)
+		if (!recovery_string_is_uint((const char *)recv_base) || recv_off > 10)
 			goto fail;
 		ret = strict_strtoul((const char *)recv_base, 10, &requested_size);
-		if (ret || requested_size < 1024 || requested_size > recovery_firmware_limit())
+		if (ret || requested_size < 1024 || requested_size > recovery_firmware_limit(recovery_stream.profile))
 			goto fail;
 		prepare_size = requested_size;
 		prepare_request = -1;
 		sys_timeout(RECOVERY_PREPARE_START_DELAY_MS, prepare_delay_cb, NULL);
-	} else if (recovery_stream.active) {
-		if (recovery_mmc_stream_finish())
-			goto fail;
+	} else if (post_dest == recovery_stream.data ||
+		   (recovery_stream.validated && recv_total == 64)) {
+		if (recovery_stream.validated) {
+			if (memcmp(recv_base, recovery_stream.digest, 64))
+				goto fail;
+			recovery_stream.installing = false;
+			prog_phase = 2;
+		}
+		/* Run validation and I/O outside lwIP callbacks. */
+		recovery_stream.verifying = true;
 	} else {
-		if (!update_fit &&
-		    (recv_total != strlen(RECOVERY_SBE1V1K_REPARTITION_TOKEN) ||
-		     memcmp(recv_base, RECOVERY_SBE1V1K_REPARTITION_TOKEN, recv_total)))
-			goto fail;
 		flash_request = -1;
 		sys_timeout(FLASH_START_DELAY_MS, post_delay_cb, NULL);
 	}
@@ -4736,7 +4489,7 @@ static int flash_image(struct recovery_status_led_ctrl *status_leds)
 		}
 	} else {
 		boot_ready = false;
-		ret = recovery_change_sbe1v1k_profile(status_leds, current_repartition_layout);
+		ret = recovery_change_sbe1v1k_profile(status_leds, recovery_stream.profile);
 	}
 	if (!ret) {
 		boot_ready = recovery_boot_ready();
@@ -4890,12 +4643,19 @@ int run_http_recovery(void)
 		else if (use_link_leds)
 			recovery_led_poll(&leds);
 		if (recovery_stream.verifying) {
-			rc = recovery_mmc_stream_verify_sbe1v1k_firmware();
+			rc = recovery_flash_firmware();
+			if (!rc && recovery_stream.installing) {
+				recovery_fit_digest(recovery_stream.data, recovery_stream.total_expected,
+						    recovery_stream.digest);
+				recovery_stream.verifying = false;
+				prog_phase = 5;
+				continue;
+			}
 			recovery_mmc_stream_reset();
 			if (rc) {
 				post_ok = 0;
 				prog_phase = -1;
-				printf("Firmware readback failed: %d\n", rc);
+				printf("Firmware validation or write failed: %d\n", rc);
 			} else {
 				prog_phase = 3;
 				prog_reboot = 1;
@@ -4903,16 +4663,16 @@ int run_http_recovery(void)
 			}
 		}
 		if (prepare_request > 0) {
-			recovery_debug_printf("Preparing destructive eMMC stream for %lu bytes...\n",
+			recovery_debug_printf("Reserving memory for %lu bytes...\n",
 					      (ulong)prepare_size);
 			rc = recovery_mmc_stream_prepare(prepare_size);
 			prepare_request = 0;
 			if (rc) {
 				prog_phase = -1;
-				printf("Destructive stream preparation failed: %d\n",
+				printf("Firmware upload preparation failed: %d\n",
 				       rc);
 			} else {
-				recovery_debug_printf("Target erase complete; waiting for image stream.\n");
+				recovery_debug_printf("Ready for firmware upload.\n");
 			}
 		}
 		if (flash_request > 0) {

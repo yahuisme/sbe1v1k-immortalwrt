@@ -10,7 +10,7 @@ const board = 'BOARD=askey_sbe1v1k\n';
 const pin = 'SBE1V1K_LAYOUT=mainline\n';
 const dual = 'SBE1V1K_LAYOUTS=mainline,large\n';
 const MiB = 1 << 20;
-const about = {sbe_api: 3, boot_ready: 1, boot_sha256: 'a'.repeat(64), u_boot: 'U-Boot test', layout: 'mainline', kernel_pad: 7 * MiB,
+const about = {sbe_api: 4, boot_ready: 1, boot_sha256: 'a'.repeat(64), u_boot: 'U-Boot test', layout: 'mainline', kernel_pad: 7 * MiB,
   firmware_max: 129 * MiB, firmware_locked: 0, rootarg: '/dev/mmcblk0p27', uboot_part: '0#rsvd_2'};
 
 // Independent layout oracle: the installer's complete Mainline map.
@@ -59,7 +59,7 @@ function squashfs(used = 96, version = 4) {
 function image(control = board + dual, root = squashfs(), kernel = fit()) {
   const tar = Buffer.concat([...entry('', '', '5'), ...entry('CONTROL', control), ...entry('kernel', kernel),
     ...entry('root', root), Buffer.alloc(1024)].map(b => Buffer.from(b)));
-  return new Blob([fwtool(tar, 1, Buffer.concat([Buffer.alloc(8), Buffer.from('{}')]))]);
+  return new Blob([fwtool(tar, 1, Buffer.concat([Buffer.alloc(8), Buffer.from('{"supported_devices":["askey,sbe1v1k"]}')]))]);
 }
 
 // Bitwise reference independent of the page's lookup table. fwtool stores the uncomplemented CRC.
@@ -181,7 +181,7 @@ function largeRows() {
 function checkNativeLayouts() {
   const src = fs.readFileSync(__dirname + '/../uboot/files/net/lwip/httpd_recovery.c', 'utf8');
   const routes = [...src.matchAll(/"(\/(?:upload|action)\b[^"\s?]*)"/g)].map(m => m[1]);
-  assert.deepEqual([...new Set(routes)].sort(), ['/action/prepare/firmware', '/action/repartition', '/upload/firmware', '/upload/uboot']);
+  assert.deepEqual([...new Set(routes)].sort(), ['/action/commit', '/action/prepare/firmware', '/action/repartition', '/upload/firmware', '/upload/uboot']);
   assert.ok(!/backup\/all\.tar|restore_prepare_request|qwrt_button|prepare_auth|TARGET_UBOOT/.test(src));
   assert.ok(src.includes('"qwrt"'), 'recognize and block unsupported layouts');
   const update = src.split('static int recovery_update_boot(')[1].split('\n}')[0];
@@ -236,7 +236,20 @@ async function checkLarge() {
     assert.equal(p.get('upload-button').disabled, true, bad);
   }
   const recovery = await page({...largeInfo, boot_sha256: ''}, largeRows());
-  for (const control of [board, board + pin, board + dual + pin, board + dual + dual]) {
+  for (const control of [board, board + pin.replace('mainline', 'large')]) {
+    const p = await page(largeInfo, largeRows());
+    await p.select(image(control), 'renamed');
+    assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
+    p.get('upload-button').emit('click');
+    if (control === board) {
+      assert.ok(p.get('confirm-update').open && !p.posts.length);
+      p.get('cancel-update').emit('click');
+      assert.equal(p.posts.length, 0);
+      p.get('upload-button').emit('click'); p.get('confirm-write').emit('click');
+    }
+    assert.equal(p.posts[0].url, '/action/prepare/firmware' + largeQuery);
+  }
+  for (const control of [board + pin, board + dual + pin, board + dual + dual]) {
     await recovery.select(image(control));
     assert.equal(recovery.get('upload-button').disabled, true);
   }
@@ -282,7 +295,7 @@ async function checkSafety() {
   await refuse('missing p28', partitions().filter(p => p.number !== 28), image());
   await refuse('extra tail', partitions().concat({...partitions().at(-1), number: 44}), image());
   await refuse('missing API', partitions(), image(), {sbe_api: undefined});
-  await refuse('stale API', partitions(), image(), {sbe_api: 2});
+  await refuse('stale API', partitions(), image(), {sbe_api: 3});
   const valid = Buffer.from(await image().arrayBuffer());
   const signed = fwtool(valid, 0, Buffer.from('signature'));
   const p = await page();
@@ -293,6 +306,11 @@ async function checkSafety() {
     copy[offset] ^= 1;
     return new Blob([copy]);
   }
+  const wrong = Buffer.from(valid.subarray(0, -16));
+  wrong[wrong.lastIndexOf('askey,sbe1v1k')] = 120;
+  const size = valid.readUInt32BE(valid.length - 4);
+  await refuse('wrong metadata', partitions(), new Blob([fwtool(wrong.subarray(0, valid.length - size), 1,
+    wrong.subarray(valid.length - size))]));
   await refuse('no metadata', partitions(), image().slice(0, -26));
   await refuse('oversized trailer', partitions(), flipped(valid, valid.length - 4));
   await refuse('bad CRC', partitions(), flipped(valid, valid.length - 12));
@@ -380,7 +398,7 @@ async function checkUpdate() {
   (await select(p)).emit('click');
   p.info.boot_ready = 0; await p.timers[1000]();
   p.get('confirm-write').emit('click'); assert.equal(p.posts.length, 0);
-  p.context.setView('firmware'); assert.equal(p.get('file-input').accept, '.bin');
+  p.context.setView('firmware'); assert.equal(p.get('file-input').accept, '');
   assert.equal(p.context.selectedFile, null);
   for (const fault of ['reject', 'late', 'missing', 'erase']) {
     const q = await page(ready, partitions(), '#uboot');
@@ -481,7 +499,7 @@ async function main() {
   verify.posts[0].emit('load');
   await flush();
   // All bytes transferred, but readback is still in phase 2: no early success.
-  Object.assign(verify.status, {prepared: 0, phase: 2, in_progress: 1, write_done: 8192, write_total: 8192});
+  Object.assign(verify.status, {prepared: 0, phase: 2, in_progress: 1, erase_total: 3, erase_done: 3, write_done: 8192, write_total: 8192});
   verify.posts[1].emit('load');
   await flush();
   assert.match(verify.visible('status-message').textContent, /回读/);
@@ -502,7 +520,7 @@ async function main() {
   await missed.advance(20000);
   upload.upload.emit('progress', {lengthComputable: true, loaded: 1, total: 2});
   await missed.advance(20000);
-  Object.assign(missed.status, {prepared: 0, in_progress: 1, phase: 2, done: 20});
+  Object.assign(missed.status, {prepared: 0, in_progress: 1, phase: 2, erase_total: 3, erase_done: 3, done: 20});
   upload.emit('load');
   await flush();
   assert.match(missed.visible('status-message').textContent, /写入/);
@@ -598,7 +616,11 @@ async function main() {
   assert.equal(lost.posts.length, 1);
 
   const q = await page();
-  for (const bad of [image(board), image(board + pin), image(board + dual + pin), image().slice(512),
+  for (const control of [board, board + pin]) {
+    await q.select(image(control), 'personal.img');
+    assert.equal(q.get('upload-button').disabled, false);
+  }
+  for (const bad of [image(board + pin.replace('mainline', 'large')), image(board + dual + pin), image().slice(512),
     image(board + dual.trim()), image(board + dual + '\n'), image('BOARD=spectrum_sbe1v1k\n' + dual),
     image().slice(0, 2048), new Blob([Buffer.from('d00dfeed', 'hex')]), new Blob([])]) {
     await q.select(bad);

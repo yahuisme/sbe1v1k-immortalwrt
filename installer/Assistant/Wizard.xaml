@@ -329,6 +329,7 @@
      <CheckBox x:Name="BackupOnly" Margin="0,16,0,0" HorizontalAlignment="Center">仅备份，不刷入固件</CheckBox>
      <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0">请先断电，按提示通电。</TextBlock>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
+     <Button x:Name="ChooseImage" Visibility="Collapsed" Style="{StaticResource Plain}" Click="Run" IsEnabled="False">手选固件并引导备份</Button>
      <Button x:Name="Resume" Click="Run" Style="{StaticResource Plain}" Visibility="Collapsed" IsEnabled="False">仅备份（已在恢复页）</Button>
     </StackPanel>
     <StackPanel x:Name="Session" Visibility="Collapsed">
@@ -358,6 +359,7 @@
       <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True" Margin="0,8,0,8">完整安装 · 默认布局</RadioButton>
       <RadioButton x:Name="Expanded" GroupName="Layout" Margin="0,8,0,8">完整安装 · 大分区</RadioButton>
       <TextBlock x:Name="Impact" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="14"/>
+      <TextBlock x:Name="FirmwareHint" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#944600" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
       <Button x:Name="Write" Click="InstallNow" Style="{StaticResource Primary}">完整安装</Button>
      </StackPanel>
      <Button x:Name="ShowBackup" Style="{StaticResource Plain}" Click="OpenBackup" Margin="0,8,0,0" Visibility="Collapsed">打开备份文件夹</Button>
@@ -373,11 +375,11 @@
      <TextBlock Style="{StaticResource Note}" FontSize="16">固件写入完成，勿断电或拔线。<LineBreak/>看到自动重启后再点「完成」。</TextBlock>
      <Expander x:Name="LoginDetails" IsExpanded="False" Margin="0,16,0,0" HorizontalAlignment="Center">
       <Expander.Header>
-       <TextBlock Foreground="{StaticResource Muted}">首次登录 · 192.168.6.1</TextBlock>
+       <TextBlock Foreground="{StaticResource Muted}">首次登录</TextBlock>
       </Expander.Header>
       <StackPanel Margin="0,8,0,0">
        <TextBlock TextWrapping="Wrap">退出后，确认网卡自动获取 IP 和 DNS。</TextBlock>
-       <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">用户名 root，初始密码留空。</TextBlock>
+       <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号以固件发布说明为准。</TextBlock>
        <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">核对型号和版本，设置管理员密码并修改 Wi-Fi 密码。</TextBlock>
       </StackPanel>
      </Expander>

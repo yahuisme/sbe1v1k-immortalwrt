@@ -232,12 +232,12 @@ class PublishTests(unittest.TestCase):
         self.assertIn('LoginDetails', nodes)
         details = nodes['LoginDetails']
         self.assertEqual(details.get('IsExpanded'), 'False')
-        self.assertIn('root', ''.join(details.itertext()))
+        self.assertIn('管理地址和账号以固件发布说明为准', ''.join(details.itertext()))
         self.assertNotIn(nodes['FinishInstall'], details.iter())
         visible = ''.join(''.join(child.itertext()) for child in page if child is not details)
         for cue in ('自动重启', '断电', '拔线', '点「完成」'):
             self.assertIn(cue, visible)
-        for cue in ('刷机完成', '固件写入完成', '自动重启', '自动获取 IP 和 DNS', '192.168.6.1', 'root', '核对'):
+        for cue in ('刷机完成', '固件写入完成', '自动重启', '自动获取 IP 和 DNS', '固件发布说明', '核对'):
             self.assertIn(cue, ''.join(page.itertext()))
         self.assertEqual([(b.text, b.get('Click')) for b in page.iter() if b.tag.endswith('}Button')],
                          [('完成', 'Finish')])
@@ -347,7 +347,8 @@ class PublishTests(unittest.TestCase):
         preflight = run.split('Tftp.BootAsync(')[0]
         self.assertIn('Recovery.CheckFolder(target, full)', preflight)
         self.assertIn('Images.AdjacentFirmware(', preflight)
-        self.assertIn('firmware = Images.Firmware(path)', preflight)
+        self.assertIn('Images.Firmware(path!, AppContext.BaseDirectory)', preflight)
+        self.assertIn('Images.Firmware(path!)', preflight)
         selection = source.split('void PickBackup(')[1].split('void SetFolder(')[0]
         self.assertIn('SetFolder("")', selection.split('catch (Exception ex)')[1])
         self.assertIn('if (checkingFolder) SetFolder("");', run)
@@ -411,17 +412,33 @@ class PublishTests(unittest.TestCase):
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         prepare = source.split('static int recovery_mmc_stream_prepare(', 1)[1].split('\n}', 1)[0]
         self.assertIn('recovery_check_sbe1v1k_map(layout->id)', source)
-        for check in ('recovery_verify_sbe1v1k_gpt(layout, true)', 'recovery_boot_ready()'):
-            self.assertLess(prepare.index(check), prepare.index('recovery_mmc_erase_part('))
+        self.assertNotIn('erase', prepare)
+        migration = source.split('recovery_change_sbe1v1k_profile(', 1)[1].split('\n}', 1)[0]
+        self.assertLess(migration.index('!recovery_stream.validated'), migration.index('recovery_write_sbe1v1k_gpt('))
+        client = Path('installer/Assistant/Install.cs').read_text().split('        report(Phase.Check);')[1]
+        order = ['await Expect(4)', 'await Post("/upload/firmware"', 'await Expect(5)',
+                 '/action/repartition', 'await Identify(true)', '/action/commit', 'await Expect(3, reboot: 1)']
+        self.assertEqual(sorted(order, key=client.index), order)
+        order = ['lmb_alloc_mem(', '!recovery_stream.addr', 'map_sysmem(',
+                 '!recovery_stream.data', 'recovery_stream.prepared = true', 'prog_phase = 4']
+        self.assertEqual(sorted(order, key=prepare.index), order)
+        self.assertRegex(prepare, r'if \(ret \|\| !recovery_stream.addr\)\s+return ret \?: -ENOMEM;')
+        self.assertRegex(prepare, r'if \(!recovery_stream.data\)\s+goto release;')
+        self.assertRegex(prepare, r'release:\s+lmb_free\(recovery_stream.addr, size, LMB_NONE\);\s+return -ENOMEM;')
+        flash = source.split('static int recovery_flash_firmware(', 1)[1].split('\n}', 1)[0]
+        for check in ('recovery_verify_sbe1v1k_gpt(layout, true)', 'recovery_boot_ready()',
+                      'recovery_parse_firmware(', 'recovery_validate_sbe1v1k_kernel_fit(',
+                      'recovery_validate_sbe1v1k_rootfs('):
+            self.assertLess(flash.index(check), flash.index('recovery_mmc_erase_part('))
         for part in ('kernel', 'rootfs', 'data'):
-            self.assertIn(f'recovery_mmc_erase_part(layout->{part}_part,', prepare)
+            self.assertIn(f'recovery_mmc_erase_part(layout->{part}_part,', flash)
         self.assertNotIn('"recovery_part_', source)
         self.assertRegex(source, r'marker == RECOVERY_SBE1V1K_LAYOUT_QWRT\)\s+return -EPERM;')
         for layout in ('mainline', 'large'):
             self.assertIn(f'"?format=tar&profile={layout}&board=askey_sbe1v1k"', source)
         self.assertIn('recovery_stream.total_expected != content_len', source)
         self.assertIn('recv_off != recv_total', source)
-        self.assertLess(source.index('rc = recovery_mmc_stream_verify_sbe1v1k_firmware();'),
+        self.assertLess(source.index('rc = recovery_flash_firmware();'),
                         source.index('prog_reboot = 1;'))
 
     def test_firmware_commit_and_failure_lock(self):
@@ -429,16 +446,15 @@ class PublishTests(unittest.TestCase):
         def body(name):
             return source.split(name + '(', 1)[1].split('\n}', 1)[0]
 
-        flush = body('recovery_mmc_stream_flush')
-        self.assertLess(flush.index('memcpy(recovery_stream.kernel_head'),
-                        flush.index('memset(recovery_stream.buf, 0, blksz)'))
-        self.assertLess(flush.index('memset(recovery_stream.buf, 0, blksz)'), flush.index('blk_dwrite('))
-        verify = body('recovery_mmc_stream_verify_sbe1v1k_firmware')
-        self.assertLess(verify.index('verify_rootfs('), verify.index('commit_kernel('))
-        commit = body('recovery_mmc_stream_commit_kernel')
-        self.assertLess(commit.index('recovery_validate_sbe1v1k_kernel_fit('), commit.index('blk_dwrite('))
-        self.assertLess(commit.index('blk_dwrite('), commit.rindex('blk_dread('))
-        self.assertIn('memcmp(', commit)
+        parse = body('recovery_parse_firmware')
+        for check in ('recovery_tar_verify_checksum(', 'recovery_control_ok(', 'recovery_fwtool_ok('):
+            self.assertIn(check, parse)
+        flash = body('recovery_flash_firmware')
+        self.assertLess(flash.index('recovery_write_verified(&rootfs'), flash.index('recovery_write_verified(&kernel'))
+        self.assertLess(flash.index('recovery_write_verified(&kernel, 512'), flash.index('recovery_write_verified(&kernel, 0'))
+        write = body('recovery_write_verified')
+        self.assertLess(write.index('blk_dwrite('), write.index('blk_dread('))
+        self.assertIn('memcmp(', write)
         post = body('httpd_post_begin')
         self.assertLess(post.index('prog_phase == -1'), post.index('post_ok = 0'))
         self.assertIn('!layout || prog_phase == -1', body('recovery_open_about'))
@@ -480,7 +496,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Verified(saved, backupOnly);', source)
         self.assertIn('!saved.Device.Paired || firmware == null', source)
         self.assertIn('InstallOptions.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;', source)
-        self.assertIn('Recovery.Install(link, saved, bytes, plan, ReportInstall)', source)
+        self.assertIn('Recovery.Install(link, saved, package, plan, ReportInstall)', source)
         guide = Path(GUIDE).read_text().split('## 免拆安装与重装')[1].split('## 日常升级')[0]
         self.assertNotIn('SBE1V1K_REPARTITION', guide)
         _, nodes = self.wizard_nodes()

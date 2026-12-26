@@ -1,6 +1,8 @@
 using System.IO;
-using System.Formats.Tar;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace Assistant;
 
@@ -25,7 +27,7 @@ internal static class Images
     internal static void VerifyFirmware(byte[] bytes, string pin)
     {
         if (pin.Length != 64 || !string.Equals(pin, Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("固件 SHA-256 不符。请使用同一版的助手和固件。");
+            throw new InvalidDataException("相邻固件与同版 SHA-256 不符。");
     }
 
     // Only the published basename beside the executable, never the working directory or a wildcard.
@@ -35,43 +37,166 @@ internal static class Images
         return File.Exists(path) ? path : null;
     }
 
-    // Retain the exact checked bytes. The picker path is never reopened for the upload.
-    public static byte[] Firmware(string path, string? directory = null)
+    internal enum Mark { Unspecified, Mainline, Large, Dual }
+    internal sealed record Contents(Mark Layout, int Kernel, int Root, int Total)
     {
-        string pin = Path.Combine(directory ?? AppContext.BaseDirectory, "boot", "firmware.sha256");
-        if (!File.Exists(pin) || new FileInfo(pin).Length is < 64 or > 66)
-            throw new InvalidDataException("缺少有效的固件校验值。请完整解压正式发布的助手 ZIP。");
+        public bool Accepts(bool large) => large
+            ? Layout != Mark.Mainline && Kernel <= (32 << 20) && Root <= (1024 << 20) && Total <= (1024 << 20)
+            : Layout != Mark.Large && Kernel <= (7 << 20) && Root <= (122 << 20) && Total <= (129 << 20);
+    }
+
+    internal sealed record Package(byte[] Bytes, Contents Info, string? Pin = null)
+    {
+        public void Recheck(bool large)
+        {
+            if (Pin != null) VerifyFirmware(Bytes, Pin);
+            if (Inspect(Bytes) != Info || !Info.Accepts(large))
+                throw new InvalidDataException("固件已变更或不适用于目标布局。");
+        }
+    }
+
+    // Only automatic selection supplies the release directory. Never reopen the picker path for upload.
+    internal static Package Firmware(string path, string? directory = null)
+    {
+        string? pin = null;
+        if (directory != null)
+        {
+            string file = Path.Combine(directory, "boot", "firmware.sha256");
+            if (!File.Exists(file) || new FileInfo(file).Length is < 64 or > 66)
+                throw new InvalidDataException("缺少有效的同版固件校验值。");
+            pin = File.ReadAllText(file).TrimEnd('\r', '\n');
+        }
         using var input = File.OpenRead(path);
-        if (input.Length is < 4096 or > (129L << 20)) throw new InvalidDataException("固件大小异常。");
+        CheckSize(input.Length);
         byte[] bytes = new byte[(int)input.Length];
         input.ReadExactly(bytes);
-        VerifyFirmware(bytes, File.ReadAllText(pin).TrimEnd('\r', '\n'));
-        const string prefix = "sysupgrade-askey_sbe1v1k/";
-        using var reader = new TarReader(new MemoryStream(bytes, writable: false));
-        TarEntry Member(string name, long max)
+        if (pin != null) VerifyFirmware(bytes, pin);
+        return new(bytes, Inspect(bytes), pin);
+    }
+
+    static void CheckSize(long size)
+    {
+        if (size is < 4096 or > (1024L << 20)) throw new InvalidDataException("固件不完整或超过 1024 MiB。");
+    }
+
+    // Read the four physical headers: logical tar readers may hide extensions or accept a missing end marker.
+    static int Octal(ReadOnlySpan<byte> field)
+    {
+        while (!field.IsEmpty && field[0] == ' ') field = field[1..];
+        long value = 0;
+        int i = 0;
+        for (; i < field.Length && field[i] is >= 48 and <= 55; i++) value = value * 8 + field[i] - '0';
+        if (i == 0 || value > int.MaxValue || field[i..].ContainsAnyExcept((byte)0, (byte)' '))
+            throw new InvalidDataException("tar 数值异常。");
+        return (int)value;
+    }
+
+    internal static Contents Inspect(byte[] bytes)
+    {
+        CheckSize(bytes.Length);
+        int offset = 0;
+        ReadOnlySpan<byte> Member(string name, int min, int max)
         {
-            var entry = reader.GetNextEntry();
-            if (entry == null || entry.Name != prefix + name || entry.Length > max ||
-                (name == "" ? entry.EntryType != TarEntryType.Directory :
-                 entry.EntryType != TarEntryType.RegularFile || entry.Length == 0))
-                throw new InvalidDataException("固件结构或分区容量不符：" + name);
-            return entry;
+            if (bytes.Length - offset < 512) throw new InvalidDataException("固件文件不完整。");
+            var header = bytes.AsSpan(offset, 512);
+            offset += 512;
+            int sum = 8 * 32;
+            for (int i = 0; i < 512; i++) if (i < 148 || i >= 156) sum += header[i];
+            int size = Octal(header.Slice(124, 12));
+            byte[] path = Encoding.ASCII.GetBytes("sysupgrade-askey_sbe1v1k/" + name);
+            // The POSIX prefix overlaps GNU atime/ctime. Neither format may redirect a member.
+            bool gnu = header.Slice(257, 8).SequenceEqual("ustar  \0"u8);
+            if (!header.StartsWith(path) || header[path.Length..100].ContainsAnyExcept((byte)0) ||
+                (!gnu && (!header.Slice(257, 6).SequenceEqual("ustar\0"u8) || !header.Slice(263, 2).SequenceEqual("00"u8))) ||
+                header[(gnu ? 369 : 345)..500].ContainsAnyExcept((byte)0) || sum != Octal(header.Slice(148, 8)) ||
+                (name == "" ? header[156] != '5' : header[156] is not (0 or 48)) ||
+                size < min || size > max || size > bytes.Length - offset)
+                throw new InvalidDataException("sysupgrade tar 结构或容量不符：" + name);
+            var data = bytes.AsSpan(offset, size);
+            offset += (size + 511) & ~511;
+            return data;
         }
-        Member("", 0);
-        var control = Member("CONTROL", 4096);
-        using var text = new StreamReader(control.DataStream!);
-        if (text.ReadToEnd() != "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUTS=mainline,large\n")
-            throw new InvalidDataException("请选择本项目的双布局固件。");
-        static void Magic(TarEntry entry, ReadOnlySpan<byte> expected)
+        Member("", 0, 0);
+        var control = Member("CONTROL", 1, 256);
+        Mark layout = Encoding.ASCII.GetString(control) switch
         {
-            Span<byte> header = stackalloc byte[4];
-            entry.DataStream!.ReadExactly(header);
-            if (!header.SequenceEqual(expected)) throw new InvalidDataException("固件内容不符：" + entry.Name);
+            "BOARD=askey_sbe1v1k\n" => Mark.Unspecified,
+            "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUT=mainline\n" => Mark.Mainline,
+            "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUT=large\n" => Mark.Large,
+            "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUTS=mainline,large\n" => Mark.Dual,
+            _ => throw new InvalidDataException("CONTROL 板型或布局声明不符。")
+        };
+        var kernel = Member("kernel", 40, 32 << 20);
+        uint fit = ReadUInt32BigEndian(kernel[4..]);
+        if (ReadUInt32BigEndian(kernel) != 0xd00dfeed || fit < 40 || fit > kernel.Length)
+            throw new InvalidDataException("内核 FIT 格式或长度异常。");
+        var root = Member("root", 96, 1024 << 20);
+        ulong used = ReadUInt64LittleEndian(root[40..]);
+        if (!root.StartsWith("hsqs"u8) || ReadUInt16LittleEndian(root[28..]) != 4 || used < 96 || used > (ulong)root.Length)
+            throw new InvalidDataException("根文件系统 SquashFS 格式或长度异常。");
+        var info = new Contents(layout, kernel.Length, root.Length, bytes.Length);
+        if (!info.Accepts(false) && !info.Accepts(true)) throw new InvalidDataException("固件超过声明布局的容量。");
+        CheckFwtool(bytes, offset);
+        return info;
+    }
+
+    static readonly uint[] CrcTable = Enumerable.Range(0, 256).Select(index =>
+    {
+        uint v = (uint)index;
+        for (int i = 0; i < 8; i++) v = (v >> 1) ^ ((v & 1) == 0 ? 0u : 0xedb88320u);
+        return v;
+    }).ToArray();
+
+    static void CheckFwtool(byte[] bytes, int tarEnd)
+    {
+        static InvalidDataException Bad() => new("固件 fwtool 信息或 CRC32 校验不符。");
+        int end = bytes.Length;
+        int Trailer(uint type)
+        {
+            int pos = end - 16;
+            if (pos < tarEnd + 1024) throw Bad();
+            var trailer = bytes.AsSpan(pos, 16);
+            uint size = ReadUInt32BigEndian(trailer[12..]);
+            if (!trailer.StartsWith("FWx0"u8) || ReadUInt32BigEndian(trailer[8..]) != type << 24 ||
+                size <= (type == 1 ? 24 : 16) || size > end - tarEnd - 1024 || size > 65536) throw Bad();
+            end -= (int)size;
+            return pos;
         }
-        Magic(Member("kernel", 7L << 20), [0xd0, 0x0d, 0xfe, 0xed]);
-        Magic(Member("root", 122L << 20), "hsqs"u8);
-        if (reader.GetNextEntry() != null) throw new InvalidDataException("固件含额外条目。");
-        return bytes;
+        // Check the optional signature block CRC, not publisher identity.
+        int signature = bytes[^8] == 0 ? Trailer(0) : -1;
+        int metadata = Trailer(1);
+        // Two or more zero blocks, followed by the eight-byte fwtool v0 header.
+        if (end % 512 != 0 || bytes.AsSpan(tarEnd, end - tarEnd + 8).ContainsAnyExcept((byte)0)) throw Bad();
+        uint crc = uint.MaxValue;
+        int offset = 0;
+        void CheckCrc(int stop)
+        {
+            // fwtool stores the running CRC without the final inversion.
+            while (offset < stop) crc = (crc >> 8) ^ CrcTable[(crc ^ bytes[offset++]) & 255];
+            if (crc != ReadUInt32BigEndian(bytes.AsSpan(stop + 4))) throw Bad();
+        }
+        CheckCrc(metadata);
+        if (signature >= 0) CheckCrc(signature);
+        try
+        {
+            using var doc = JsonDocument.Parse(bytes.AsMemory(end + 8, metadata - end - 8));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) throw Bad();
+            var names = new HashSet<string>();
+            bool supported = false;
+            foreach (var property in doc.RootElement.EnumerateObject())
+            {
+                if (!names.Add(property.Name)) throw Bad();
+                if (property.Name is not ("supported_devices" or "new_supported_devices")) continue;
+                if (property.Value.ValueKind != JsonValueKind.Array) throw Bad();
+                foreach (var device in property.Value.EnumerateArray())
+                {
+                    if (device.ValueKind != JsonValueKind.String) throw Bad();
+                    supported |= device.ValueEquals("askey,sbe1v1k");
+                }
+            }
+            if (!supported) throw new InvalidDataException("固件元数据未列出 askey,sbe1v1k。");
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { throw Bad(); }
     }
 
     // Only serve these verified bytes, never reopen a filename from an RRQ.

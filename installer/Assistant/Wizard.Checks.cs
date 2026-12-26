@@ -76,7 +76,7 @@ public partial class Wizard
         BackupOnly.IsChecked = true;
         CheckSteps(2, true);
         LayoutPage();
-        if (!BackupMode || PrepTitle.Text != "备份准备" || FullBackup.IsChecked != true ||
+        if (ChooseImage.Visibility != Visibility.Collapsed || !BackupMode || PrepTitle.Text != "备份准备" || FullBackup.IsChecked != true ||
             Start.Visibility != Visibility.Visible || Resume.Visibility != Visibility.Visible ||
             !Equals(Resume.Content, "仅备份（已在恢复页）") || Resume.Style != FindResource("Plain") ||
             Resume.ActualWidth <= 0 || Resume.ActualWidth > Destination.ActualWidth)
@@ -162,18 +162,23 @@ public partial class Wizard
         if (!Activity.IsIndeterminate || InstallOptions.Visibility != Visibility.Collapsed ||
             ShowBackup.Visibility != Visibility.Collapsed || backup != null)
             throw new InvalidOperationException("Unverified backup");
+        var sample = new Images.Package([1], new(Images.Mark.Unspecified, 40, 96, 4608));
+        imageName = new string('W', 200);
         var saved = new Recovery.Backup(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"),
             [(Images.First, BootPins.FirstSize, BootPins.FirstSha)], new(false, false, true));
         foreach (bool large in new[] { false, true })
         {
             BeginSession(false);
-            firmware = [1];
+            firmware = sample;
             Verified(saved with { Device = new(large, true, true) }, false);
             LayoutPage();
             if (Selection != Recovery.Plan.SystemOnly || KeepBoot.Visibility != Visibility.Visible ||
                 Standard.Visibility != Visibility.Visible || Expanded.Visibility != Visibility.Visible ||
                 Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth || Session.ActualWidth > Viewport.ActualWidth)
                 throw new InvalidOperationException("Unsafe reinstall default or narrow layout");
+            if (!Write.IsEnabled || FirmwareHint.Visibility != Visibility.Visible ||
+                !FirmwareHint.Text.Contains(large ? "kernel" : "0:HLOS") || !CheckedFile.Text.Contains("手选"))
+                throw new InvalidOperationException("Missing target-specific upgrade warning");
             Expanded.IsChecked = true;
             if (Selection != Recovery.Plan.Large || Impact.Text.Contains("重建") == large)
                 throw new InvalidOperationException("Wrong GPT impact");
@@ -181,17 +186,24 @@ public partial class Wizard
             if (Selection != Recovery.Plan.Mainline || Impact.Text.Contains("重建") != large ||
                 Impact.Text.Contains("不恢复原厂") != large || !Impact.Text.Contains("40"))
                 throw new InvalidOperationException("Wrong mainline target or reverse warning");
+            firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Large } };
+            UpdateImpact();
+            if (Write.IsEnabled || !FirmwareHint.Text.Contains("不符")) throw new InvalidOperationException("Wrong target enabled");
+            Expanded.IsChecked = true;
+            if (!Write.IsEnabled || FirmwareHint.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Stale refusal");
+            firmware = sample;
             KeepBoot.IsChecked = true;
-            ReportInstall(Recovery.Phase.Erase);
-            if (!attempted) throw new InvalidOperationException("Erase must lock exit even without boot installation");
+            ReportInstall(Recovery.Phase.Prepare);
+            if (!attempted || !Status.Text.Contains("准备接收") || Status.Text.Contains("擦除"))
+                throw new InvalidOperationException("Prepare must lock exit without claiming erase");
         }
         BeginSession(false);
-        firmware = [1];
+        firmware = sample;
         Verified(saved with { Device = new(true, false, true) }, false);
         if (Selection != Recovery.Plan.Large || KeepBoot.Visibility != Visibility.Collapsed || Impact.Text.Contains("重建"))
             throw new InvalidOperationException("Never default to a layout change");
         BeginSession(false);
-        firmware = [1];
+        firmware = sample;
         Verified(saved with { Device = new(false, false, false) }, false);
         CheckSteps(4, true);
         if (InstallOptions.Visibility != Visibility.Collapsed || Stop.Visibility != Visibility.Visible ||
@@ -203,13 +215,13 @@ public partial class Wizard
         if (InstallOptions.Visibility != Visibility.Collapsed || !Equals(Stop.Content, "完成"))
             throw new InvalidOperationException("No firmware but write available");
         BeginSession(false);
-        firmware = [1];
+        firmware = sample with { Pin = new string('a', 64), Info = sample.Info with { Layout = Images.Mark.Dual } };
         imageName = BootPins.FirmwareName;
         var automatic = Published(valid, saved, false);
         LayoutPage();
         if (InstallOptions.Visibility != Visibility.Visible || ShowBackup.Visibility != Visibility.Visible ||
             Stop.Visibility != Visibility.Collapsed || Standard.IsChecked != true ||
-            !CheckedFile.Text.Contains(imageName) || !Impact.Text.Contains("40"))
+            !CheckedFile.Text.Contains(imageName) || !CheckedFile.Text.Contains("SHA-256") || !Impact.Text.Contains("40"))
             throw new InvalidOperationException("Missing verified installation options");
         Expanded.IsChecked = true;
         if (!Impact.Text.Contains("27")) throw new InvalidOperationException("Missing destructive warning");
@@ -241,7 +253,7 @@ public partial class Wizard
                 throw new InvalidOperationException("Failure presented as success");
             done = null;
             BeginSession(false);
-            firmware = [1];
+            firmware = sample;
             automatic = Published(valid, saved, false);
         }
         Notify("stale notice");

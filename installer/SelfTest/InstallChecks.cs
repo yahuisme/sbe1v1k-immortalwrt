@@ -1,63 +1,141 @@
 using System.Net;
+using System.Formats.Tar;
+using System.Text;
+using static System.Buffers.Binary.BinaryPrimitives;
 using System.Security.Cryptography;
 using Assistant;
 
 internal static class InstallChecks
 {
-    static void CheckArchive(Action<bool, string> check)
+    const string Board = "BOARD=askey_sbe1v1k\n";
+    const string Dual = "SBE1V1K_LAYOUTS=mainline,large\n";
+    const string Metadata = """{"supported_devices":["askey,sbe1v1k"]}""";
+
+    // Independent bit-at-a-time fwtool reference, including the inner trailer for signatures.
+    static byte[] Append(byte[] input, byte type, byte[] payload)
+    {
+        byte[] result = [.. input, .. payload, .. new byte[16]];
+        uint crc = uint.MaxValue;
+        foreach (byte b in result.AsSpan(0, result.Length - 16))
+        {
+            crc ^= b;
+            for (int bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ ((crc & 1) == 0 ? 0u : 0xedb88320u);
+        }
+        var trailer = result.AsSpan(result.Length - 16);
+        "FWx0"u8.CopyTo(trailer);
+        WriteUInt32BigEndian(trailer[4..], crc);
+        trailer[8] = type;
+        WriteUInt32BigEndian(trailer[12..], (uint)payload.Length + 16);
+        return result;
+    }
+
+    internal static byte[] Archive(string layout = Dual, string metadata = Metadata, Action<byte[]>? alter = null)
     {
         using var data = new MemoryStream();
         const string dir = "sysupgrade-askey_sbe1v1k/";
-        using (var tar = new System.Formats.Tar.TarWriter(data, System.Formats.Tar.TarEntryFormat.Gnu, true))
+        using (var tar = new TarWriter(data, TarEntryFormat.Ustar, true))
         {
-            tar.WriteEntry(new System.Formats.Tar.GnuTarEntry(System.Formats.Tar.TarEntryType.Directory, dir));
-            void Add(string name, byte[] bytes) => tar.WriteEntry(new System.Formats.Tar.GnuTarEntry(
-                System.Formats.Tar.TarEntryType.RegularFile, dir + name) { DataStream = new MemoryStream(bytes) });
-            Add("CONTROL", "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUTS=mainline,large\n"u8.ToArray());
-            Add("kernel", [0xd0,0x0d,0xfe,0xed]);
-            Add("root", "hsqs"u8.ToArray());
+            tar.WriteEntry(new UstarTarEntry(TarEntryType.Directory, dir));
+            void Add(string name, byte[] bytes) => tar.WriteEntry(new UstarTarEntry(
+                TarEntryType.RegularFile, dir + name) { DataStream = new MemoryStream(bytes) });
+            Add("CONTROL", Encoding.UTF8.GetBytes(Board + layout));
+            byte[] fit = new byte[40], root = new byte[96];
+            WriteUInt32BigEndian(fit, 0xd00dfeed);
+            WriteUInt32BigEndian(fit.AsSpan(4), 40);
+            "hsqs"u8.CopyTo(root);
+            root[28] = 4;
+            WriteUInt64LittleEndian(root.AsSpan(40), 96);
+            Add("kernel", fit);
+            Add("root", root);
+        }
+        byte[] bytes = data.ToArray();
+        alter?.Invoke(bytes);
+        return Append(bytes, 1, [.. new byte[8], .. Encoding.UTF8.GetBytes(metadata)]);
+    }
+
+    static void CheckArchive(Action<bool, string> check)
+    {
+        void Reject(Action probe, string label)
+        {
+            try { probe(); throw new Exception("accepted: " + label); }
+            catch (InvalidDataException) { check(true, "reject " + label); }
         }
         var temp = Directory.CreateTempSubdirectory();
         try
         {
-            byte[] archive = data.ToArray();
-            File.WriteAllBytes(Path.Combine(temp.FullName, "other.bin"), archive);
-            check(Images.AdjacentFirmware(temp.FullName) == null, "do not guess another bin");
+            var archive = Archive();
+            string manual = Path.Combine(temp.FullName, "任意文件名");
+            File.WriteAllBytes(manual, archive);
+            check(Images.AdjacentFirmware(temp.FullName) == null, "do not guess another file");
+            check(Images.Firmware(manual).Info.Layout == Images.Mark.Dual, "manual without a pin or extension");
             string path = Path.Combine(temp.FullName, BootPins.FirmwareName);
             File.WriteAllBytes(path, archive);
             check(Images.AdjacentFirmware(temp.FullName) == path, "exact same-folder firmware");
+            Reject(() => Images.Firmware(path, temp.FullName), "missing automatic pin");
             string folder = temp.CreateSubdirectory("boot").FullName;
             File.WriteAllText(Path.Combine(folder, "firmware.sha256"), Convert.ToHexString(SHA256.HashData(archive)) + "\n");
             var held = Images.Firmware(path, temp.FullName);
-            archive[^1] ^= 1;
-            File.WriteAllBytes(path, archive);
-            check(held.SequenceEqual(data.ToArray()), "keep the checked bytes");
-            try { Images.Firmware(path, temp.FullName); throw new Exception("accepted wrong release"); }
-            catch (InvalidDataException) { check(true, "reject damaged release"); }
+            File.WriteAllBytes(path, Archive(""));
+            check(held.Bytes.SequenceEqual(archive), "keep the checked bytes");
+            Reject(() => Images.Firmware(path, temp.FullName), "wrong adjacent release");
+            check(Images.Firmware(path).Info.Layout == Images.Mark.Unspecified, "explicit selection after pin mismatch");
         }
         finally { temp.Delete(true); }
+
+        var unmarked = Images.Inspect(Archive("", """{"supported_devices":["compat warning"],"new_supported_devices":["askey,sbe1v1k","spectrum,sbe1v1k"]}"""));
+        check(unmarked.Layout == Images.Mark.Unspecified && unmarked.Accepts(false) && unmarked.Accepts(true), "BOARD only, exact new device");
+        foreach (bool large in new[] { false, true })
+        {
+            string target = large ? "large" : "mainline";
+            var info = Images.Inspect(Archive($"SBE1V1K_LAYOUT={target}\n"));
+            check(info.Accepts(large) && !info.Accepts(!large), "explicit " + target);
+            int kernel = (large ? 32 : 7) << 20, root = (large ? 1024 : 122) << 20, total = (large ? 1024 : 129) << 20;
+            var limit = unmarked with { Kernel = kernel, Root = root, Total = total };
+            check(limit.Accepts(large) && !(limit with { Kernel = kernel + 1 }).Accepts(large) &&
+                !(limit with { Root = root + 1 }).Accepts(large) && !(limit with { Total = total + 1 }).Accepts(large), target + " limits");
+        }
+        foreach (string bad in new[] { "\n", "SBE1V1K_LAYOUT=other\n", "SBE1V1K_LAYOUT=large", Dual + "SBE1V1K_LAYOUT=large\n" })
+            Reject(() => Images.Inspect(Archive(bad)), "CONTROL " + bad.Trim());
+        foreach (string bad in new[] { "{", "{}", """{"supported_devices":["askey,sbe1v1k-other"]}""",
+            """{"supported_devices":"askey,sbe1v1k"}""", """{"supported_devices":[],"supported_devices":["askey,sbe1v1k"]}""" })
+            Reject(() => Images.Inspect(Archive(metadata: bad)), "metadata " + bad);
+        // Recompute CRC so the parser itself must reject the damaged tar / files.
+        foreach (int offset in new[] { 100, 2048 + 7, 3072 + 28, 3072 + 47, 3584, 4096 })
+            Reject(() => Images.Inspect(Archive(alter: bytes => bytes[offset] ^= 1)), "archive offset " + offset);
+        var valid = Archive();
+        Reject(() => Images.Inspect(valid[..4608]), "missing fwtool trailer");
+        Reject(() => Images.Inspect(valid[..^1]), "truncated fwtool trailer");
+        var signed = Append(valid, 0, [1, 2, 3]);
+        check(Images.Inspect(signed) == Images.Inspect(valid), "optional signature");
+        signed[^17] ^= 1;
+        Reject(() => Images.Inspect(signed), "signature CRC");
+        valid[2056] ^= 1;
+        Reject(() => Images.Inspect(valid), "metadata CRC");
+        Reject(() => Images.Inspect(Append(valid, 0, [1])), "inner CRC despite valid outer CRC");
     }
 
     public static string Large(string about) => about.Replace("mainline","large").Replace("7340032","33554432")
-        .Replace("/dev/mmcblk0p27","PARTLABEL=rootfs").Replace("0#rsvd_2","0#chainloader");
+        .Replace("135266304", "1073741824").Replace("/dev/mmcblk0p27","PARTLABEL=rootfs").Replace("0#rsvd_2","0#chainloader");
 
     public static async Task Run(Recovery.Backup saved, string map, string largeMap, string about, Action<bool, string> check)
     {
         if (!saved.Device.Large) CheckArchive(check);
-        byte[] original = [3, 7, 8];
+        byte[] original = Archive();
         string pin = Convert.ToHexString(SHA256.HashData(original));
         Images.VerifyFirmware(original, pin);
         try { Images.VerifyFirmware([3, 7, 9], pin); throw new Exception("corrupt image"); }
         catch (InvalidDataException) { check(true, "image digest gate"); }
         foreach (var plan in Enum.GetValues<Recovery.Plan>())
-        foreach (var (fault, step) in new[] { ("",3), ("initial",3), ("old",0), ("device",0), ("busy",0),
-            ("pin",0), ("changed",0), ("migration",1), ("profile",1), ("staleLayout",1), ("map",1), ("noBoot",1),
-            ("shortBoot",1), ("webIdle",0), ("webBoot",1), ("webWrite",3), ("prepare",2), ("stalePrepare",2),
-            ("beforeBody",3), ("upload",3), ("rejected",3), ("lostStatus",3), ("stale",3) })
+        foreach (var (fault, step) in new[] { ("",4), ("initial",4), ("old",0), ("device",0), ("busy",0),
+            ("corrupt",0), ("wrongTarget",0), ("pin",0), ("changed",0), ("webIdle",0),
+            ("prepare",1), ("stalePrepare",1), ("beforeBody",2), ("upload",2), ("rejected",2),
+            ("validation",2), ("migration",3), ("capacity",3), ("profile",3), ("staleLayout",3),
+            ("map",3), ("noBoot",3), ("shortBoot",3), ("webBoot",3), ("commit",4),
+            ("webWrite",4), ("lostStatus",4), ("stale",4) })
         {
             bool keep = plan == Recovery.Plan.SystemOnly;
-            if (keep && (step == 1 || fault == "initial")) continue;
-            int expected = keep && step > 0 ? step - 1 : step;
+            if (keep && (step == 3 || fault is "initial" or "validation" or "commit")) continue;
+            int expected = keep && step == 4 ? 2 : step;
             bool large = keep ? saved.Device.Large : plan == Recovery.Plan.Large;
             if (fault == "staleLayout" && saved.Device.Large == large) continue;
             bool initial = fault == "initial";
@@ -69,13 +147,20 @@ internal static class InstallChecks
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             try
             {
-                await Recovery.Install(client, source, original, plan, phases.Add, limit.Token);
+                var bytes = fault == "wrongTarget" ? Archive(large ? "SBE1V1K_LAYOUT=mainline\n" : "SBE1V1K_LAYOUT=large\n") : original;
+                var package = new Images.Package(bytes, Images.Inspect(bytes));
+                if (fault == "corrupt")
+                {
+                    package = package with { Bytes = (byte[])bytes.Clone() };
+                    package.Bytes[2056] ^= 1;
+                }
+                await Recovery.Install(client, source, package, plan, phases.Add, limit.Token);
                 success = true;
             }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
             check(success == (initial || fault == "") && fake.Posts == expected &&
                 (!keep || !phases.Contains(Recovery.Phase.Boot)), $"{saved.Device.Large} {plan} {fault}: POST sequence");
-            if (step == 3)
+            if (step == 4)
             {
                 bool acknowledged = fault is "" or "initial" or "lostStatus" or "stale" or "webWrite";
                 check(phases.Contains(Recovery.Phase.Upload) &&
@@ -87,7 +172,7 @@ internal static class InstallChecks
 
     sealed class Protocol(bool fromLarge, bool large, bool keep, string fault, string map, string largeMap, string about, byte[] file) : HttpMessageHandler
     {
-        int Step => Posts == 0 ? 0 : keep ? Posts + 1 : Posts;
+        int Step => keep && Posts == 2 ? 4 : Posts;
         public int Posts { get; private set; }
         public int FinalReads { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
@@ -100,17 +185,21 @@ internal static class InstallChecks
             if (req.Method == HttpMethod.Post)
             {
                 Posts++;
-                if (Step == 3 && fault == "beforeBody") throw new HttpRequestException("connection failed");
-                var (url, payload) = Step switch {
-                    1 => ($"/action/repartition?from={origin}&layout={layout}", "SBE1V1K_REPARTITION"u8.ToArray()),
-                    2 => ("/action/prepare/firmware" + suffix, System.Text.Encoding.ASCII.GetBytes(file.Length.ToString())),
-                    3 => ("/upload/firmware" + suffix, file),
+                if (Posts == 2 && fault == "beforeBody") throw new HttpRequestException("connection failed");
+                string migration = $"?from={origin}&layout={layout}";
+                string digest = Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
+                var (url, payload) = Posts switch {
+                    1 => ("/action/prepare/firmware" + (keep ? suffix : migration), Encoding.ASCII.GetBytes(file.Length.ToString())),
+                    2 => ("/upload/firmware" + suffix, file),
+                    3 when !keep => ("/action/repartition" + migration, Encoding.ASCII.GetBytes("SBE1V1K_REPARTITION:" + digest)),
+                    4 when !keep => ("/action/commit" + suffix, Encoding.ASCII.GetBytes(digest)),
                     _ => throw new Exception("write replay") };
                 if (path != url || !(await req.Content!.ReadAsByteArrayAsync(ct)).SequenceEqual(payload))
                     throw new Exception("incorrect POST");
-                if (Step == 1 && fault == "migration" || Step == 2 && fault == "prepare" || Step == 3 && fault == "upload")
+                if (Posts == 1 && fault == "prepare" || Posts == 2 && fault == "upload" ||
+                    Posts == 3 && fault == "migration" || Posts == 4 && fault == "commit")
                     throw new HttpRequestException("ambiguous write");
-                if (Step == 3 && fault == "rejected") return Text("ERROR");
+                if (Posts == 2 && fault == "rejected") return Text("ERROR");
                 return Text("OK");
             }
             bool liveLarge = Step == 0 || fault == "staleLayout" ? fromLarge : large;
@@ -125,7 +214,12 @@ internal static class InstallChecks
                 if (fault == "pin") profile = profile.Replace(BootPins.SecondSha, "wrong");
                 if (fault == "changed" || (Posts != 0 && fault == "noBoot") || (Posts == 0 && fault == "initial"))
                     profile = profile.Replace("boot_ready\":1", "boot_ready\":0");
-                if (fault == "old") profile = profile.Replace("sbe_api\":3", "sbe_api\":2");
+                if (fault == "old") profile = profile.Replace("sbe_api\":4", "sbe_api\":3");
+                // Simulate a smaller source ceiling without allocating a 130 MiB test image.
+                if (Posts == 0 && fault == "initial" && !fromLarge && large)
+                    profile = profile.Replace("135266304", "4096");
+                if (Posts != 0 && fault == "capacity")
+                    profile = profile.Replace(liveLarge ? "1073741824" : "135266304", "4096");
                 if (Posts != 0 && fault == "profile") profile = profile.Replace("locked\":0", "locked\":1");
                 return Text(profile);
             }
@@ -138,16 +232,16 @@ internal static class InstallChecks
                 return new(HttpStatusCode.OK) { Content = body };
             }
             if (path != "/status") throw new Exception(path);
-            if (Step == 3)
+            if (Step == 4)
             {
                 FinalReads++;
                 if (fault == "lostStatus") throw new HttpRequestException("final status unavailable");
             }
-            int phase = Step switch { 0 => fault == "busy" ? 2 : 0, 2 => 4, _ => 3 };
-            return Text(System.Text.Json.JsonSerializer.Serialize(new { phase, done = phase == 4 ? file.Length : 0, error = 0, in_progress = phase == 2 ? 1 : 0,
-                update_sha256 = (Step == 0 && fault == "webIdle" || Step == 1 && fault == "webBoot" ||
-                    Step == 3 && fault == "webWrite") ? new string('a', 64) : "",
-                prepared = phase == 4 ? 1 : 0, ok = phase == 3 ? 1 : 0, reboot = Step == 3 && fault != "stale" ? 1 : 0,
+            int phase = Step switch { 0 => fault == "busy" ? 2 : 0, 1 => 4, 2 => fault == "validation" ? -1 : 5, _ => 3 };
+            return Text(System.Text.Json.JsonSerializer.Serialize(new { phase, done = 0, error = 0, in_progress = phase == 2 ? 1 : 0,
+                update_sha256 = (Step == 0 && fault == "webIdle" || Step == 3 && fault == "webBoot" ||
+                    Step == 4 && fault == "webWrite") ? new string('a', 64) : "",
+                prepared = phase == 4 ? 1 : 0, ok = phase == 3 ? 1 : 0, reboot = Step == 4 && fault != "stale" ? 1 : 0,
                 write_total = file.Length, write_done = phase == 3 ? (fault == "shortBoot" ? 1 : file.Length) :
                     phase == 4 && fault == "stalePrepare" ? 1 : 0 }));
         }

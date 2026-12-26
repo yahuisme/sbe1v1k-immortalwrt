@@ -34,13 +34,20 @@ sbe1v1k_image() {
 $dir/CONTROL
 $dir/kernel
 $dir/root" ] || return 1
+	# Keep the final newline significant; never source untrusted CONTROL.
 	control="$(tar -xOf "$1" "$dir/CONTROL" && printf .)" || return 1
-	[ "$control" = "BOARD=askey_sbe1v1k
+	case "$control" in
+		"BOARD=askey_sbe1v1k
+."|"BOARD=askey_sbe1v1k
+SBE1V1K_LAYOUT=$2
+."|"BOARD=askey_sbe1v1k
 SBE1V1K_LAYOUTS=mainline,large
-." ] || return 1
+.") ;;
+		*) return 1 ;;
+	esac
 	kernel_size="$(sbe1v1k_size "$1" "$dir/kernel" 40)" || return 1
 	root_size="$(sbe1v1k_size "$1" "$dir/root" 96)" || return 1
-	[ "$kernel_size" -le 7340032 ] && [ "$root_size" -le 127926272 ]
+	[ "$kernel_size" -le "$(($3 * 1048576))" ] && [ "$root_size" -le "$(($4 * 1048576))" ]
 }
 
 # YYH large preserves p25 (0:HLOS) but boots the kernel from p28.
@@ -88,6 +95,7 @@ sbe1v1k_targets() {
 		EMMC_KERN_DEV=/dev/mmcblk0p25
 		EMMC_ROOT_DEV=/dev/mmcblk0p27
 		EMMC_DATA_DEV=/dev/mmcblk0p29
+		sbe1v1k_image "$1" mainline 7 122
 	elif sbe1v1k_part 27 chainloader 110626 8192 && sbe1v1k_part 28 kernel 118818 65536 &&
 	     sbe1v1k_part 29 rootfs 184354 2097152 && sbe1v1k_part 30 rootfs_data 2281506; then
 		# p30 consumes the remainder of the eMMC, including any stale tail.
@@ -97,10 +105,10 @@ sbe1v1k_targets() {
 		EMMC_KERN_DEV=/dev/mmcblk0p28
 		EMMC_ROOT_DEV=/dev/mmcblk0p29
 		EMMC_DATA_DEV=/dev/mmcblk0p30
+		sbe1v1k_image "$1" large 32 1024
 	else
 		return 1
 	fi
-	sbe1v1k_image "$1"
 }
 
 # Run with pipefail in stage 2. Verify the exact prefix, including a partial last block.

@@ -158,7 +158,7 @@ echo 'Upgrade completed'
             def check(expected=None, marker='SBE1V1K_LAYOUTS=mainline,large', kernel=FIT, rootfs=ROOTFS):
                 control = root / 'sysupgrade-askey_sbe1v1k/CONTROL'
                 control.parent.mkdir(exist_ok=True)
-                control.write_text(f'BOARD=askey_sbe1v1k\n{marker}\n')
+                control.write_text('BOARD=askey_sbe1v1k\n' + (marker + '\n' if marker is not None else ''))
                 (control.parent / 'kernel').write_bytes(kernel)
                 (control.parent / 'root').write_bytes(rootfs)
                 subprocess.run(['tar', '--sort=name', '-cf', 'image.tar', control.parent.name], cwd=root, check=True)
@@ -225,7 +225,8 @@ echo 'Upgrade completed'
             for i, invalid in enumerate(INVALID):
                 with self.subTest(invalid=i):
                     check(kernel=invalid.get('kernel', FIT), rootfs=invalid.get('root', ROOTFS))
-            check(marker='SBE1V1K_LAYOUT=mainline')
+            check((25, 27, 29), marker=None)
+            check((25, 27, 29), marker='SBE1V1K_LAYOUT=mainline')
             check(marker='')
             for marker in ('SBE1V1K_LAYOUT=large', 'SBE1V1K_LAYOUT=qwrt',
                            'SBE1V1K_LAYOUTS=mainline,large\nSBE1V1K_LAYOUT=mainline'):
@@ -245,6 +246,9 @@ echo 'Upgrade completed'
                 check()
             shutil.rmtree(root / 'mmcblk0p40')
             check((28, 29, 30))
+            check((28, 29, 30), marker=None, kernel=FIT + bytes(7 << 20))
+            check((28, 29, 30), marker='SBE1V1K_LAYOUT=large')
+            check(marker=None, kernel=FIT + bytes(32 << 20))
             for name in ('rootfs', 'kernel', 'rootfs_data'):
                 with self.subTest(duplicate=name):
                     part(24, name, 81953, 1)

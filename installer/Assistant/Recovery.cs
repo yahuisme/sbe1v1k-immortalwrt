@@ -39,7 +39,7 @@ internal static partial class Recovery
             data.GetProperty("firmware_locked").GetInt32() != 0)
             throw new InvalidDataException("恢复环境、容量或分区布局不符，停止安装。");
         int ready = data.TryGetProperty("boot_ready", out var state) ? state.GetInt32() : -1;
-        bool paired = ready is 0 or 1 && data.TryGetProperty("sbe_api", out var api) && api.GetInt32() == 3 &&
+        bool paired = ready is 0 or 1 && data.TryGetProperty("sbe_api", out var api) && api.GetInt32() == 4 &&
             data.TryGetProperty("boot_sha256", out var pin) && pin.GetString() == BootPins.SecondSha;
         return new(large, paired && ready == 1, paired);
     }

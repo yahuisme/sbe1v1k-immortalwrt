@@ -17,9 +17,9 @@ public partial class Wizard : Window
     Recovery.Backup? backup;
     bool closeAfterStop;
     bool retryBackup;
-    bool resetPrompted, pickFirmware;
+    bool resetPrompted;
     bool installing, attempted, uploaded, completed;
-    byte[]? firmware;
+    Images.Package? firmware;
     string imageName = "";
 
     readonly Func<Link, bool, string?> networkError;
@@ -187,6 +187,7 @@ public partial class Wizard : Window
 
     void ChooseDestination()
     {
+        UpdatePreparation();
         Navigate(Destination);
         Pick.Focus();
     }
@@ -216,6 +217,8 @@ public partial class Wizard : Window
 
     void UpdatePreparation()
     {
+        ChooseImage.Visibility = !BackupMode && Images.AdjacentFirmware(AppContext.BaseDirectory) != null
+            ? Visibility.Visible : Visibility.Collapsed;
         PrepTitle.Text = BackupMode ? "备份准备" : "安装准备";
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
         BootHint.Text = retryBackup ? "保持供电和连接。本次仅备份。"
@@ -259,7 +262,7 @@ public partial class Wizard : Window
         Output.Text = folder;
         bool selected = folder.Length != 0;
         EmptyPath.Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
-        Start.IsEnabled = Resume.IsEnabled = selected;
+        Start.IsEnabled = ChooseImage.IsEnabled = Resume.IsEnabled = selected;
     }
 
     const string Power = "M48,24 V48 M35,31 A22,22 0 1 0 61,31";
@@ -366,7 +369,7 @@ public partial class Wizard : Window
         InstallOptions.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
         if (!backupOnly)
         {
-            CheckedFile.Text = $"已校验 · {imageName}";
+            CheckedFile.Text = (firmware!.Pin == null ? "手选 · CRC32 通过 · " : "同版 · SHA-256 通过 · ") + imageName;
             KeepBoot.Visibility = saved.Device.Ready ? Visibility.Visible : Visibility.Collapsed;
             Standard.Visibility = saved.CanMainline ? Visibility.Visible : Visibility.Collapsed;
             (saved.Device.Ready ? KeepBoot : saved.Device.Large ? Expanded : Standard).IsChecked = true;
@@ -419,18 +422,6 @@ public partial class Wizard : Window
         }
         string target = Output.Text;
         bool full = FullBackup.IsChecked == true;
-        string? path = null;
-        if (!backupOnly)
-        {
-            path = pickFirmware ? null : Images.AdjacentFirmware(AppContext.BaseDirectory);
-            if (path == null)
-            {
-                var picker = new OpenFileDialog { Filter = "SBE1V1K 固件|*.bin", Title = "选择同一版本的 *-squashfs-sysupgrade.bin" };
-                if (picker.ShowDialog(this) != true) return;
-                path = picker.FileName;
-            }
-            imageName = Path.GetFileName(path);
-        }
         using var cts = active = new CancellationTokenSource();
         var token = cts.Token;
         BeginSession(resume);
@@ -438,18 +429,48 @@ public partial class Wizard : Window
         bool checkingFolder = true, atPage = resume, retry = false;
         try
         {
+            await Task.Run(() => Recovery.CheckFolder(target, full), token);
+            checkingFolder = false;
+            token.ThrowIfCancellationRequested();
+            if (!backupOnly)
+            {
+                string? path = sender == ChooseImage ? null : Images.AdjacentFirmware(AppContext.BaseDirectory);
+                while (true)
+                {
+                    bool automatic = path != null;
+                    if (!automatic)
+                    {
+                        var picker = new OpenFileDialog { Filter = "所有文件|*.*", AddExtension = false,
+                            Title = "选择完整的 SBE1V1K sysupgrade 固件" };
+                        if (picker.ShowDialog(this) != true) { retry = true; return; }
+                        path = picker.FileName;
+                    }
+                    imageName = Path.GetFileName(path!);
+                    Present(Power, "正在校验固件", "路由器暂勿通电。");
+                    try
+                    {
+                        firmware = await Task.Run(() => automatic
+                            ? Images.Firmware(path!, AppContext.BaseDirectory) : Images.Firmware(path!), token);
+                        break;
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Log(ex.Message);
+                        if (MessageBox.Show(this, ex.Message + "\n请核对来源。手动选择其他固件？", "固件校验未通过",
+                            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                        { retry = true; return; }
+                        path = null;
+                    }
+                }
+                token.ThrowIfCancellationRequested();
+                Log((firmware.Pin == null ? "固件结构与 CRC32 通过：" : "同版固件校验通过：") + imageName);
+                Present(Power, "正在准备引导", "路由器暂勿通电。");
+            }
             var saved = await Task.Run(async () =>
             {
-                Recovery.CheckFolder(target, full);
-                checkingFolder = false;
-                token.ThrowIfCancellationRequested();
                 if (!resume)
                 {
-                    if (path != null)
-                    {
-                        firmware = Images.Firmware(path);
-                        Log("同版固件校验通过：" + imageName);
-                    }
                     var (first, second) = Images.Load(AppContext.BaseDirectory);
                     Log("引导文件已核验。正在检查网卡…");
                     link.Check(allowDown: true);
@@ -480,13 +501,6 @@ public partial class Wizard : Window
         }
         catch (Exception ex)
         {
-            if (!checkingFolder && path != null && firmware == null)
-            {
-                // No DHCP/TFTP has started. Keep the folder and bypass a stale adjacent image on retry.
-                pickFirmware = retry = true;
-                message = ex.Message + " 再点「引导并备份」可手动选择同版固件。";
-                return;
-            }
             if (checkingFolder) SetFolder("");
             retry = checkingFolder || (atPage && ex is IOException or InvalidDataException
                 or UnauthorizedAccessException or System.Net.Http.HttpRequestException);

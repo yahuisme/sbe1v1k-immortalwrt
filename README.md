@@ -6,7 +6,7 @@
 
 [下载固件](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [免拆安装与重装](sbe1v1k-first-flash.md#first) · [日常升级](sbe1v1k-first-flash.md#upgrade) · [网页恢复](sbe1v1k-first-flash.md#recovery) · [更新 Web U-Boot](sbe1v1k-first-flash.md#web-uboot)
 
-安装或重装请下载**同一版本**的固件和刷机助手。日常升级和网页恢复只需固件。操作前请[校验文件](sbe1v1k-first-flash.md#files)。
+刷机助手可自动识别同版固件，也可手选兼容的 OpenWrt 或 ImmortalWrt。日常升级和网页恢复只需固件。操作前请[核对布局与校验值](sbe1v1k-first-flash.md#files)。
 
 | 文件 | 用途 |
 | --- | --- |
