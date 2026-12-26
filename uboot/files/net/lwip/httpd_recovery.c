@@ -186,6 +186,7 @@ static bool recovery_board_is_sbe1v1k(void)
 #define RECOVERY_TAR_CHKSUM_OFF        148U
 #define RECOVERY_TAR_CHKSUM_LEN        8U
 #define RECOVERY_PREPARE_START_DELAY_MS 100U
+#define RECOVERY_PREPARE_TIMEOUT_MS 120000U
 
 struct recovery_backup_source {
 	int hwpart;
@@ -1876,31 +1877,13 @@ static int recovery_mmc_erase_resolved(
 	return 0;
 }
 
-static int recovery_mmc_erase_part(const char *spec,
-				   struct recovery_status_led_ctrl *status_leds,
-				   u32 progress_base)
-{
-	struct disk_partition part;
-	struct blk_desc *desc;
-	int ret;
-
-	if (!spec || !*spec)
-		return -EINVAL;
-
-	ret = recovery_get_mmc_part(spec, &desc, &part);
-	if (ret)
-		return ret;
-
-	return recovery_mmc_erase_resolved(spec, status_leds, desc, &part,
-					    progress_base);
-}
-
 /* Stage the exact POST in free DRAM. No firmware erase in the HTTP callbacks. */
 static struct {
 	phys_addr_t addr;
 	u8 *data;
 	size_t total_expected;
 	enum recovery_sbe1v1k_layout profile;
+	ulong prepared_at;
 	bool prepared;
 	bool installing;
 	char digest[sizeof(boot_sha256)];
@@ -1954,6 +1937,7 @@ static int recovery_mmc_stream_prepare(size_t size)
 	if (!recovery_stream.data)
 		goto release;
 	recovery_stream.total_expected = size;
+	recovery_stream.prepared_at = get_timer(0);
 	recovery_stream.prepared = true;
 	prog_write_total = size;
 	prog_phase = 4;
@@ -2117,6 +2101,8 @@ static int recovery_flash_firmware(void)
 		recovery_sbe1v1k_layout_desc(recovery_stream.profile);
 	struct recovery_status_led_ctrl *leds = recovery_runtime_status_leds;
 	struct recovery_payload kernel, rootfs;
+	struct disk_partition data;
+	struct blk_desc *desc;
 	u8 *buf;
 	int ret;
 
@@ -2136,7 +2122,8 @@ static int recovery_flash_firmware(void)
 	    recovery_verify_sbe1v1k_gpt(layout, true) || !recovery_boot_ready() ||
 	    recovery_get_mmc_part(layout->kernel_part, &kernel.desc, &kernel.part) ||
 	    recovery_get_mmc_part(layout->rootfs_part, &rootfs.desc, &rootfs.part) ||
-	    kernel.desc != rootfs.desc || kernel.desc->blksz != 512 ||
+	    recovery_get_mmc_part(layout->data_part, &desc, &data) ||
+	    kernel.desc != desc || rootfs.desc != desc || desc->blksz != 512 ||
 	    kernel.image.size > recovery_mmc_part_bytes(&kernel.part) ||
 	    rootfs.image.size > recovery_mmc_part_bytes(&rootfs.part))
 		return -EPERM;
@@ -2146,13 +2133,13 @@ static int recovery_flash_firmware(void)
 	prog_write_total = recovery_stream.total_expected;
 	prog_erase_total = 3 * RECOVERY_MMC_ERASE_PROGRESS_STEPS;
 	prog_total = prog_erase_total + prog_write_total;
-	ret = recovery_mmc_erase_part(layout->kernel_part, leds, 0);
+	ret = recovery_mmc_erase_resolved(layout->kernel_part, leds, desc, &kernel.part, 0);
 	if (!ret)
-		ret = recovery_mmc_erase_part(layout->rootfs_part, leds,
-					      RECOVERY_MMC_ERASE_PROGRESS_STEPS);
+		ret = recovery_mmc_erase_resolved(layout->rootfs_part, leds, desc, &rootfs.part,
+						  RECOVERY_MMC_ERASE_PROGRESS_STEPS);
 	if (!ret)
-		ret = recovery_mmc_erase_part(layout->data_part, leds,
-					      2 * RECOVERY_MMC_ERASE_PROGRESS_STEPS);
+		ret = recovery_mmc_erase_resolved(layout->data_part, leds, desc, &data,
+						  2 * RECOVERY_MMC_ERASE_PROGRESS_STEPS);
 	if (ret)
 		goto out;
 	/* Commit the FIT header only after both payloads have passed readback. */
@@ -4698,6 +4685,11 @@ int run_http_recovery(void)
 		}
 		if (reboot_request)
 			do_reset(NULL, 0, 0, NULL);
+		if (recovery_stream.prepared && !storage_touched && !recovery_storage_busy() &&
+		    get_timer(recovery_stream.prepared_at) >= RECOVERY_PREPARE_TIMEOUT_MS) {
+			recovery_mmc_stream_reset();
+			recovery_fail();
+		}
 		if (timeout_ms && !post_ok && !upload_done && !flash_request &&
 		    !reboot_request && prog_phase == 0 &&
 			get_timer(start_ms) >= timeout_ms) {

@@ -28,7 +28,7 @@ def configure_upgrade(script):
     preflight = '''	askey,sbe1v1k)
 		sbe1v1k_targets "$1" || {
 			echo "Unsupported SBE1V1K partition layout or firmware" >&2
-			return 1
+			return 74
 		}
 		;;
 '''
@@ -42,6 +42,19 @@ def configure_upgrade(script):
     script.write_text(text.replace(check, helper + '\n' + check + preflight).replace(write, guard))
 
 
+def configure_luci(script):
+    # Upstream disables Continue only when it also offers Force upgrade.
+    text = script.read_text()
+    failed = '!is_valid || is_too_big || res[2].code != 0'
+    guard = f'if (({failed}) && is_forceable) {{'
+    disable = '\n\t\t\t\t\tcntbtn.disabled = true;'
+    if text.count(guard) != 1 or text.count(disable) != 1:
+        raise ValueError('Review upstream LuCI upgrade confirmation')
+    text = text.replace(disable, '')
+    script.write_text(text.replace(guard, f'cntbtn.disabled = {failed};\n\t\t\t\tif (cntbtn.disabled && is_forceable) {{'))
+
+
 if __name__ == '__main__':
+    configure_luci(Path('feeds/luci/modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js'))
     configure_upgrade(Path('target/linux/qualcommbe/ipq95xx/base-files/lib/upgrade/platform.sh'))
     apply(Path('scripts/sysupgrade-tar.sh'))

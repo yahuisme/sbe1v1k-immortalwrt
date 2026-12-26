@@ -132,7 +132,13 @@ dd() {
         *"of=$fault "*)
             case "$mode" in
                 fail) return 1;;
-                second) if [ "$(grep -Fc "of=$fault " trace)" = 2 ]; then return 1; fi;;
+                second|partial|commit)
+                    n="$(grep -Fc "of=$fault " trace)"
+                    if [ "$mode:$n" = partial:2 ]; then
+                        head -c 513 | command dd "$@"
+                        return 1
+                    fi
+                    [ "$mode:$n" != second:2 ] && [ "$mode:$n" != commit:3 ] || return 1;;
                 short) head -c 2 >"$fault"; cat >/dev/null; return 0;;
             esac;;
     esac
@@ -167,7 +173,7 @@ echo 'Upgrade completed'
                                           env=dict(os.environ, fault=fault, mode=mode, UPGRADE_BACKUP=backup))
 
                 result = invoke('check')
-                self.assertEqual(result.returncode == 0, bool(expected), result.stderr)
+                self.assertEqual(result.returncode, 0 if expected else 74, result.stderr)
                 trace = root / 'trace'
                 trace.write_text('')
                 extracts = root / 'extracts'
@@ -188,6 +194,14 @@ echo 'Upgrade completed'
                 self.assertEqual((root / d).read_bytes()[:6], b'backup')
                 self.assertEqual(invoke('write', backup='').returncode, 0)
                 self.assertEqual((root / d).read_bytes()[:4096], bytes(4096))
+                if len(kernel) > 1025:
+                    for mode in ('partial', 'commit'):
+                        trace.write_text('')
+                        self.assertNotEqual(invoke('write', k, mode).returncode, 0)
+                        written = (root / k).read_bytes()
+                        self.assertEqual(written[:512], bytes(512))
+                        end = 1025 if mode == 'partial' else len(kernel)
+                        self.assertEqual(written[512:end], kernel[512:end])
                 for fault, mode in ((k, 'fail'), (k, 'second'), (r, 'fail'), (r, 'short'),
                                     (r, 'source'), (k, 'tee'), (d, 'fail'), (d, 'short')):
                     with self.subTest(targets=expected, fault=fault, mode=mode):
@@ -219,7 +233,7 @@ echo 'Upgrade completed'
                     part(28, 'rootfs_1', start, size)
                     check()
             part(28, 'rootfs_1', 360482, 249856)
-            check((25, 27, 29))
+            check((25, 27, 29), kernel=FIT + b'body' * 2000 + b'!')
             part(24, 'rootfs_data', 81953, 1)
             with self.subTest(duplicate='rootfs_data'):
                 check()

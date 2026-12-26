@@ -262,6 +262,35 @@ try
             Check(device.Calls == calls && !sandbox.EnumerateFileSystemInfos().Any(), "incompatible: no backup requests");
         }
     }
+    // Keep every full-layout route and filename, but serve one sector per image.
+    foreach (var (layout, profile, table) in new[] { (all, about, json), (fullLarge, InstallChecks.Large(about), largeJson) })
+    foreach (bool truncate in new[] { false, true })
+    {
+        var images = layout.Images.Select(item => item with { Size = 512 }).ToArray();
+        var device = new FullDevice(images, truncate);
+        using var client = new HttpClient(device) { BaseAddress = new Uri(Recovery.Home) };
+        string folder = sandbox.CreateSubdirectory(Guid.NewGuid().ToString()).FullName;
+        var progress = new List<(int, int)>();
+        try
+        {
+            var saved = await Recovery.SavePartitions(client, folder, _ => { }, CancellationToken.None,
+                (n, total) => progress.Add((n, total)), full: true, images,
+                (profile, table, Recovery.CheckProfile(profile), layout.CanMainline));
+            Check(!truncate && Directory.GetDirectories(folder).Single() == saved.Folder &&
+                Path.GetFileName(saved.Folder).StartsWith("SBE1V1K-Partitions-") && !saved.Folder.EndsWith(".partial") &&
+                saved.Manifest.Select(row => row.FileName).SequenceEqual(images.Select(item => item.FileName)
+                    .Prepend("partitions.json").Prepend("about.json").Append("SHA256SUMS")) &&
+                File.ReadAllLines(Path.Combine(saved.Folder, "SHA256SUMS")).Length == images.Length + 2,
+                "full backup published with all images and inventories");
+            await saved.VerifyAsync();
+        }
+        catch (InvalidDataException ex) when (truncate && ex.Message.Contains("备份下载不完整：" + images[^1].FileName))
+        {
+            Check(Directory.GetDirectories(folder).Single().EndsWith(".partial"), "short final partition not published");
+        }
+        Check(device.Calls == images.Length && progress.SequenceEqual(Enumerable.Range(1,
+            images.Length - (truncate ? 1 : 0)).Select(n => (n, images.Length))), "full backup GETs and progress");
+    }
     var largeDevice = new FakeDevice(InstallChecks.Large(about), largeJson,
         [.. routes[..^1], "/backup/partition-27.bin"], [.. names[..^1], "p27-chainloader.img"], "");
     using (var client = new HttpClient(largeDevice) { BaseAddress = new Uri(Recovery.Home) })
@@ -339,6 +368,24 @@ try
 }
 finally { sandbox.Delete(true); }
 Console.WriteLine($"{count} offline checks passed");
+
+sealed class FullDevice(BackupImage[] images, bool truncate) : HttpMessageHandler
+{
+    public int Calls { get; private set; }
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        var item = images[Calls++];
+        if (request.Method != HttpMethod.Get || request.RequestUri?.PathAndQuery != item.Route)
+            throw new Exception("Unexpected full backup operation");
+        var body = new byte[truncate && Calls == images.Length ? 511 : 512];
+        body[0] = (byte)Calls;
+        var content = new ByteArrayContent(body);
+        content.Headers.ContentLength = 512;
+        content.Headers.ContentType = new("application/octet-stream");
+        content.Headers.ContentDisposition = new("attachment") { FileName = "sbe1v1k-" + item.FileName };
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+    }
+}
 
 sealed class FakeDevice(string about, string json, string[] routes, string[] names, string fault) : HttpMessageHandler
 {

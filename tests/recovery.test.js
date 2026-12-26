@@ -132,8 +132,9 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
     Object.assign(status, {phase: 4, prepared: 1, ok: 0, write_total: context.selectedFile.size, write_done: 0});
   }
   function finished(reboot) {
-    const bytes = reboot ? context.selectedFile.size : 4000000;
-    Object.assign(status, {phase: 3, prepared: 0, ok: 1, reboot, write_total: bytes, write_done: bytes});
+    const bytes = context.selectedFile.size, erase = context.updateMode ? 1000 : 3000;
+    Object.assign(status, {phase: 3, prepared: 0, ok: 1, reboot, write_total: bytes, write_done: bytes,
+      erase_done: erase, erase_total: erase, done: erase + bytes, total: erase + bytes});
   }
   const api = {'/about': info, '/partitions': {partitions: rows}, '/status': status};
   const deadlines = new Map();
@@ -601,6 +602,11 @@ async function main() {
   assert.equal(p.posts[1].url, '/upload/firmware' + query);
   assert.equal(p.posts.length, 2);
   // /status can finish before the upload XHR delivers its last events.
+  for (const field of ['erase_done', 'erase_total', 'done', 'total']) {
+    p.finished(1); p.status[field]--;
+    await p.timers[500](); await flush();
+    assert.equal(p.context.pollOutcome, 0, field);
+  }
   p.finished(1);
   const before = p.reads.length;
   p.timers[500](); p.timers[500]();

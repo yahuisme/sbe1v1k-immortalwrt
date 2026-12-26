@@ -151,7 +151,7 @@
      <StackPanel>
       <TextBlock FontSize="14">
        <Hyperlink x:Name="Repository" NavigateUri="https://github.com/yahuisme/sbe1v1k-immortalwrt"
-                  RequestNavigate="OpenRepository" TextDecorations="None"
+                  RequestNavigate="OpenLink" TextDecorations="None"
                   ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}">
         <Hyperlink.Style>
          <Style TargetType="Hyperlink">
@@ -167,7 +167,10 @@
         <Run Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap"><Run Text="© 2026 "/><Hyperlink NavigateUri="https://ryanz.de" RequestNavigate="OpenRepository" TextDecorations="None" ToolTip="https://ryanz.de"><Run Text="RyanZ"/></Hyperlink></TextBlock>
+      <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap">
+       <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
+           TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
+      </TextBlock>
      </StackPanel>
     </Border>
     <ItemsControl x:Name="Steps" AutomationProperties.Name="向导步骤" AutomationProperties.LiveSetting="Polite">

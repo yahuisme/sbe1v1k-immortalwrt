@@ -197,8 +197,17 @@ internal static partial class Recovery
         var device = Validate(about, value => CheckProfile(value));
         string json = await Read(client, "/partitions", token);
         var layout = Validate(json, value => Layout.Parse(value, full, device.Large));
+        return await SavePartitions(client, folder, log, token, progress, full, layout.Images,
+            (about, json, device, layout.CanMainline));
+    }
+
+    internal static async Task<Backup> SavePartitions(HttpClient client, string folder, Action<string> log,
+        CancellationToken token, Action<int, int>? progress, bool full, IReadOnlyList<BackupImage> images,
+        (string About, string Json, Device Device, bool CanMainline) inventory)
+    {
         token.ThrowIfCancellationRequested();
-        CheckFolder(folder, full, layout.TotalBytes + (64L << 20));
+        long total = images.Sum(item => item.Size);
+        CheckFolder(folder, full, total + (64L << 20));
         string scope = full ? "Partitions" : "Critical";
         string final = Path.Combine(folder, $"SBE1V1K-{scope}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
         string temp = Directory.CreateDirectory(final + ".partial").FullName;
@@ -209,29 +218,29 @@ internal static partial class Recovery
             await File.WriteAllBytesAsync(Path.Combine(temp, name), data, token);
             sums.Add((name, data.Length, Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant()));
         }
-        log($"备份 {layout.Images.Count} 个分区（{layout.TotalBytes / 1048576d:0.##} MiB）。未完成目录：{temp}");
-        await SaveText("about.json", about);
-        await SaveText("partitions.json", json);
+        log($"备份 {images.Count} 个分区（{total / 1048576d:0.##} MiB）。未完成目录：{temp}");
+        await SaveText("about.json", inventory.About);
+        await SaveText("partitions.json", inventory.Json);
 
         // YYH serves a single backup stream at a time. Close it before the next GET.
         var buffer = new byte[131072];
         int index = 0;
-        foreach (var item in layout.Images)
+        foreach (var item in images)
         {
             token.ThrowIfCancellationRequested();
-            log($"[{++index}/{layout.Images.Count}] {item.FileName}");
+            log($"[{++index}/{images.Count}] {item.FileName}");
             token.ThrowIfCancellationRequested();
             using var file = new FileStream(Path.Combine(temp, item.FileName), FileMode.CreateNew,
                 FileAccess.Write, FileShare.None, buffer.Length, true);
             string digest = await Download(client, file, item, buffer, token);
             file.Flush(flushToDisk: true);
             sums.Add((item.FileName, item.Size, digest));
-            progress?.Invoke(index, layout.Images.Count);
+            progress?.Invoke(index, images.Count);
         }
 
         log("正在回读分区和清单，核对 SHA-256…");
         await SaveText("SHA256SUMS", string.Concat(sums.Select(row => $"{row.Digest}  {row.FileName}{Environment.NewLine}")));
-        var backup = new Backup(temp, sums.AsReadOnly(), device) { CanMainline = layout.CanMainline };
+        var backup = new Backup(temp, sums.AsReadOnly(), inventory.Device) { CanMainline = inventory.CanMainline };
         await backup.VerifyAsync(token);
         token.ThrowIfCancellationRequested();
         Directory.Move(temp, final);

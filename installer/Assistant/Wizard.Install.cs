@@ -34,7 +34,7 @@ public partial class Wizard
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>
     {
         attempted |= phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition;
-        uploaded |= phase == Recovery.Phase.AwaitWrite;
+        writeRequestConfirmed |= phase == Recovery.Phase.AwaitWrite;
         string text = phase switch
         {
             Recovery.Phase.Check => "正在复核安装条件",
@@ -86,11 +86,12 @@ public partial class Wizard
         {
             Log(ex.Message);
             bool refused = ex is Recovery.Refused;
-            if (refused) attempted = uploaded = false;
+            if (refused) attempted = writeRequestConfirmed = false;
             Present("M48,25 V54 M48,68 V70", attempted ? "写入结果未确认" : refused ? "设备已拒绝，未写入" : "尚未发起写入",
                 (attempted ? "保持供电和连接，勿改网、重启或重复提交。"
                            : "可退出助手。请核对网卡、设备、备份和固件。") +
-                (uploaded ? "\n固件上传后，亲眼看到设备自动重启才可退出核对版本。" : "") +
+                (writeRequestConfirmed ? "\n设备已确认最终写入请求，亲眼看到设备自动重启才可退出核对版本。"
+                    : attempted ? "\n未确认最终写入请求，请保留窗口。" : "") +
                 "\n详见「运行记录」。");
             Symbol.Stroke = System.Windows.Media.Brushes.Firebrick;
             Halo.Fill = System.Windows.Media.Brushes.MistyRose;
@@ -114,17 +115,17 @@ public partial class Wizard
 
     bool ConfirmReboot()
     {
-        if (!uploaded)
+        if (!writeRequestConfirmed)
         {
-            // No upload acknowledgement: leave the adapter untouched even on exit.
-            if (MessageBox.Show(this, "未确认上传完成。请保留窗口和运行记录。\n保持供电和连接，勿重启或重复提交。\n\n退出后不会恢复网卡。仍要退出？",
+            // No final write request acknowledgement: leave the adapter untouched even on exit.
+            if (MessageBox.Show(this, "未确认最终写入请求。请保留窗口和运行记录。\n保持供电和连接，勿重启或重复提交。\n\n退出后不会恢复网卡。仍要退出？",
                 "保留现场", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
             leaveNetwork = true;
             return true;
         }
         return MessageBox.Show(this,
             (completed ? "设备已报告写入完成。" : "写入结果未确认，退出不代表成功。") +
-            "\n固件上传后，是否已亲眼看到设备自动重启？\n未看到请选「否」继续等待。\n选「是」退出，助手会尝试恢复临时配置的网卡。",
+            "\n设备确认最终写入请求后，是否已亲眼看到设备自动重启？\n未看到请选「否」继续等待。\n选「是」退出，助手会尝试恢复临时配置的网卡。",
             "确认自动重启", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 }

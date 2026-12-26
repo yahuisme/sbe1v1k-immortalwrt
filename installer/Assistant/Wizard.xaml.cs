@@ -18,7 +18,7 @@ public partial class Wizard : Window
     bool closeAfterStop;
     bool retryBackup;
     bool resetPrompted;
-    bool installing, attempted, uploaded, completed;
+    bool installing, attempted, writeRequestConfirmed, completed;
     Images.Package? firmware;
     string imageName = "";
 
@@ -78,15 +78,16 @@ public partial class Wizard : Window
             : ["连接设备", "安装准备", "引导与备份", "刷入固件", "刷机完成"];
         Steps.ItemsSource = labels.Select((label, i) =>
             new Stage(i + 1, label, i + 1 == number, i + 1 < number)).ToArray();
-        Repository.IsEnabled = number < 3;
+        Repository.IsEnabled = Author.IsEnabled = number < 3;
     }
 
-    void OpenRepository(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+    void OpenLink(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
     {
         e.Handled = true;
-        if (!Repository.IsEnabled || active != null) return;
-        try { Process.Start(new ProcessStartInfo(Repository.NavigateUri.AbsoluteUri) { UseShellExecute = true }); }
-        catch (Exception) { MessageBox.Show(this, "请右键复制仓库链接，恢复联网后再访问。", "未能打开 GitHub"); }
+        if (active != null || sender is not System.Windows.Documents.Hyperlink { IsEnabled: true } link ||
+            e.Uri != link.NavigateUri) return;
+        try { Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true }); }
+        catch (Exception) { MessageBox.Show(this, "请恢复联网后再访问：" + e.Uri.AbsoluteUri, "未能打开链接"); }
     }
 
     void CopyRepository(object sender, RoutedEventArgs e)
@@ -330,7 +331,7 @@ public partial class Wizard : Window
     void BeginSession(bool resume)
     {
         resetPrompted = false;
-        attempted = installing = uploaded = completed = false;
+        attempted = installing = writeRequestConfirmed = completed = false;
         firmware = null;
         Standard.IsChecked = true;
         InstallOptions.Visibility = ShowBackup.Visibility = Visibility.Collapsed;

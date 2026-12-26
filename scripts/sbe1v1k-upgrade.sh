@@ -114,19 +114,19 @@ sbe1v1k_targets() {
 # Run with pipefail in stage 2. Verify the exact prefix, including a partial last block.
 sbe1v1k_write() {
 	local expected actual
-	local dev="$1" bytes="$2"
-	shift 2
+	local dev="$1" bytes="$2" offset="$3"
+	shift 3
 	# FD 3 feeds the source hash while dd writes the same stream. Both pipes
 	# must finish successfully before we read the device back.
-	expected="$( { "$@" | tee /proc/self/fd/3 | dd of="$dev" bs=64k conv=fsync; } 3>&1 | sha256sum)" || return 1
-	actual="$(head -c "$bytes" "$dev" | sha256sum)" || return 1
+	expected="$( { "$@" | tee /proc/self/fd/3 | dd of="$dev" bs=64k oflag=seek_bytes seek="$offset" conv=notrunc,fsync; } 3>&1 | sha256sum)" || return 1
+	actual="$(dd if="$dev" bs=64k iflag=skip_bytes,count_bytes skip="$offset" count="$bytes" | sha256sum)" || return 1
 	[ "$actual" = "$expected" ]
 }
 
 # do_stage2 ignores return codes. Finish config here and abort that shell on error.
 sbe1v1k_upgrade() (
 	set -o pipefail
-	local dir=sysupgrade-askey_sbe1v1k backup_size kernel_size root_size
+	local dir=sysupgrade-askey_sbe1v1k backup_size kernel_size root_size header
 	sbe1v1k_targets "$1" || return 1
 	command -v tee >/dev/null && [ -d /proc/self/fd ] || return 1
 	for dev in "$EMMC_KERN_DEV" "$EMMC_ROOT_DEV" "$EMMC_DATA_DEV"; do
@@ -136,13 +136,20 @@ sbe1v1k_upgrade() (
 		backup_size="$(wc -c < "$UPGRADE_BACKUP")" || return 1
 		[ "$backup_size" -gt 0 ] && [ "$backup_size" -le 536870912 ] || return 1
 	fi
+	header="$(mktemp)" || return 1
+	trap 'rm -f "$header"' EXIT
 	# Keep the kernel invalid until both rootfs and configuration are verified.
-	sbe1v1k_write "$EMMC_KERN_DEV" 4096 head -c 4096 /dev/zero || return 1
-	sbe1v1k_write "$EMMC_ROOT_DEV" "$root_size" tar -xOf "$1" "$dir/root" || return 1
+	sbe1v1k_write "$EMMC_KERN_DEV" 4096 0 head -c 4096 /dev/zero || return 1
+	sbe1v1k_write "$EMMC_ROOT_DEV" "$root_size" 0 tar -xOf "$1" "$dir/root" || return 1
 	if [ -n "$UPGRADE_BACKUP" ]; then
-		sbe1v1k_write "$EMMC_DATA_DEV" "$backup_size" cat "$UPGRADE_BACKUP"
+		sbe1v1k_write "$EMMC_DATA_DEV" "$backup_size" 0 cat "$UPGRADE_BACKUP"
 	else
-		sbe1v1k_write "$EMMC_DATA_DEV" 4096 head -c 4096 /dev/zero
+		sbe1v1k_write "$EMMC_DATA_DEV" 4096 0 head -c 4096 /dev/zero
 	fi || return 1
-	sbe1v1k_write "$EMMC_KERN_DEV" "$kernel_size" tar -xOf "$1" "$dir/kernel"
+	# Save only the FIT sector. Wait for tar and body readback before committing it.
+	tar -xOf "$1" "$dir/kernel" | {
+		dd bs=512 count=1 iflag=fullblock > "$header" &&
+			sbe1v1k_write "$EMMC_KERN_DEV" "$((kernel_size - 512))" 512 cat
+	} || return 1
+	[ "$(wc -c < "$header")" -eq 512 ] && sbe1v1k_write "$EMMC_KERN_DEV" 512 0 cat "$header"
 )

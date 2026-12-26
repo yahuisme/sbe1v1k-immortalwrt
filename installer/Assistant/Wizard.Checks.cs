@@ -29,7 +29,8 @@ public partial class Wizard
                 : ["连接设备", "安装准备", "引导与备份", "刷入固件", "刷机完成"];
             if ((Success.Visibility == Visibility.Visible) != (current == 5))
                 throw new InvalidOperationException("Premature or missing completion page");
-            if (steps.Length != labels.Length || Repository.IsEnabled != (current < 3))
+            if (steps.Length != labels.Length || Repository.IsEnabled != (current < 3) ||
+                Author.IsEnabled != Repository.IsEnabled)
                 throw new InvalidOperationException("Wrong wizard route");
             for (int i = 0; i < steps.Length; i++)
                 if (steps[i] != new Stage(i + 1, labels[i], i + 1 == current, i + 1 < current))
@@ -38,6 +39,9 @@ public partial class Wizard
 
         LayoutPage();
         CheckSteps(1);
+        if (Repository.NavigateUri != new Uri("https://github.com/yahuisme/sbe1v1k-immortalwrt") ||
+            Author.NavigateUri != new Uri("https://ryanz.de"))
+            throw new InvalidOperationException("Wrong sidebar links");
         if (Next.IsEnabled || Records.IsExpanded || ManualAddress.Visibility != Visibility.Collapsed ||
             Destination.Visibility != Visibility.Collapsed)
             throw new InvalidOperationException("Unexpected initial state");
@@ -261,10 +265,11 @@ public partial class Wizard
                 if (RequestStop() || automatic.IsCompleted || InstallOptions.Visibility != Visibility.Collapsed ||
                     ShowBackup.Visibility != Visibility.Collapsed ||
                     attempted != (phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition or
-                        Recovery.Phase.Confirm or Recovery.Phase.AwaitWrite) || uploaded != (phase == Recovery.Phase.AwaitWrite))
+                        Recovery.Phase.Confirm or Recovery.Phase.AwaitWrite) ||
+                    writeRequestConfirmed != (phase == Recovery.Phase.AwaitWrite))
                     throw new InvalidOperationException("Unsafe install progress");
                 if (phase is Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite && Status.Text != "正在上传固件")
-                    throw new InvalidOperationException("Premature upload acknowledgement");
+                    throw new InvalidOperationException("Premature write acknowledgement");
                 if (phase == Recovery.Phase.AwaitWrite && Status.Text != "正在确认写入结果")
                     throw new InvalidOperationException("Missing write verification");
                 if (phase == last) break;
@@ -273,8 +278,9 @@ public partial class Wizard
             result.SetException(refused ? new Recovery.Refused() : new TimeoutException("offline"));
             await pendingWrite;
             CheckSteps(4);
-            if (attempted != unknown || uploaded != (!refused && last == Recovery.Phase.AwaitWrite) ||
-                Cue.Text.Contains("退出核对版本") != uploaded || leaveNetwork ||
+            if (attempted != unknown || writeRequestConfirmed != (!refused && last == Recovery.Phase.AwaitWrite) ||
+                Cue.Text.Contains("退出核对版本") != writeRequestConfirmed || leaveNetwork ||
+                Cue.Text.Contains("未确认最终写入请求") != (unknown && !writeRequestConfirmed) ||
                 !Equals(Stop.Content, unknown ? "退出说明" : "退出助手"))
                 throw new InvalidOperationException("Unexpected exit or reboot guidance after failure");
             if (completed || installing || firmware != null || !Stop.IsEnabled || InstallOptions.Visibility != Visibility.Collapsed ||
@@ -296,7 +302,7 @@ public partial class Wizard
         });
         LayoutPage();
         CheckSteps(5);
-        if (!completed || installing || firmware != null || !attempted || !uploaded || automatic.IsCompleted ||
+        if (!completed || installing || firmware != null || !attempted || !writeRequestConfirmed || automatic.IsCompleted ||
             Session.Visibility != Visibility.Collapsed || Notice.Visibility != Visibility.Collapsed ||
             LoginDetails.IsExpanded || !FinishInstall.IsEnabled || FinishInstall.Visibility != Visibility.Visible ||
             !Equals(FinishInstall.Content, "完成"))
@@ -320,7 +326,7 @@ public partial class Wizard
         {
             BeginSession(resume);
             CheckSteps(3, true);
-            if (attempted || installing || uploaded || firmware != null || Standard.IsChecked != true ||
+            if (attempted || installing || writeRequestConfirmed || firmware != null || Standard.IsChecked != true ||
                 InstallOptions.Visibility != Visibility.Collapsed || ShowBackup.Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("Stale install");
             using var stop = active = new CancellationTokenSource();

@@ -111,14 +111,13 @@ class PublishTests(unittest.TestCase):
         for file in ('Images.cs', 'Wizard.xaml', 'Wizard.xaml.cs'):
             source = (assistant / file).read_text()
             if file == 'Wizard.xaml':
-                # Only the user-initiated project link may leave the offline UI.
+                # Only the project and author links may leave the offline UI.
                 for link in (
                     'NavigateUri="https://github.com/yahuisme/sbe1v1k-immortalwrt"',
                     'NavigateUri="https://ryanz.de"',
                 ):
                     self.assertEqual(source.count(link), 1)
                     source = source.replace(link, '')
-                source = source.replace('https://ryanz.de', '')
             self.assertNotRegex(source, r'PrepareAsync|HttpClient|https://|下载引导文件|PickImages|Inputs\.Text')
         self.assertIn('Images.Load(AppContext.BaseDirectory)', (assistant / 'Wizard.xaml.cs').read_text())
         images = (assistant / 'Images.cs').read_text()
@@ -217,13 +216,20 @@ class PublishTests(unittest.TestCase):
         self.assertIn('<Run Text="© 2026 "/>', source)
         self.assertIn('<Run Text="RyanZ"/>', source)
         self.assertNotIn('<Run Text=" 制作"/>', source)
-        self.assertIn('NavigateUri="https://ryanz.de"', source)
+        author = nodes['Author']
+        self.assertIn(author, sidebar.iter())
+        self.assertEqual(author.get('NavigateUri'), 'https://ryanz.de')
+        self.assertEqual(author.get('RequestNavigate'), 'OpenLink')
         self.assertIn('刷机助手', text)
         self.assertNotRegex(text, r'(?i)immortalwrt|openwrt')
         link = nodes['Repository']
         self.assertIn(link, sidebar.iter())
         self.assertEqual(link.get('NavigateUri'), 'https://github.com/yahuisme/sbe1v1k-immortalwrt')
-        self.assertEqual(link.get('RequestNavigate'), 'OpenRepository')
+        self.assertEqual(link.get('RequestNavigate'), 'OpenLink')
+        wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
+        handler = wizard.split('void OpenLink(')[1].split('void CopyRepository(')[0]
+        self.assertIn('new ProcessStartInfo(e.Uri.AbsoluteUri)', handler)
+        self.assertIn('active != null', handler)
         self.assertIn('CopyRepository', [e.get('Click') for e in link.iter()])
 
     def test_completion_layout_check(self):
@@ -381,7 +387,9 @@ class PublishTests(unittest.TestCase):
         for check in ('DriveType.Fixed', 'AvailableFreeSpace', 'FileMode.CreateNew', 'Flush(', 'Delete('):
             self.assertIn(check, probe)
         publish = recovery.split('Task<Backup> SaveCritical(')[1]
-        self.assertIn('CheckFolder(folder', publish)
+        self.assertIn('Layout.Parse(value, full, device.Large)', publish)
+        self.assertIn('progress, full, layout.Images', publish)
+        self.assertLess(publish.index('CheckFolder(folder, full,'), publish.index('await Download('))
         self.assertLess(publish.index('VerifyAsync(token)'), publish.index('Directory.Move('))
         self.assertIn('Task<Backup> Save(HttpClient', recovery)
         self.assertIn('await WaitPage(client, token);', recovery.split('Task<Backup> Save(HttpClient')[1])
@@ -432,6 +440,11 @@ class PublishTests(unittest.TestCase):
         prepare = source.split('static int recovery_mmc_stream_prepare(', 1)[1].split('\n}', 1)[0]
         self.assertIn('recovery_check_sbe1v1k_map(layout->id)', source)
         self.assertNotIn('erase', prepare)
+        self.assertIn('recovery_stream.prepared_at = get_timer(0);', prepare)
+        loop = source.split('int run_http_recovery(void)', 1)[1]
+        self.assertRegex(loop, r'if \(recovery_stream.prepared && !storage_touched && !recovery_storage_busy\(\) &&\s+'
+                        r'get_timer\(recovery_stream.prepared_at\) >= RECOVERY_PREPARE_TIMEOUT_MS\) \{\s+'
+                        r'recovery_mmc_stream_reset\(\);\s+recovery_fail\(\);')
         migration = source.split('recovery_change_sbe1v1k_profile(', 1)[1].split('\n}', 1)[0]
         self.assertLess(migration.index('!recovery_stream.validated'), migration.index('recovery_write_sbe1v1k_gpt('))
         client = Path('installer/Assistant/Install.cs').read_text().split('        report(Phase.Check);')[1]
@@ -448,9 +461,12 @@ class PublishTests(unittest.TestCase):
         for check in ('recovery_verify_sbe1v1k_gpt(layout, true)', 'recovery_boot_ready()',
                       'recovery_parse_firmware(', 'recovery_validate_sbe1v1k_kernel_fit(',
                       'recovery_validate_sbe1v1k_rootfs('):
-            self.assertLess(flash.index(check), flash.index('recovery_mmc_erase_part('))
+            self.assertLess(flash.index(check), flash.index('recovery_mmc_erase_resolved('))
         for part in ('kernel', 'rootfs', 'data'):
-            self.assertIn(f'recovery_mmc_erase_part(layout->{part}_part,', flash)
+            lookup = f'recovery_get_mmc_part(layout->{part}_part,'
+            self.assertEqual(flash.count(lookup), 1)
+            self.assertLess(flash.index(lookup), flash.index('recovery_mmc_erase_resolved('))
+            self.assertIn(f'recovery_mmc_erase_resolved(layout->{part}_part,', flash)
         self.assertNotIn('"recovery_part_', source)
         self.assertRegex(source, r'marker == RECOVERY_SBE1V1K_LAYOUT_QWRT\)\s+return -EPERM;')
         for layout in ('mainline', 'large'):
@@ -549,12 +565,15 @@ class PublishTests(unittest.TestCase):
         self.assertIn('if (attempted && !ConfirmReboot()) return false;', stop)
         install = Path('installer/Assistant/Wizard.Install.cs').read_text()
         confirm = install.split('bool ConfirmReboot()')[1]
-        self.assertIn('if (!uploaded)', confirm)
+        self.assertIn('writeRequestConfirmed |= phase == Recovery.Phase.AwaitWrite;', install)
+        self.assertIn('if (!writeRequestConfirmed)', confirm)
         self.assertIn('leaveNetwork = true;', confirm)
         self.assertIn('退出不代表成功', confirm)
         self.assertEqual(confirm.count('MessageBoxResult.No'), 2)
         for text in (confirm, guide.split('**写入报错或状态不明？**')[1]):
-            self.assertRegex(text, r'(?s)写入结果未确认.*固件上传后.*亲眼看到设备自动重启')
+            self.assertIn('未确认最终写入请求', text)
+            self.assertNotIn('未确认上传完成', text)
+            self.assertRegex(text, r'(?s)写入结果未确认.*亲眼看到设备自动重启')
         self.assertRegex(install, '勿改网.*重启.*重复提交')
         self.assertIn('重新备份', guide)
         self.assertIn('仅备份（已在恢复页）', guide)

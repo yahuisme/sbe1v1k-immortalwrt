@@ -1188,7 +1188,9 @@ async function pollStatus(epoch){
       updateServerProgress(data);
     }else if(idle&&data.phase===3&&data.ok===1&&data.prepared===0&&
              Number.isSafeInteger(data.write_total)&&data.write_total>0&&
-             data.write_done===data.write_total&&
+             data.erase_total===(updateMode?1000:3000)&&data.erase_done===data.erase_total&&
+             data.write_done===data.write_total&&data.done===data.total&&
+             data.total===data.erase_total+data.write_total&&
              uploadStarted&&data.reboot===1&&sizeMatches){
       // A receipt alone is not a verified write.
       pollOutcome=1;

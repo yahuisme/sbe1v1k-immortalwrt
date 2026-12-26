@@ -147,6 +147,9 @@ internal static class InstallChecks
         Images.VerifyFirmware(original, pin);
         try { Images.VerifyFirmware([3, 7, 9], pin); throw new Exception("corrupt image"); }
         catch (InvalidDataException) { check(true, "image digest gate"); }
+        // Faults only need the two real files used to identify the device.
+        var identity = saved with { Manifest = saved.Manifest.Where(row =>
+            row.FileName is "partitions.json" or "p20-0_ART.img").ToArray() };
         foreach (var plan in Enum.GetValues<Recovery.Plan>())
         foreach (var (fault, step) in new[] { ("",4), ("initial",4), ("old",0), ("device",0), ("busy",0),
             ("corrupt",0), ("wrongTarget",0), ("pin",0), ("changed",0), ("webIdle",0), ("staleIdle",0),
@@ -165,7 +168,8 @@ internal static class InstallChecks
             bool large = keep ? saved.Device.Large : plan == Recovery.Plan.Large;
             if (fault == "staleLayout" && saved.Device.Large == large) continue;
             bool initial = fault == "initial";
-            var source = initial ? saved with { Device = saved.Device with { Ready = false } } : saved;
+            var source = initial ? saved with { Device = saved.Device with { Ready = false } }
+                : fault == "" ? saved : identity;
             var fake = new Protocol(saved.Device.Large, large, keep, fault, map, largeMap, about, original);
             using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
             bool success = false, refused = false;
@@ -200,7 +204,7 @@ internal static class InstallChecks
                 bool acknowledged = fault != "commit";
                 check(phases.Contains(keep ? Recovery.Phase.UploadAndWrite : Recovery.Phase.Upload) &&
                     phases.Contains(Recovery.Phase.AwaitWrite) == acknowledged &&
-                    fake.FinalReads == (acknowledged ? 1 : 0), $"{large} {fault}: upload acknowledgement");
+                    fake.FinalReads == (acknowledged ? 1 : 0), $"{large} {fault}: final write request acknowledgement");
             }
         }
     }
