@@ -18,7 +18,7 @@ internal static class Program
                 {
                     try
                     {
-                        var window = new Wizard((link, down) => (link.Index == 0 ? "无效网卡" : null, down && link.Index == 3));
+                        var window = new Wizard(Wizard.CheckSnapshot);
                         await window.CheckPresentation();
                         window.Close();
                         app.Shutdown(0);

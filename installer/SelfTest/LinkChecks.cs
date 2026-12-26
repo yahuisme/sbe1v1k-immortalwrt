@@ -38,13 +38,16 @@ internal static class LinkChecks
             Refuse(() => Link.CheckAddress(OperationalStatus.Down, false, dhcp, []), "cannot send offline");
             Refuse(() => Link.CheckAddress(OperationalStatus.Down, false, dhcp, [good]), "offline with address");
             Refuse(() => Link.CheckAddress(OperationalStatus.Up, true, dhcp, []), "cannot defer while online");
-            Refuse(() => Prepare(good with { Address = Link.Peer }), "wrong offline IP", Link.Peer.ToString());
-            Refuse(() => Prepare(good with { PrefixLength = 24 }), "wrong offline mask", "/24");
+            var stale = good with { Address = Link.Peer, PrefixLength = 24 };
+            check(Prepare(stale) && Prepare(stale, good), "defer stale offline addresses");
+            Refuse(() => Ready(stale), "wrong live IP", Link.Peer.ToString());
+            Refuse(() => Ready(good with { PrefixLength = 24 }), "wrong live mask", "/24");
             check(!Ready(good), $"manual address verified with adapter DHCP={dhcp}");
             Refuse(() => Ready(good, good), "extra address");
             Refuse(() => Ready(good with { State = DuplicateAddressDetectionState.Duplicate }), "duplicate address");
             Refuse(() => Ready(good with { State = DuplicateAddressDetectionState.Tentative }), "tentative address");
             var lease = good with { Prefix = PrefixOrigin.Dhcp, Suffix = SuffixOrigin.OriginDhcp };
+            check(Prepare(lease), "defer stale offline DHCP address");
             Refuse(() => Ready(lease), "lease matching the requested IP", "DHCP");
             Refuse(() => Ready(good with { Suffix = SuffixOrigin.OriginDhcp }), "mixed origin", "DHCP");
             Refuse(() => Ready(good with { Prefix = PrefixOrigin.Other }), "unknown origin");

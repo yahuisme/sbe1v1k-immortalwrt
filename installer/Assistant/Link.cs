@@ -49,18 +49,19 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
     internal readonly record struct IPv4(IPAddress Address, int PrefixLength,
         DuplicateAddressDetectionState State, PrefixOrigin Prefix, SuffixOrigin Suffix);
 
-    // True means preparation only. Windows may expose no address with LAN1 powered off.
+    // With no carrier Windows may expose a previous lease, multiple addresses or none.
+    // Only the live snapshot may authorize sending.
     internal static bool CheckAddress(OperationalStatus status, bool allowDown, bool dhcpEnabled, IPv4[] addresses)
     {
-        bool pending = allowDown && status == OperationalStatus.Down;
-        if (!pending && status != OperationalStatus.Up) throw new IOException("请检查 LAN1 链路。");
+        if (allowDown && status == OperationalStatus.Down) return true;
+        if (status != OperationalStatus.Up) throw new IOException("请检查 LAN1 链路。");
         if (addresses.Length == 0)
         {
-            if (pending) return true;
             throw new IOException(dhcpEnabled ? "未检测到 IPv4，网卡显示 DHCP 已开启。请核对手动设置。" :
                 "未检测到 IPv4，请核对网卡设置后刷新。");
         }
-        if (addresses.Length != 1) throw new IOException($"检测到 {addresses.Length} 个 IPv4 地址，请只保留下方地址。");
+        if (addresses.Length != 1)
+            throw new IOException($"检测到 {addresses.Length} 个 IPv4 地址（{addresses[0].Address}、{addresses[1].Address}），请只保留下方地址。");
         var ip = addresses[0];
         string current = $"{ip.Address}/{ip.PrefixLength}";
         // The interface flag does not identify how this particular address was assigned.
@@ -68,11 +69,11 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
             throw new IOException($"当前地址 {current} 由 DHCP 分配，请改为手动设置。");
         if (!ip.Address.Equals(Boot) || ip.PrefixLength != 16)
             throw new IOException($"当前地址为 {current}，请核对 IPv4 和子网掩码。");
-        if (pending) return true;
         if (ip.Prefix != PrefixOrigin.Manual || ip.Suffix != SuffixOrigin.Manual)
             throw new IOException($"无法确认 {current} 为手动设置，请核对网卡后刷新。");
         if (ip.State != DuplicateAddressDetectionState.Preferred)
-            throw new IOException("IPv4 地址尚不可用。请检查地址冲突和 LAN1 链路。");
+            throw new IOException(ip.State == DuplicateAddressDetectionState.Duplicate
+                ? $"地址 {current} 冲突，请检查直连设备。" : $"地址 {current} 尚未就绪，请稍后刷新。");
         return false;
     }
 
@@ -111,6 +112,7 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
     {
         for (int i = 0; ; i++)
         {
+            token.ThrowIfCancellationRequested();
             try { Check(); return; }
             catch (IOException) when (i < 59) { await Task.Delay(500, token); }
         }

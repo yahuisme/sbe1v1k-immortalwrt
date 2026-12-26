@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -21,6 +22,39 @@ internal static partial class Recovery
 
     internal enum Phase { Check, Prepare, Upload, UploadAndWrite, Repartition, Confirm, AwaitWrite }
     internal sealed class Refused() : Exception("设备拒绝了本次操作，未写入。") { }
+    internal sealed class WriteFailed() : Exception("设备报告固件写入失败，未安排自动重启。") { }
+
+    static bool TransientRead(Exception ex) => ex switch
+    {
+        HttpRequestException { StatusCode: { } code } => GatewayError(code),
+        HttpRequestException http => (http.HttpRequestError is HttpRequestError.Unknown or HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded) &&
+            (http.InnerException is null || TransientRead(http.InnerException)),
+        HttpIOException io => io.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded,
+        IOException or SocketException or OperationCanceledException or TimeoutException => true,
+        _ => false
+    };
+
+    // Bound each GET (including the streamed ART body) without extending the
+    // enclosing idle timer or install deadline. Validation and POSTs never retry.
+    static async Task<string> InstallRead(Func<CancellationToken, Task<string>> get, CancellationToken token)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(token);
+            read.CancelAfter(TimeSpan.FromSeconds(45));
+            try
+            {
+                string value = await get(read.Token);
+                read.Token.ThrowIfCancellationRequested();
+                return value;
+            }
+            catch (Exception ex) when (attempt < 3 && !token.IsCancellationRequested && TransientRead(ex))
+            {
+                await Task.Delay(350, token);
+            }
+        }
+    }
 
     public static async Task Install(Link link, Backup saved, Images.Package package, Plan plan, Action<Phase> report)
     {
@@ -47,10 +81,10 @@ internal static partial class Recovery
         {
             // Before conversion /about describes the source, not the target partitions.
             int required = migrated || source.Large == large ? image.Length : 0;
-            var device = CheckProfile(await Read(client, "/about", token), required);
+            var device = CheckProfile(await InstallRead(ct => Read(client, "/about", ct, install: true), token), required);
             if (device != (migrated ? new Device(large, true, true) : source))
                 throw new InvalidDataException("引导或布局与预期不符。");
-            string json = await Read(client, "/partitions", token);
+            string json = await InstallRead(ct => Read(client, "/partitions", ct, install: true), token);
             var live = Layout.Parse(json, large: device.Large);
             string Expected(string name) => saved.Manifest.Single(row => row.FileName == name).Digest;
             if (!large && !live.CanMainline) throw new InvalidDataException("容量不足，无法使用默认布局。");
@@ -59,7 +93,8 @@ internal static partial class Recovery
                 throw new InvalidDataException("当前分区表与备份不符。");
             // Compare the device's calibration partition without logging its contents.
             var art = live.Images.Single(p => p.Route == "/backup/partition-20.bin");
-            if (await Download(client, Stream.Null, art, new byte[131072], token) != Expected(art.FileName))
+            string artDigest = await InstallRead(ct => Download(client, Stream.Null, art, new byte[131072], ct, install: true), token);
+            if (artDigest != Expected(art.FileName))
                 throw new InvalidDataException("设备校准数据与本次备份不符。");
         }
 
@@ -85,12 +120,12 @@ internal static partial class Recovery
             int bytes = expected == 0 ? 0 : boot ? BootPins.SecondSize + (256 << 10) : image.Length;
             int erase = !complete ? 0 : boot ? 1000 : 3000;
             int progress = complete ? erase + bytes : 0;
-            // A refusal can precede allocation of the erase/write counters.
-            int reserved = expected == 4 || boot ? 0 : image.Length;
+            // Only upload retains the prepared byte count. Commit resets all counters.
+            int reserved = expected == 5 || (keep && reboot == 1) ? image.Length : 0;
             wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));
             while (true)
             {
-                using var status = JsonDocument.Parse(await Read(client, "/status", wait.Token));
+                using var status = JsonDocument.Parse(await InstallRead(ct => Read(client, "/status", ct, install: true), wait.Token));
                 RequireUniqueFields(status.RootElement);
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
                 if (status.RootElement.GetProperty("update_sha256").GetString() != "")
@@ -107,6 +142,14 @@ internal static partial class Recovery
                     (totals == (0, reserved, 0) || complete && totals == (erase, bytes, progress)) &&
                     Field("in_progress") == 0 && Field("prepared") == 0 && Field("ok") == 0 && Field("reboot") == 0)
                     throw new Refused();
+                // Only the acknowledged final firmware request can report this
+                // outcome, either before erase allocation or with partial progress.
+                if (reboot == 1 && phase == -1 && Field("error") == 1 &&
+                    Field("in_progress") == 0 && Field("prepared") == 0 && Field("ok") == 0 && Field("reboot") == 0 &&
+                    done >= lastDone && erased >= 0 && written >= 0 && written <= bytes &&
+                    (totals == (0, reserved, 0) && erased == 0 && written == 0 ||
+                     totals == (erase, bytes, progress) && erased <= erase) && done == erased + written)
+                    throw new WriteFailed();
                 if (phase != lastPhase || done > lastDone)
                 {
                     lastPhase = phase;

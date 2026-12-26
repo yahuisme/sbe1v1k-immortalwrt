@@ -103,23 +103,6 @@ button{touch-action:manipulation}
 }
 .brand-name{display:block;font-size:18px;font-weight:760}
 .brand-model{display:block;margin-top:4px;color:var(--sidebar-muted);font-size:12px}
-.online{
-  display:flex;
-  align-items:center;
-  gap:8px;
-  margin-top:18px;
-  color:var(--green);
-  font-size:12px;
-  font-weight:650;
-}
-.online-dot{
-  width:8px;
-  height:8px;
-  flex:0 0 8px;
-  border-radius:50%;
-  background:#52ae7b;
-  box-shadow:0 0 0 4px rgba(82,174,123,.12);
-}
 .nav-label{margin:26px 10px 9px;color:var(--sidebar-muted);font-size:12px;font-weight:720;text-transform:uppercase}
 .nav{display:grid;gap:5px}
 .nav-button{
@@ -150,15 +133,6 @@ button{touch-action:manipulation}
   transition:background .16s ease,height .16s ease;
 }
 .nav-button.active .nav-mark{height:24px;background:var(--accent)}
-.side-meta{
-  margin-top:auto;
-  padding:18px 8px 0;
-  border-top:1px solid var(--sidebar-line);
-  color:var(--sidebar-muted);
-  font-size:12px;
-  overflow-wrap:anywhere;
-}
-.side-meta strong{display:block;margin-bottom:5px;color:var(--sidebar-text);font-size:13px;font-weight:690}
 .main{min-width:0;padding:32px 34px 36px}
 .main-inner{width:min(940px,100%);margin:0 auto}
 .topbar{
@@ -219,6 +193,8 @@ button{touch-action:manipulation}
 .fact-label{display:block;margin-bottom:4px;color:var(--muted);font-size:12px;font-weight:680}
 .fact-value{display:block;overflow-wrap:anywhere;font-size:13px;font-weight:700}
 .workspace{padding:29px 32px 31px}
+#upload-view{padding-bottom:0}
+#firmware-actions{padding-top:0}
 .upload-view,.backup-view{animation:view-in .2s ease both}
 .file-label{display:block;margin-bottom:9px;font-size:13px;font-weight:710}
 .file-input{display:none}
@@ -342,7 +318,7 @@ button{touch-action:manipulation}
 .backup-help{min-height:20px;margin:8px 0 0;color:var(--muted);font-size:12px}
 .backup-help.error{color:var(--danger)}
 .backup-help.ok{color:var(--green)}
-.footer{padding:14px 3px 0;color:var(--footer-ink);font-size:12px;text-align:right}
+.footer{padding:14px 3px 0;color:var(--footer-ink);font-size:12px;text-align:right;overflow-wrap:anywhere}
 [hidden]{display:none!important}
 @keyframes page-in{from{transform:translateY(6px)}to{transform:none}}
 @keyframes view-in{from{transform:translateX(5px)}to{transform:none}}
@@ -350,13 +326,11 @@ button{touch-action:manipulation}
 @media(max-width:780px){
   .app{grid-template-columns:1fr}
   .sidebar{min-height:0;padding:16px 14px;border-right:0;border-bottom:1px solid var(--line)}
-  .brand{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 3px 13px}
-  .online{margin:0}
+  .brand{padding:0 3px 13px}
   .nav-label{display:none}
   .nav{grid-template-columns:1fr 1.55fr 1fr;gap:4px;padding-top:12px}
   .nav-button{justify-content:center;padding:0 7px;font-size:12px;text-align:center}
   .nav-mark{display:none}
-  .side-meta{display:none}
   .main{padding:20px 13px 28px}
 }
 @media(max-width:620px){
@@ -392,11 +366,8 @@ button{touch-action:manipulation}
 <div class="app">
   <aside class="sidebar">
     <div class="brand">
-      <div>
-        <strong class="brand-name">SBE1V1K 恢复中心</strong>
-        <span class="brand-model">Web U-Boot</span>
-      </div>
-      <div class="online"><span class="online-dot"></span>恢复页已加载</div>
+      <strong class="brand-name">SBE1V1K 恢复中心</strong>
+      <span class="brand-model">Web U-Boot</span>
     </div>
     <div id="recovery-nav">
     <p class="nav-label">操作</p>
@@ -405,10 +376,6 @@ button{touch-action:manipulation}
       <button class="nav-button" type="button" data-view="uboot"><span class="nav-mark"></span>更新 Web U-Boot</button>
       <button class="nav-button" type="button" data-view="backup"><span class="nav-mark"></span>分区备份</button>
     </nav>
-    </div>
-    <div class="side-meta">
-      <strong>172.16.252.1</strong>
-      <span id="side-version">正在读取 U-Boot 版本…</span>
     </div>
   </aside>
 
@@ -446,7 +413,7 @@ button{touch-action:manipulation}
             <span class="file-name" id="file-name">未选择固件</span>
             <span class="file-size" id="file-size"></span>
           </div>
-          <p class="file-help" id="file-help" aria-live="polite">请选择已核对 SHA-256 的 SBE1V1K sysupgrade 固件。</p>
+          <p class="file-help" id="file-help" aria-live="polite"></p>
           <div id="digest-field" hidden>
             <label class="file-label" for="update-digest">发布页 SHA-256</label>
             <input class="partition-select" id="update-digest" type="text" autocomplete="off" spellcheck="false" placeholder="粘贴校验值或 SHA256SUMS 中对应的一行">
@@ -463,7 +430,7 @@ button{touch-action:manipulation}
           </div>
 
           <div class="actions">
-            <p class="action-note" id="action-note">只写入当前布局，不更改分区表。</p>
+            <p class="action-note" id="action-note">不改分区表和 Web U-Boot。</p>
             <button class="choose-button" id="backup-boot" type="button" hidden disabled>备份当前引导</button>
             <button class="primary-button" id="upload-button" type="button" disabled>上传并刷入固件</button>
           </div>
@@ -490,7 +457,7 @@ button{touch-action:manipulation}
           </div>
         </div>
 
-        <p class="status-message" id="status-message" role="status">请选择固件。</p>
+        <p class="status-message" id="status-message" role="status" hidden></p>
         <section class="progress-section" id="progress-section" aria-label="操作进度">
           <div class="progress-inner">
             <div class="progress-head"><strong>操作进度</strong><span id="progress-detail"></span></div>
@@ -520,7 +487,7 @@ button{touch-action:manipulation}
 <dialog id="confirm-update" aria-labelledby="confirm-title">
   <strong id="confirm-title">确认更新 Web U-Boot？</strong>
   <p id="confirm-target"></p>
-  <p>断电可能导致设备无法启动，无法自动回滚。确认已备份并保持供电。</p>
+  <p id="confirm-risk">断电可能导致设备无法启动，无法自动回滚。确认已备份并保持供电。</p>
   <div class="actions">
     <button class="choose-button" type="button" id="cancel-update" autofocus>取消</button>
     <button class="primary-button" type="button" id="confirm-write">确认更新</button>
@@ -554,8 +521,8 @@ var profiles={
     method:"先校验，再擦写",
     limitLabel:"固件上限",
     limit:"待核对",
-    help:"请选择已核对 SHA-256 的 SBE1V1K sysupgrade 固件。",
-    warning:"将擦除当前布局的内核、rootfs 和 rootfs_data，无法自动回滚。请勿断电或断开网线。",
+    help:"请选择兼容当前布局的 SBE1V1K sysupgrade 固件。",
+    warning:"擦除内核、rootfs 和 rootfs_data，无法自动回滚。请勿断电、拔线或手动重启。CRC32 未验证来源，请核对发布的 SHA-256。",
     action:"上传并刷入固件"
   },
   uboot:{
@@ -905,10 +872,11 @@ function canUpload(){
     selectedFileFormat===(updateMode?"itb":"tar")&&(!updateMode||!!expectedDigest());
 }
 
-function setState(label,tone,message){
+function setState(label,tone,message=""){
   if(state.textContent!==label)state.textContent=label;
   state.setAttribute("data-tone",tone||"idle");
-  if(message!==undefined&&statusMessage.textContent!==message)statusMessage.textContent=message;
+  statusMessage.hidden=!message;
+  if(statusMessage.textContent!==message)statusMessage.textContent=message;
 }
 
 function setProgress(name,pct,rowState){
@@ -955,11 +923,12 @@ function validateFile(){
   if(confirmUpdate.open&&uploadButton.disabled)confirmUpdate.close();
   if(busy||activeView==="backup")return;
   if(backupActive)setState("备份中","working","请在浏览器中确认下载完成后再继续。");
-  else if(error)setState("未通过","error",error);
-  else if(selectedFileFormat==="pending")setState("检查中","idle","正在核对文件格式和布局。");
-  else if(!uploadButton.disabled)setState("就绪","success",updateMode?"请确认目标引导分区。":firmwareInfo.layout==="unknown"?"固件未声明布局，请先核实兼容性。":"固件格式和布局检查通过。");
-  else if(locked)setState("已锁定","idle",locked);
-  else setState("待操作","idle",updateMode?(selectedFile?"请粘贴对应的 SHA-256。":"请选择更新文件。"):"请选择固件。");
+  else if(locked)setState("已锁定","idle");
+  else if(error)setState("未通过","error");
+  else if(selectedFileFormat==="pending")setState("检查中","idle");
+  else if(!uploadButton.disabled)setState("就绪","success",
+    !updateMode&&firmwareInfo.layout==="unknown"?"固件未声明布局，请先核实兼容性。":"");
+  else setState("待操作","idle",updateMode&&selectedFile?"请粘贴对应的 SHA-256。":"");
 }
 
 function beginWrite(){
@@ -991,12 +960,12 @@ function updateBackupSelection(){
   }
   backupHelp.className=partitionsLoaded?"backup-help":"backup-help error";
   if(!part){
-    if(!partitionsLoaded)setState("不可用","error",backupHelp.textContent);
+    if(!partitionsLoaded)setState("不可用","error");
     document.getElementById("target-value").textContent="请选择分区";
     document.getElementById("limit-value").textContent=partitionsLoaded?"未选择":"正在读取分区表";
     if(partitionsLoaded){
       backupHelp.textContent="请选择 eMMC 启动区或 GPT 分区。";
-      setState("待操作","idle","请选择要下载的分区。");
+      setState("待操作","idle");
     }
     return;
   }
@@ -1005,7 +974,7 @@ function updateBackupSelection(){
   document.getElementById("limit-value").textContent=formatBytes(part.size);
   backupHelp.textContent=(part.kind==="hardware"?"硬件启动区；":"起始 LBA："+part.start+"; ")+part.blocks+" 个逻辑块。";
   backupHelp.classList.add("ok");
-  setState("就绪","success","可以开始只读下载。");
+  setState("就绪","success");
 }
 
 // Bound both the request and its body. A late response cannot update the page.
@@ -1097,8 +1066,7 @@ function setView(view){
     fileInput.accept=updateMode?".itb":"";
     validateFile();
     document.getElementById("warning-title").textContent=updateMode?"将覆盖当前引导分区":"将清空系统和配置";
-    document.getElementById("warning-copy").textContent=p.warning+(updateMode?"":
-      "CRC32 仅检查意外损坏，未验证固件来源。请核对发布的 SHA-256 后再刷入。");
+    document.getElementById("warning-copy").textContent=p.warning;
     document.getElementById("action-note").hidden=updateMode;
     bootBackup.hidden=!updateMode;
     uploadButton.textContent=p.action;
@@ -1128,11 +1096,14 @@ function missingAck(xhr){
 }
 
 // Only forward progress extends the wait, not repeated or stale status replies.
-var resultTimer,lastDone,writeSeen;
+var resultTimer,lastDone,writeSeen,checkingPrepare;
 const RESULT_TIMEOUT_MS=90000;
 function waitForResult(){
   clearTimeout(resultTimer);
-  resultTimer=setTimeout(function(){unconfirmed("")},RESULT_TIMEOUT_MS);
+  if(uploadStarted)resultTimer=setTimeout(function(){unconfirmed("")},RESULT_TIMEOUT_MS);
+  else if(!checkingPrepare)resultTimer=setTimeout(reconcilePrepare,RESULT_TIMEOUT_MS);
+  // Allow the device's 120 s RAM reservation to expire without repeating a POST.
+  else resultTimer=setTimeout(stopPreparation,135000);
 }
 
 function stopPolling(){
@@ -1166,6 +1137,51 @@ function unconfirmed(reason){
   document.getElementById("view-title").textContent="写入结果未确认";
 }
 
+function stopPreparation(){
+  document.getElementById("view-title").textContent="准备状态未确认";
+  failOperation("已停止","固件未上传，设备空闲状态核对失败。");
+}
+
+function reconcilePrepare(){
+  checkingPrepare=true;
+  document.getElementById("view-title").textContent="准备请求未确认";
+  setState("核对中","working","固件未上传。正在核对设备状态，请勿重复提交。");
+  startPolling();
+}
+
+async function pollPreparation(data,epoch){
+  var reserved=data.write_total===selectedFile.size;
+  var idle=data.phase===0&&data.error===0&&data.prepared===0&&data.write_total===0;
+  var ready=data.phase===4&&data.error===0&&data.prepared===1&&reserved;
+  var refused=data.phase===-2&&data.error===1&&data.prepared===0&&(reserved||data.write_total===0);
+  if(data.update_sha256!==""||data.update_id!==""||data.in_progress!==0||data.ok!==0||data.reboot!==0||
+     data.done!==0||data.total!==0||data.erase_done!==0||data.erase_total!==0||data.write_done!==0||
+     !(idle||ready||refused)){
+    stopPreparation();
+    return;
+  }
+  if(!checkingPrepare&&ready){
+    setState("上传中","working","正在上传固件，设备校验后才会擦写。");
+    sendUpload();
+    return;
+  }
+  if(!refused&&!(checkingPrepare&&idle))return;
+  checkingPrepare=true; // A refusal also ends permission to upload, even if the next GET fails.
+
+  // Phase zero can still have a queued POST. /partitions rejects busy storage.
+  await loadPartitions();
+  if(!partitionsLoaded||epoch!==pollEpoch||pollOutcome!==0)return;
+  if(partitionLayout!==activeLayout)partitionMismatch=true;
+  await refreshAbout();
+  if(epoch!==pollEpoch||pollOutcome!==0)return;
+  stopPolling();
+  pollOutcome=-2;
+  busy=false;
+  for(var i=0;i<navButtons.length;i++)navButtons[i].disabled=false;
+  setView("firmware");
+  if(canUpload())setState("已停止","idle","固件未上传，设备未写入。请核对文件后手动重试。");
+}
+
 var readingStatus=false;
 async function pollStatus(epoch){
   if(epoch!==pollEpoch||pollOutcome!==0||readingStatus)return;
@@ -1173,17 +1189,20 @@ async function pollStatus(epoch){
   try{
     var data=await readJSON("/status");
     if(epoch!==pollEpoch||pollOutcome!==0)return;
-    if(data.update_sha256!==updateDigest||(updateMode&&data.update_id!==updateId))return;
+    if(!uploadStarted)return await pollPreparation(data,epoch);
+    if(data.update_sha256!==updateDigest||data.update_id!==updateId)return;
     if(data.phase===1||data.done>0||data.erase_done>0||data.write_done>0)writeSeen=true;
     var sizeMatches=selectedFile&&data.write_total===selectedFile.size;
+    var eraseSteps=updateMode?1000:3000;
     if(data.phase===-2&&!writeSeen&&data.error===1&&data.in_progress===0&&data.ok===0&&data.reboot===0&&
        data.prepared===0&&data.done===0&&data.write_done===0&&data.erase_done===0&&
-       (sizeMatches||data.write_total===0&&(updateMode||!uploadStarted))){
+       ((data.erase_total===0&&data.total===0&&data.write_total===(updateMode?0:selectedFile.size))||
+        (sizeMatches&&data.erase_total===eraseSteps&&data.total===eraseSteps+data.write_total))){
       stopPolling();
       pollOutcome=-2;
       document.getElementById("view-title").textContent="校验未通过，未写入";
       document.getElementById("view-copy").textContent="请核对设备、文件和 SHA-256 后刷新页面。";
-      setState("已停止","error",uploadStarted?"设备在擦除前拒绝了本次更新。":"设备未能准备接收固件。");
+      setState("已停止","error","设备在擦除前拒绝了本次更新。");
       return;
     }
     var idle=data.in_progress===0&&data.error===0;
@@ -1191,16 +1210,12 @@ async function pollStatus(epoch){
       unconfirmed("设备状态不一致。");
     }else if(data.error){
       failOperation("失败","设备报告写入失败。");
-    }else if(idle&&data.phase===4&&data.prepared===1&&data.ok===0&&data.reboot===0&&
-             sizeMatches&&data.write_done===0&&activeView==="firmware"&&!uploadStarted){
-      setState("上传中","working","正在上传固件，设备校验后才会擦写。");
-      sendUpload();
     }else if(data.in_progress){
       if(data.done>lastDone){lastDone=data.done;waitForResult()}
       updateServerProgress(data);
     }else if(idle&&data.phase===3&&data.ok===1&&data.prepared===0&&
              Number.isSafeInteger(data.write_total)&&data.write_total>0&&
-             data.erase_total===(updateMode?1000:3000)&&data.erase_done===data.erase_total&&
+             data.erase_total===eraseSteps&&data.erase_done===data.erase_total&&
              data.write_done===data.write_total&&data.done===data.total&&
              data.total===data.erase_total+data.write_total&&
              uploadStarted&&data.reboot===1&&sizeMatches){
@@ -1211,12 +1226,12 @@ async function pollStatus(epoch){
       setProgress("erase",100,"complete");
       setProgress("write",100,"complete");
       finishWrite();
-    }else if(data.ok||!uploadStarted){
+    }else if(data.ok){
       setState("等待设备","working","正在等待本次操作的确认，请勿断电、刷新或重复提交。");
     }
   }catch(error){
     if(epoch===pollEpoch&&pollOutcome===0)
-      setState("等待设备","working","暂时无法读取进度，请勿断电、刷新或重复提交。");
+      setState("等待设备","working",(uploadStarted?"":"固件未上传。")+"暂时无法读取进度，请勿断电、刷新或重复提交。");
   }finally{
     readingStatus=false;
   }
@@ -1272,6 +1287,7 @@ function upload(){
   if(updateMode||firmwareInfo.layout==="unknown"){
     document.getElementById("confirm-title").textContent=updateMode?"确认更新 Web U-Boot？":"确认固件支持当前布局？";
     document.getElementById("confirm-write").textContent=updateMode?"确认更新":"确认刷入";
+    document.getElementById("confirm-risk").hidden=!updateMode;
     document.getElementById("confirm-target").textContent=updateMode?
       "仅覆盖 "+profiles.uboot.target+"，保留系统和配置。":
       "固件未声明布局。请确认它支持"+(activeLayout==="large"?"大分区（kernel）":"默认分区（0:HLOS）")+
@@ -1289,6 +1305,7 @@ function startWrite(){
   pollOutcome=0;
   lastDone=0;
   writeSeen=false;
+  checkingPrepare=false;
   if(updateMode){
     updateDigest=expectedDigest();
     // A lost response must not let a previous attempt with the same file claim this result.
@@ -1301,19 +1318,17 @@ function startWrite(){
   setState("准备中","working","正在准备接收固件，请勿断电。");
   waitForResult();
   var xhr=new XMLHttpRequest();
-  xhr.addEventListener("load",function(){
+  function receipt(accepted){
     if(epoch!==pollEpoch||pollOutcome!==0||pollTimer)return;
-    if(missingAck(xhr)){
-      unconfirmed("准备请求未获确认。");
-      return;
-    }
-    setState("等待结果","working","准备请求已提交，等待设备确认。");
+    if(!accepted)return reconcilePrepare();
+    setState("等待设备","working","正在等待设备准备接收固件。");
     startPolling();
-  });
-  xhr.addEventListener("error",function(){
-    if(epoch===pollEpoch&&pollOutcome===0&&!pollTimer)unconfirmed("准备请求中断。");
-  });
+  }
+  xhr.addEventListener("load",function(){receipt(!missingAck(xhr))});
+  xhr.addEventListener("error",function(){receipt(false)});
+  xhr.addEventListener("timeout",function(){receipt(false)});
   xhr.open("POST","/action/prepare/firmware?format=tar"+selectedProfileQuery(),true);
+  xhr.timeout=RESULT_TIMEOUT_MS;
   xhr.setRequestHeader("Content-Type","text/plain");
   xhr.send(String(selectedFile.size));
 }
@@ -1393,7 +1408,6 @@ async function refreshAbout(){
   if(epoch!==pollEpoch)return;
   readingAbout=null;
   if(data&&data.u_boot){
-    document.getElementById("side-version").textContent=data.u_boot;
     document.getElementById("footer-version").textContent=data.u_boot;
   }else{
     data=null;

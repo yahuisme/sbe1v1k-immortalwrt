@@ -294,12 +294,12 @@
          </Viewbox>
         </StackPanel>
        </Grid>
-       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">手动设置 IPv4，网关和 DNS 留空。保存后刷新。</TextBlock>
+       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">手动设置，网关和 DNS 留空。保存后点「刷新」。</TextBlock>
       </StackPanel>
      </Border>
      <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
                IsEnabled="False" Checked="UpdateNext" Unchecked="UpdateNext">
-      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已设置静态 IPv4，专用物理网卡直连 LAN1，期间不换线。</TextBlock>
+      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已设置静态 IPv4，专用物理网卡直连 LAN1，全程不换线。</TextBlock>
      </CheckBox>
      <Button x:Name="Next" Style="{StaticResource Primary}" Click="ContinueSetup" IsEnabled="False">继续</Button>
     </StackPanel>

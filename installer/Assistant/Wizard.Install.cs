@@ -86,8 +86,12 @@ public partial class Wizard
         {
             Log(ex.Message);
             bool refused = ex is Recovery.Refused;
+            writeFailed = ex is Recovery.WriteFailed;
             if (refused) attempted = writeRequestConfirmed = false;
-            Present("M48,25 V54 M48,68 V70", attempted ? "写入结果未确认" : refused ? "设备已拒绝，未写入" : "尚未发起写入",
+            if (writeFailed)
+                Present("M48,25 V54 M48,68 V70", "设备报告写入失败",
+                    "保持供电和连接，勿改网、重启或重复提交。\n请保留窗口、备份和运行记录，联系维护者。");
+            else Present("M48,25 V54 M48,68 V70", attempted ? "写入结果未确认" : refused ? "设备已拒绝，未写入" : "尚未发起写入",
                 (attempted ? "保持供电和连接，勿改网、重启或重复提交。"
                            : "可退出助手。请核对网卡、设备、备份和固件。") +
                 (writeRequestConfirmed ? "\n设备已确认最终写入请求，亲眼看到设备自动重启才可退出核对版本。"
@@ -115,9 +119,10 @@ public partial class Wizard
 
     bool ConfirmReboot()
     {
-        if (!writeRequestConfirmed)
+        if (writeFailed || !writeRequestConfirmed)
         {
-            return MessageBox.Show(this, "未确认最终写入请求。请保留窗口和运行记录。\n保持供电和连接，勿改网、重启或重复提交。\n\n仍要退出？",
+            string reason = writeFailed ? "设备报告写入失败。" : "未确认最终写入请求。";
+            return MessageBox.Show(this, reason + "请保留窗口、备份和运行记录。\n保持供电和连接，勿改网、重启或重复提交。\n\n仍要退出？",
                 "保留现场", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
         }
         return MessageBox.Show(this,

@@ -1,6 +1,6 @@
 # shellcheck shell=busybox
 # Both profiles use the exact same, uncompressed sysupgrade archive.
-# The native upgrade ramfs already includes hexdump and mounts procfs.
+# The platform already includes head, tr, mktemp and sha256sum in stage 2.
 RAMFS_COPY_BIN="$RAMFS_COPY_BIN tee"
 
 # Consume exactly the header, then count the rest without buffering the image.
@@ -128,7 +128,6 @@ sbe1v1k_upgrade() (
 	set -o pipefail
 	local dir=sysupgrade-askey_sbe1v1k backup_size kernel_size root_size header
 	sbe1v1k_targets "$1" || return 1
-	command -v tee >/dev/null && [ -d /proc/self/fd ] || return 1
 	for dev in "$EMMC_KERN_DEV" "$EMMC_ROOT_DEV" "$EMMC_DATA_DEV"; do
 		[ -b "$dev" ] || return 1
 	done
@@ -138,6 +137,9 @@ sbe1v1k_upgrade() (
 	fi
 	header="$(mktemp)" || return 1
 	trap 'rm -f "$header"' EXIT
+	# Exercise the stage-2 tools and byte offsets in RAM before touching eMMC.
+	sbe1v1k_write "$header" 512 512 dd if=/dev/zero bs=512 count=1 iflag=fullblock || return 1
+	[ "$(wc -c < "$header")" -eq 1024 ] || return 1
 	# Keep the kernel invalid until both rootfs and configuration are verified.
 	sbe1v1k_write "$EMMC_KERN_DEV" 4096 0 head -c 4096 /dev/zero || return 1
 	sbe1v1k_write "$EMMC_ROOT_DEV" "$root_size" 0 tar -xOf "$1" "$dir/root" || return 1

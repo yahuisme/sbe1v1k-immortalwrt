@@ -130,7 +130,8 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
       status.update_id = new URL(this.url, 'http://test/').searchParams.get('id') || '';
     }
   }
-  const status = {update_id: '', update_sha256: '', phase: 0, done: 0, write_total: 0, error: 0, in_progress: 0, prepared: 0, ok: 0, reboot: 0};
+  const status = {update_id: '', update_sha256: '', phase: 0, done: 0, total: 0, write_total: 0, write_done: 0,
+    erase_total: 0, erase_done: 0, error: 0, in_progress: 0, prepared: 0, ok: 0, reboot: 0};
   function prepared() {
     Object.assign(status, {phase: 4, prepared: 1, ok: 0, write_total: context.selectedFile.size, write_done: 0});
   }
@@ -214,9 +215,26 @@ function checkNativeLayouts() {
   assert.match(flash, /recovery_free_update\(\);[\s\S]*if \(ret\) \{\s*recovery_fail_staged\(\);/);
   assert.match(src, /static void recovery_fail_staged\(void\)\s*\{\s*recovery_mmc_stream_reset\(\);\s*if \(!storage_touched\)\s*boot_ready = recovery_boot_ready\(\);\s*recovery_fail\(\);/);
   assert.match(flash, /if \(!ret\) \{\s*boot_ready = recovery_boot_ready\(\);[\s\S]*prog_phase = 3;/);
-  for (const gate of ['part.start != layout->uboot_start', 'part.size != layout->uboot_size', 'memalign('])
+  const migration = src.split('recovery_change_sbe1v1k_profile(')[1].split('\n}')[0];
+  for (const [route, size] of [[migration, 'size'], [update, 'recv_total']]) {
+    const reserve = route.indexOf(`readback = recovery_alloc_loader_buffer(${size})`);
+    const firstWrite = route.indexOf(route === migration ? 'recovery_write_sbe1v1k_gpt(' : 'recovery_install_chainloader_fit(');
+    assert.ok(reserve > 0 && reserve < firstWrite, 'reserve loader readback before GPT or erase');
+    assert.match(route.slice(reserve, firstWrite), /if \(!readback\)[^}]*-ENOMEM/);
+    assert.match(route.slice(firstWrite), /recovery_install_chainloader_fit\([^;]+, readback\);[\s\S]*free\(readback\);/);
+  }
+  assert.match(src, /recovery_alloc_loader_buffer\(size_t size\)[^{]*\{\s*return memalign\(ARCH_DMA_MINALIGN, ALIGN\(size, 512\)\);/);
+  assert.doesNotMatch(install, /memalign\(|free\(readback\)/);
+  for (const gate of ['part.start != layout->uboot_start', 'part.size != layout->uboot_size', 'blksz != 512'])
     assert.ok(install.includes(gate) && install.indexOf(gate) < install.indexOf('recovery_mmc_erase_resolved('));
   assert.match(install, /blk_dwrite[\s\S]*blk_dread[\s\S]*memcmp\(readback, fit, fit_size\)[\s\S]*recovery_validate_chainloader_fit\(readback/);
+  const source = src.split('static int recovery_backup_source_from_partition(')[1].split('\n}')[0];
+  assert.match(source, /part_get_info\([\s\S]*if \(ret \|\| !part.size\)\s*return number <= recovery_partition_count\(active_sbe1v1k_layout\) \? -EIO : -ENOENT;/);
+  for (const layout of ['mainline', 'large'])
+    assert.ok(src.includes(`case RECOVERY_SBE1V1K_LAYOUT_${layout.toUpperCase()}:\n\t\treturn 26 + ARRAY_SIZE(sbe1v1k_${layout}_tail);`));
+  assert.match(src, /recovery_backup_source_from_partition\(desc, p, source\);\s*if \(!ret\)\s*return 1;\s*if \(ret != -ENOENT\)\s*return ret;/);
+  const list = src.split('static int recovery_open_partitions(')[1].split('\n}')[0];
+  assert.match(list, /recovery_backup_next_source[\s\S]*EMMC_HWPART_DEFAULT[\s\S]*if \(ret < 0\)\s*return recovery_http_error\(file, "503 Service Unavailable"[\s\S]*200 OK/);
   assert.match(src, /recv_off != recv_total[\s\S]*flash_request = -1;/);
   const macros = new Map([...src.matchAll(/^#define (RECOVERY_\w+)\s+(\S+)/gm)].map(m => [m[1], m[2]]));
   const value = key => parseInt(macros.get(key) || key, 10);
@@ -250,6 +268,8 @@ async function checkLarge() {
     p.get('upload-button').emit('click');
     if (control === board) {
       assert.ok(p.get('confirm-update').open && !p.posts.length);
+      assert.match(p.get('confirm-target').textContent, /大分区.*清除系统和配置/);
+      assert.ok(p.get('confirm-risk').hidden);
       p.get('cancel-update').emit('click');
       assert.equal(p.posts.length, 0);
       p.get('upload-button').emit('click'); p.get('confirm-write').emit('click');
@@ -399,6 +419,7 @@ async function checkUpdate() {
     assert.equal(p.get('file-input').accept, '.itb');
     button.emit('click');
     assert.ok(p.get('confirm-update').open);
+    p.visible('confirm-risk');
     assert.equal(p.posts.length, 0);
     p.get('confirm-update').close();
     assert.equal(p.posts.length, 0);
@@ -463,7 +484,99 @@ async function checkUpdate() {
   }
 }
 
+async function checkPreparation() {
+  async function begin() {
+    const p = await page();
+    await p.select(image());
+    p.get('upload-button').emit('click');
+    assert.equal(p.posts.length, 1);
+    return p;
+  }
+  function locked(p) {
+    let warned = false;
+    p.context.window.emit('beforeunload', {preventDefault() { warned = true; }});
+    assert.ok(warned && p.get('upload-button').disabled);
+    p.get('upload-button').emit('click');
+    assert.equal(p.posts.length, 1);
+  }
+  for (const event of ['error', 'timeout', 'bad-ack', 'silent', 'no-ready']) {
+    const p = await begin(), post = p.posts[0], snapshot = p.context.selectedFile;
+    if (event === 'no-ready') { post.emit('load'); await flush(); }
+    p.prepared();
+    if (event === 'silent' || event === 'no-ready') await p.advance(91000);
+    else if (event === 'bad-ack') { post.responseText = 'bad'; post.emit('load'); }
+    else post.emit(event);
+    await flush();
+    assert.match(p.visible('view-title').textContent, /准备/);
+    assert.match(p.visible('status-message').textContent, /未上传/);
+    assert.ok(p.timers[500] && p.reads.includes('/status'), event);
+    post.responseText = 'OK'; post.emit('load');
+    await p.advance(120000); await p.timers[500](); await flush();
+    locked(p); // A lost receipt cannot authorize even a matching RAM reservation.
+    Object.assign(p.status, {phase: -2, prepared: 0, error: 1});
+    const before = p.reads.length;
+    await p.timers[500](); await flush();
+    assert.deepEqual(p.reads.slice(before), ['/status', '/partitions', '/about']);
+    const retry = p.visible('upload-button');
+    assert.ok(!retry.disabled && !p.timers[500] && p.nav.every(b => !b.disabled));
+    assert.equal(p.context.selectedFile, snapshot);
+    assert.match(p.visible('status-message').textContent, /重试/);
+    assert.equal(p.posts.length, 1);
+    retry.emit('click'); retry.emit('click');
+    assert.equal(p.posts.length, 2);
+    assert.equal(p.posts[1].url, post.url);
+    p.status.error = 0; p.prepared(); post.emit('load'); await flush();
+    assert.equal(p.posts.length, 2, 'late acknowledgement cannot own retry');
+    p.posts[1].emit('load'); await flush();
+    assert.equal(p.posts[2].body, snapshot);
+  }
+  const idle = await begin(), online = idle.context.fetch;
+  // Phase zero alone also covers a queued prepare. Storage must be available.
+  idle.context.fetch = async url => url === '/partitions' ? {ok: false, status: 409} : online(url);
+  idle.posts[0].emit('error'); await flush(); locked(idle);
+  idle.context.fetch = online;
+  await idle.timers[500](); await flush();
+  assert.equal(idle.visible('upload-button').disabled, false);
+  assert.equal(idle.posts.length, 1);
+
+  for (const fault of [{phase: 1}, {phase: 2, in_progress: 1}, {phase: 5}, {phase: -1, error: 1},
+    {phase: -2, error: 1, total: 1}, {erase_total: 1}, {write_done: 1}, {erase_done: undefined},
+    {update_id: 'foreign'}, {update_sha256: 'foreign'}, {ok: 1}, {reboot: 1}, {write_total: 1}]) {
+    const p = await begin(), clean = {...p.status};
+    Object.assign(p.status, fault);
+    p.posts[0].emit('error'); await flush();
+    Object.assign(p.status, clean);
+    p.timers[500]?.(); await flush(); await p.advance(150000);
+    locked(p);
+  }
+  const refused = await begin(), fetch = refused.context.fetch;
+  Object.assign(refused.status, {phase: -2, error: 1});
+  refused.context.fetch = async url => url === '/partitions' ? {ok: false, status: 503} : fetch(url);
+  refused.posts[0].emit('load'); await flush();
+  refused.context.fetch = fetch;
+  refused.status.error = 0; refused.prepared();
+  await refused.timers[500](); await flush();
+  locked(refused); // No later reservation can undo a refusal of this request.
+
+  for (const fault of [{total: 1}, {erase_total: 3000}, {update_id: 'foreign'}]) {
+    const p = await begin();
+    p.prepared(); p.posts[0].emit('load'); await flush();
+    Object.assign(p.status, {phase: -2, error: 1, prepared: 0}, fault);
+    p.posts[1].emit('load'); await flush(); await p.advance(91000);
+    assert.match(p.visible('view-title').textContent, /未确认/);
+    assert.equal(p.posts.length, 2);
+  }
+  const offline = await begin();
+  offline.context.fetch = async () => { throw Error('offline'); };
+  offline.posts[0].emit('error'); await flush(); await offline.advance(150000);
+  assert.equal(offline.timers[500], undefined);
+  assert.match(offline.visible('view-title').textContent, /准备.*未确认/);
+  assert.doesNotMatch(offline.visible('status-message').textContent, /写入结果/);
+  locked(offline);
+}
+
 async function main() {
+  await checkPreparation();
   await checkUpdate();
   assert.ok(!/data-view="layout"|repartition|#layout|安装 Web U-Boot|backup-all|backup\/all\.tar|下载全部分区/.test(html), 'recovery only');
   const active = await page({backup_active: 1});
@@ -506,7 +619,7 @@ async function main() {
     if (fault === 'web-update') p.status.update_sha256 = '1'.repeat(64);
     if (fault === 'ack') p.posts[0].responseText = '<html>unexpected</html>';
     p.posts[0].emit('load'); await flush();
-    if (fault === 'ack') assert.match(p.visible('view-title').textContent, /结果未确认/);
+    if (fault === 'ack') assert.match(p.visible('view-title').textContent, /准备/);
     if (fault === 'short-write') {
       assert.equal(p.posts.length, 2);
       p.finished(1); p.status.write_done--;
@@ -515,7 +628,9 @@ async function main() {
     } else assert.equal(p.posts.length, 1, fault);
   }
   await checkLarge();
-  assert.equal(html.split('<strong>172.16.252.1</strong>').length - 1, 2, 'sidebar and header endpoints');
+  assert.equal(html.split('<strong>172.16.252.1</strong>').length - 1, 1);
+  assert.equal((html.match(/id="[^"]*-version"/g) || []).length, 1);
+  assert.ok(!html.includes('恢复页已加载'));
   assert.ok(!html.includes('192.168.255.'));
   assert.ok(html.includes('id="status-message" role="status"'));
   const hang = await page();
@@ -565,9 +680,10 @@ async function main() {
     Object.assign(refused.status, {phase: -2, error: 1, prepared: 0, write_done: 0, erase_done: 0});
     refused.posts[Number(upload)].emit('load');
     await flush();
-    assert.match(refused.visible('view-title').textContent, /未写入/);
+    if (upload) assert.match(refused.visible('view-title').textContent, /未写入/);
+    else assert.equal(refused.visible('upload-button').disabled, false);
     refused.context.window.emit('beforeunload', {preventDefault: () => assert.fail('refusal locked refresh')});
-    refused.get('upload-button').emit('click');
+    if (upload) refused.get('upload-button').emit('click');
     assert.equal(refused.posts.length, upload ? 2 : 1);
   }
 
@@ -649,6 +765,9 @@ async function main() {
   assert.match(p.get('view-copy').textContent, /兼容引导.*直接恢复.*助手/);
   await p.select(candidate);
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
+  assert.match(p.visible('file-help').textContent, /已识别 SBE1V1K 固件/);
+  assert.equal(p.get('status-message').hidden, true, 'do not repeat file checks');
+  assert.match(p.visible('warning-copy').textContent, /rootfs_data.*回滚.*断电.*重启/);
   assert.match(p.visible('warning-copy').textContent, /CRC32.*未验证.*来源.*SHA-256/);
   assert.ok(html.indexOf('id="warning-copy"') < html.indexOf('id="upload-button"'));
   assert.equal(p.posts.length, 0);
@@ -704,13 +823,14 @@ async function main() {
   assert.equal(lost.get('progress-section').hidden, false);
   assert.equal(lost.get('upload-view').hidden, true);
   assert.match(lost.get('view-copy').textContent, /断电/);
+  lost.prepared();
   lost.posts[0].emit('error');
   let guarded = false;
   lost.context.window.emit('beforeunload', {preventDefault() { guarded = true; }});
   assert.ok(guarded, 'unknown result must retain leave warning');
   await lost.timers[1000]();
-  assert.match(lost.get('status-message').textContent, /中断/);
-  assert.equal(submit.disabled, true, 'ambiguous erase must not re-enable writes');
+  assert.match(lost.get('status-message').textContent, /未上传/);
+  assert.equal(submit.disabled, true, 'pending preparation must not re-enable writes');
   submit.emit('click');
   assert.equal(lost.posts.length, 1);
 
@@ -718,6 +838,7 @@ async function main() {
   for (const control of [board, board + pin]) {
     await q.select(image(control), 'personal.img');
     assert.equal(q.get('upload-button').disabled, false);
+    if (control === board) assert.match(q.visible('status-message').textContent, /未声明布局.*兼容/);
   }
   for (const bad of [image(board + pin.replace('mainline', 'large')), image(board + dual + pin), image().slice(512),
     image(board + dual.trim()), image(board + dual + '\n'), image('BOARD=spectrum_sbe1v1k\n' + dual),
@@ -734,6 +855,7 @@ async function main() {
     await q.select(bad);
     assert.equal(q.get('upload-button').disabled, true, 'invalid FIT/SquashFS header before erase');
     assert.match(q.get('file-help').textContent, /内核|根文件系统/);
+    assert.equal(q.get('status-message').hidden, true, 'file error shown once by the file picker');
     q.get('upload-button').emit('click');
   }
   assert.equal(q.posts.length, 0);
@@ -796,6 +918,19 @@ async function main() {
     assert.equal(flash.disabled, true, 'confirmed mismatch must stay locked');
     flash.emit('click');
     assert.equal(r.posts.length, 0);
+  }
+  for (const [info, rows] of [[{}, partitions()], [largeInfo, largeRows()]]) {
+    const p = await page(info, rows);
+    const online = p.context.fetch;
+    await p.select(image());
+    p.context.fetch = async () => ({ok: false, status: 503});
+    await p.timers[1000](); // drop the cached map on disconnect
+    p.context.fetch = async url => url === '/partitions' ? {ok: false, status: 503} : online(url);
+    await p.timers[1000]();
+    assert.ok(p.get('upload-button').disabled && p.get('partition-select').disabled);
+    p.context.fetch = online;
+    await p.timers[1000]();
+    assert.ok(!p.get('upload-button').disabled && !p.get('partition-select').disabled && !p.posts.length);
   }
   const steady = await page();
   const initial = steady.reads.length;

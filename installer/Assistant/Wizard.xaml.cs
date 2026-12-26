@@ -18,7 +18,7 @@ public partial class Wizard : Window
     bool closeAfterStop;
     bool retryBackup;
     bool resetPrompted;
-    bool installing, attempted, writeRequestConfirmed, completed;
+    bool installing, attempted, writeRequestConfirmed, writeFailed, completed;
     Images.Package? firmware;
     string imageName = "";
 
@@ -108,8 +108,6 @@ public partial class Wizard : Window
 
     void Refresh(object sender, RoutedEventArgs e)
     {
-        Confirmed.IsChecked = false;
-        Adapters.ItemsSource = null;
         Notify("");
         try
         {
@@ -117,16 +115,30 @@ public partial class Wizard : Window
             ListAdapters(Link.List(refreshing).ToArray());
             if (Adapters.Items.Count == 0) Notify("未找到有线网卡，请接入后刷新。");
         }
-        catch (Exception ex) { Notify(ex.Message); }
+        catch (Exception ex)
+        {
+            Adapters.ItemsSource = null;
+            Confirmed.IsChecked = false;
+            Notify(ex.Message);
+        }
         finally { refreshing = null; }
     }
 
     void ListAdapters(Link[] links)
     {
+        var previous = Adapters.SelectedItem as Link;
+        Confirmed.IsChecked = false;
+        Adapters.SelectedIndex = -1;
         Adapters.ItemsSource = links;
-        var eligible = links.Where(link => inspectNetwork(link, true).Error == null).Take(2).ToArray();
+        if (previous != null)
+        {
+            Adapters.SelectedItem = links.SingleOrDefault(previous.SameAdapter);
+            if (Adapters.SelectedItem == null && links.Length != 0) Notify("原网卡已变化，请重新选择。");
+            return;
+        }
+        if (links.Length == 1) { Adapters.SelectedIndex = 0; return; }
+        var eligible = links.Where(link => inspectNetwork(link, true) is (null, false)).Take(2).ToArray();
         if (eligible.Length == 1) Adapters.SelectedItem = eligible[0];
-        else if (links.Length == 1) Adapters.SelectedItem = links[0];
     }
 
     void AdapterChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -284,6 +296,7 @@ public partial class Wizard : Window
 
     void Prompt(Tftp.Cue step) => Dispatcher.Invoke(() =>
     {
+        if (active?.IsCancellationRequested == true) return;
         resetPrompted = true;
         Present(Press, step == Tftp.Cue.Ready ? "按住 Reset，接通电源" : "保持按住 Reset",
             "等绿色提示再松手。");
@@ -320,7 +333,7 @@ public partial class Wizard : Window
     void BeginSession(bool resume)
     {
         resetPrompted = false;
-        attempted = installing = writeRequestConfirmed = completed = false;
+        attempted = installing = writeRequestConfirmed = writeFailed = completed = false;
         firmware = null;
         Standard.IsChecked = true;
         InstallOptions.Visibility = ShowBackup.Visibility = Visibility.Collapsed;
@@ -384,7 +397,7 @@ public partial class Wizard : Window
 
     void ReturnToSetup(Link link, string message, bool retry, bool atPage)
     {
-        SetRetry(retry && atPage);
+        SetRetry(atPage);
         bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected, allowDown: !atPage) && selected.SameAdapter(link);
         if (retry && valid && Connected)
         {
@@ -462,6 +475,7 @@ public partial class Wizard : Window
                 if (!resume)
                 {
                     var (first, second) = Images.Load(AppContext.BaseDirectory);
+                    token.ThrowIfCancellationRequested();
                     Log("引导文件已核验。正在检查网卡…");
                     link.Check(allowDown: true);
                     await Tftp.BootAsync(link, first, second, Log, Prompt, token);
@@ -481,13 +495,16 @@ public partial class Wizard : Window
         }
         catch (Recovery.Incompatible ex)
         {
+            atPage = false;
             if (ex.InnerException != null) Log(ex.InnerException.Message);
             message = "已停止：" + ex.Message + " 请勿刷写或重试。";
         }
         catch (OperationCanceledException)
         {
             retry = !cts.IsCancellationRequested && atPage;
-            message = cts.IsCancellationRequested ? "已停止。" : "操作超时。请检查 LAN1、设备和防火墙入站规则。";
+            message = cts.IsCancellationRequested
+                ? atPage ? "备份已停止。保持供电和连接，可重新备份。" : "已停止。"
+                : "操作超时。请检查 LAN1、设备和防火墙入站规则。";
         }
         catch (Exception ex)
         {

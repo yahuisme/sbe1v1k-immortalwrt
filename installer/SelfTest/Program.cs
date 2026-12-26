@@ -17,6 +17,14 @@ void Reject(Action work, string name)
 }
 
 LinkChecks.Run(Check);
+try
+{
+    await Tftp.BootAsync(new Link("cancelled", 0, "", ""), [], [],
+        _ => throw new Exception("ready after stop"), _ => throw new Exception("power cue after stop"),
+        new CancellationToken(true));
+    throw new Exception("ignored stop before boot");
+}
+catch (OperationCanceledException) { Check(true, "stop before opening listeners"); }
 Reject(() => Images.Verify(Images.First, [1, 2]), "wrong image digest");
 if (args.Length == 1)
 {

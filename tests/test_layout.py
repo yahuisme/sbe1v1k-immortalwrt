@@ -122,11 +122,19 @@ tar() {
 }
 tee() {
     command tee "$@" || return 1
-    if [ "$mode" = tee ]; then return 1; fi
+    if [ "$mode" = tee ] || { [ "$mode" = latetee ] && [ -e probe ]; }; then return 1; fi
+    if [ "$mode" = latetee ]; then touch probe; fi
 }
 emmc_do_upgrade() { echo unexpected generic writer; return 1; }
+sha256sum() {
+    [ "$mode" != nohash ] || return 127
+    command sha256sum "$@"
+}
 dd() {
-    case "$1" in of=*) ;; *) command dd "$@"; return;; esac
+    case "$mode:$*" in
+        nofull:*iflag=fullblock*|nobytes:*iflag=skip_bytes,count_bytes*) return 1;;
+    esac
+    case "$1" in of=./p*) ;; *) command dd "$@"; return;; esac
     echo "$*" >>trace
     case "$*" in
         *"of=$fault "*)
@@ -194,6 +202,11 @@ echo 'Upgrade completed'
                 self.assertEqual((root / d).read_bytes()[:6], b'backup')
                 self.assertEqual(invoke('write', backup='').returncode, 0)
                 self.assertEqual((root / d).read_bytes()[:4096], bytes(4096))
+                for mode in ('nofull', 'nobytes', 'nohash', 'tee'):
+                    with self.subTest(targets=expected, missing=mode):
+                        trace.write_text('')
+                        self.assertNotEqual(invoke('write', mode=mode).returncode, 0)
+                        self.assertEqual(trace.read_text(), '', 'preflight touched a partition')
                 if len(kernel) > 1025:
                     for mode in ('partial', 'commit'):
                         trace.write_text('')
@@ -203,8 +216,9 @@ echo 'Upgrade completed'
                         end = 1025 if mode == 'partial' else len(kernel)
                         self.assertEqual(written[512:end], kernel[512:end])
                 for fault, mode in ((k, 'fail'), (k, 'second'), (r, 'fail'), (r, 'short'),
-                                    (r, 'source'), (k, 'tee'), (d, 'fail'), (d, 'short')):
+                                    (r, 'source'), (k, 'latetee'), (d, 'fail'), (d, 'short')):
                     with self.subTest(targets=expected, fault=fault, mode=mode):
+                        (root / 'probe').unlink(missing_ok=True)
                         trace.write_text('')
                         extracts.write_text('')
                         result = invoke('write', fault, mode, '' if fault == d and mode == 'short' else 'config')

@@ -2372,6 +2372,18 @@ static const struct recovery_sbe1v1k_gpt_part sbe1v1k_large_tail[] = {
 	{ "rootfs_data", RECOVERY_SBE1V1K_DATA_START, 0, RECOVERY_GPT_TYPE_LINUX_FS },
 };
 
+static int recovery_partition_count(enum recovery_sbe1v1k_layout id)
+{
+	switch (id) {
+	case RECOVERY_SBE1V1K_LAYOUT_MAINLINE:
+		return 26 + ARRAY_SIZE(sbe1v1k_mainline_tail);
+	case RECOVERY_SBE1V1K_LAYOUT_LARGE:
+		return 26 + ARRAY_SIZE(sbe1v1k_large_tail);
+	default:
+		return 0;
+	}
+}
+
 /* Read one bounded primary GPT snapshot. part_get_info() alone hides
  * unreadable or unused slots and may narrow a malformed 64-bit LBA.
  * The two supported maps are contiguous, including the inactive slots.
@@ -2381,8 +2393,7 @@ static int recovery_read_sbe1v1k_map(enum recovery_sbe1v1k_layout id,
 {
 	static const efi_guid_t unused = { 0 };
 	bool large = id == RECOVERY_SBE1V1K_LAYOUT_LARGE;
-	unsigned int count = 26 + (large ? ARRAY_SIZE(sbe1v1k_large_tail) :
-				   ARRAY_SIZE(sbe1v1k_mainline_tail));
+	unsigned int count = recovery_partition_count(id);
 	struct blk_desc *desc;
 	gpt_header *header;
 	gpt_entry *entries;
@@ -2393,7 +2404,7 @@ static int recovery_read_sbe1v1k_map(enum recovery_sbe1v1k_layout id,
 
 	if (!recovery_board_is_sbe1v1k())
 		return -EPERM;
-	if ((!large && id != RECOVERY_SBE1V1K_LAYOUT_MAINLINE) || strcmp(recovery_mmcdev(), "0"))
+	if (!count || strcmp(recovery_mmcdev(), "0"))
 		return -EPERM;
 	ret = blk_get_device_by_str("mmc", "0", &desc);
 	if (ret < 0)
@@ -2861,14 +2872,18 @@ static int recovery_validate_chainloader_fit(const void *fit, size_t fit_size)
 	return recovery_is_sbe1v1k_chainloader_fit(fit, fit_size) ? 0 : -ENOEXEC;
 }
 
+static u8 *recovery_alloc_loader_buffer(size_t size)
+{
+	return memalign(ARCH_DMA_MINALIGN, ALIGN(size, 512));
+}
+
 static int
 recovery_install_chainloader_fit(const struct recovery_sbe1v1k_layout_desc *layout,
 				 struct recovery_status_led_ctrl *status_leds,
-				 const void *fit, size_t fit_size)
+				 const void *fit, size_t fit_size, u8 *readback)
 {
 	struct disk_partition part;
 	struct blk_desc *desc;
-	u8 *readback;
 	ulong blksz;
 	size_t read_size;
 	lbaint_t blocks;
@@ -2890,24 +2905,16 @@ recovery_install_chainloader_fit(const struct recovery_sbe1v1k_layout_desc *layo
 		return -EINVAL;
 	if (fit_size > recovery_mmc_part_bytes(&part))
 		return -EFBIG;
-	/* Reserve verification memory before erasing the installed boot image. */
 	read_size = ALIGN(fit_size, blksz);
 	blocks = read_size / blksz;
-	readback = memalign(ARCH_DMA_MINALIGN, read_size);
-	if (!readback)
-		return -ENOMEM;
-
-	/* Reuse the aligned readback buffer. No allocation after erasing the loader. */
 	memcpy(readback, fit, fit_size);
 	memset(readback + fit_size, 0, read_size - fit_size);
 	ret = recovery_mmc_erase_resolved(layout->uboot_part, status_leds, desc, &part, 0);
 	if (ret)
-		goto out;
+		return ret;
 	prog_phase = 2;
-	if (blk_dwrite(desc, part.start, blocks, readback) != blocks) {
-		ret = -EIO;
-		goto out;
-	}
+	if (blk_dwrite(desc, part.start, blocks, readback) != blocks)
+		return -EIO;
 	prog_write_done = fit_size;
 	prog_done = prog_erase_done + prog_write_done;
 	recovery_service_runtime(status_leds);
@@ -2915,25 +2922,20 @@ recovery_install_chainloader_fit(const struct recovery_sbe1v1k_layout_desc *layo
 	if (blk_dread(desc, part.start, blocks, readback) != blocks) {
 		printf("Failed to read back chainloader FIT from '%s'\n",
 		       layout->uboot_part);
-		ret = -EIO;
-		goto out;
+		return -EIO;
 	}
 	if (memcmp(readback, fit, fit_size)) {
 		printf("Chainloader FIT readback mismatch in '%s'\n",
 		       layout->uboot_part);
-		ret = -EIO;
-		goto out;
+		return -EIO;
 	}
 	ret = recovery_validate_chainloader_fit(readback, fit_size);
 	if (ret)
-		goto out;
+		return ret;
 	recovery_service_runtime(status_leds);
 	recovery_debug_printf("Chainloader FIT write and full readback verified in '%s'\n",
 			      layout->uboot_part);
-
-out:
-	free(readback);
-	return ret;
+	return 0;
 }
 
 static int recovery_load_appsblenv(u8 **bufp, size_t *env_bytesp,
@@ -3397,6 +3399,7 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 		recovery_sbe1v1k_layout_desc(active_sbe1v1k_layout);
 	const struct recovery_sbe1v1k_layout_desc *layout =
 		recovery_sbe1v1k_layout_desc(layout_id);
+	u8 *readback = NULL;
 	void *fit;
 	size_t size;
 	int ret;
@@ -3419,6 +3422,12 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 	ret = recovery_profile_env(layout, ENV_PREFLIGHT_BOOT, NULL, 0);
 	if (ret)
 		goto out;
+	/* Reserve loader I/O memory while refusal still leaves the old GPT intact. */
+	readback = recovery_alloc_loader_buffer(size);
+	if (!readback) {
+		ret = -ENOMEM;
+		goto out;
+	}
 
 	prog_phase = 2;
 	prog_erase_done = 0;
@@ -3437,14 +3446,15 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 		if (ret)
 			goto out;
 	}
-	ret = recovery_install_chainloader_fit(layout, status_leds, fit, size);
+	ret = recovery_install_chainloader_fit(layout, status_leds, fit, size, readback);
+out:
+	free(readback);
+	free(fit);
 	if (ret)
-		goto out;
+		return ret;
 	ret = recovery_profile_env(layout, ENV_WRITE_BOOT, status_leds, size);
 	if (!ret)
 		ret = recovery_apply_sbe1v1k_layout(layout);
-out:
-	free(fit);
 	return ret;
 }
 
@@ -3551,9 +3561,10 @@ static int recovery_backup_source_from_partition(struct blk_desc *desc,
 	ulong blksz;
 	int ret;
 
+	/* Only skip holes outside a known contiguous map. */
 	ret = part_get_info(desc, number, &part);
 	if (ret || !part.size)
-		return -ENOENT;
+		return number <= recovery_partition_count(active_sbe1v1k_layout) ? -EIO : -ENOENT;
 
 	blksz = part.blksz ?: desc->blksz;
 	if (!blksz || (unsigned long long)part.size > ~0ULL / blksz)
@@ -4474,6 +4485,8 @@ static int recovery_update_boot(struct recovery_status_led_ctrl *status_leds)
 	const struct recovery_sbe1v1k_layout_desc *layout =
 		recovery_sbe1v1k_layout_desc(active_sbe1v1k_layout);
 	char hex[sizeof(update_sha256)];
+	u8 *readback;
+	int ret;
 
 	if (!layout || boot_sha256[0] || !boot_ready ||
 	    recovery_verify_sbe1v1k_gpt(layout, true) ||
@@ -4486,10 +4499,15 @@ static int recovery_update_boot(struct recovery_status_led_ctrl *status_leds)
 	    !recovery_is_web_update(update_fit))
 		return -EBADMSG;
 
+	readback = recovery_alloc_loader_buffer(recv_total);
+	if (!readback)
+		return -ENOMEM;
 	prog_erase_total = RECOVERY_MMC_ERASE_PROGRESS_STEPS;
 	prog_write_total = recv_total;
 	prog_total = prog_erase_total + prog_write_total;
-	return recovery_install_chainloader_fit(layout, status_leds, update_fit, recv_total);
+	ret = recovery_install_chainloader_fit(layout, status_leds, update_fit, recv_total, readback);
+	free(readback);
+	return ret;
 }
 
 /* Re-probe after releasing staging memory, never after a possible write. */

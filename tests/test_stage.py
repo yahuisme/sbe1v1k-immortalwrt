@@ -446,7 +446,8 @@ class PublishTests(unittest.TestCase):
         wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
         self.assertIn('["连接设备", "备份准备", "备份分区", "备份完成"]', wizard)
         self.assertIn('BackupMode => retryBackup || BackupOnly.IsChecked == true;', wizard)
-        self.assertIn('SetRetry(retry && atPage);', wizard)
+        self.assertIn('SetRetry(atPage);', wizard)
+        self.assertIn('atPage = false;', wizard.split('catch (Recovery.Incompatible ex)')[1].split('catch (OperationCanceledException)')[0])
         self.assertIn('Resume.Content = retry ? "重新备份" : "仅备份（已在恢复页）";', wizard)
         run = wizard.split('async void Run(')[1].split('void OpenBackup(')[0]
         self.assertIn('bool backupOnly = BackupMode;', run)
@@ -596,7 +597,11 @@ class PublishTests(unittest.TestCase):
         install = Path('installer/Assistant/Wizard.Install.cs').read_text()
         confirm = install.split('bool ConfirmReboot()')[1]
         self.assertIn('writeRequestConfirmed |= phase == Recovery.Phase.AwaitWrite;', install)
-        self.assertIn('if (!writeRequestConfirmed)', confirm)
+        self.assertIn('if (writeFailed || !writeRequestConfirmed)', confirm)
+        guard = confirm.split('if (writeFailed || !writeRequestConfirmed)')[1].split('}')[0]
+        self.assertIn('设备报告写入失败', guard)
+        self.assertIn('MessageBoxResult.No', guard)
+        self.assertNotIn('自动重启', guard)
         self.assertIn('勿改网', confirm)
         self.assertIn('手动', confirm)
         self.assertIn('退出不代表成功', confirm)
@@ -656,6 +661,23 @@ class PublishTests(unittest.TestCase):
         self.assertIn('await link.WaitReady(token)', boot.split('session.Reply(')[1].split('dhcp.SendToAsync(')[0])
         self.assertIn('link.Check();', boot.split('session.Request(')[1].split('await Transfer(')[0])
         self.assertIn('link.Check();', (src / 'Recovery.cs').read_text().split('ConnectCallback =')[1])
+
+    def test_offline_refresh_and_power_on(self):
+        src = Path('installer/Assistant')
+        wizard = (src / 'Wizard.xaml.cs').read_text()
+        refresh = wizard.split('void Refresh(')[1].split('void AdapterChanged(')[0]
+        self.assertIn('SameAdapter', refresh)
+        self.assertIn('NetworkInterface.GetAllNetworkInterfaces()', refresh)
+        self.assertIn('Confirmed.IsChecked = false;', refresh)
+        address = (src / 'Link.cs').read_text().split('internal static bool CheckAddress(')[1]
+        self.assertLess(address.index('return true;'), address.index('addresses.Length'))
+        boot = (src / 'Tftp.cs').read_text().split('Task BootAsync(')[1]
+        self.assertLess(boot.index('ThrowIfCancellationRequested()'), boot.index('link.Udp('))
+        polling = boot.split('prompt(Cue.Ready);')[1].split('Socket.Select(')[0]
+        self.assertIn('link.Check(allowDown: true)', polling)
+        self.assertIn('await link.WaitReady(token)', polling)
+        prompt = wizard.split('void Prompt(')[1].split('void WaitingForPage(')[0]
+        self.assertLess(prompt.index('IsCancellationRequested'), prompt.index('resetPrompted = true'))
 
     def test_tar_prefix_matches_recovery(self):
         self.assertIn('hdr->prefix[0]', Path('uboot/files/net/lwip/httpd_recovery.c').read_text())

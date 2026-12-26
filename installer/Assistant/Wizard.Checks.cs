@@ -1,9 +1,25 @@
+using System.Net.NetworkInformation;
 using System.Windows;
 
 namespace Assistant;
 
 public partial class Wizard
 {
+    // Simulate the Windows snapshot, not the result of address validation.
+    internal static (string? Error, bool Pending) CheckSnapshot(Link link, bool allowDown)
+    {
+        var address = new Link.IPv4(Link.Boot, 16, DuplicateAddressDetectionState.Preferred,
+            PrefixOrigin.Manual, SuffixOrigin.Manual);
+        if (link.Index is 0 or 3 || link.Label == "DHCP")
+            address = address with { Prefix = PrefixOrigin.Dhcp, Suffix = SuffixOrigin.OriginDhcp };
+        try
+        {
+            return (null, Link.CheckAddress(link.Index == 3 ? OperationalStatus.Down : OperationalStatus.Up,
+                allowDown, true, [address]));
+        }
+        catch (System.IO.IOException ex) { return (ex.Message, false); }
+    }
+
     // Exercise the published window without opening a socket or a folder picker.
     internal async Task CheckPresentation()
     {
@@ -53,16 +69,35 @@ public partial class Wizard
         if (Adapters.SelectedIndex != 1 || ManualAddress.Visibility != Visibility.Collapsed ||
             !Confirmed.IsEnabled || Confirmed.IsChecked == true || Next.IsEnabled)
             throw new InvalidOperationException("Expected manual confirmation for only eligible adapter");
+        ListAdapters([invalid, valid with { Label = "DHCP" }]);
+        if (Adapters.SelectedIndex != 1 || Confirmed.IsEnabled || !NetworkHint.Text.Contains("DHCP"))
+            throw new InvalidOperationException("Live lease accepted");
+        ListAdapters([invalid, valid]);
+        if (Adapters.SelectedIndex != 1 || !Confirmed.IsEnabled || Next.IsEnabled || ManualAddress.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("Refresh after manual IP retained the old error");
         Adapters.SelectedIndex = 0;
-        if (Confirmed.IsEnabled || Next.IsEnabled || NetworkHint.Visibility != Visibility.Visible ||
+        if (Confirmed.IsEnabled || Next.IsEnabled || !NetworkHint.Text.Contains("DHCP") || NetworkHint.Visibility != Visibility.Visible ||
             ManualAddress.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Unknown adapter accepted");
-        ListAdapters([invalid, valid with { Index = 3 }]);
+        var pending = valid with { Id = "other", Index = 3, Mac = "001122334457" };
+        ListAdapters([invalid, pending]);
+        if (Adapters.SelectedIndex != 0 || Next.IsEnabled || Confirmed.IsEnabled)
+            throw new InvalidOperationException("Disconnected adapter replaced the selection");
+        Adapters.SelectedIndex = 1;
         if (Next.IsEnabled || !Confirmed.IsEnabled || !NetworkHint.Text.Contains("通电后") ||
             ManualAddress.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Pending address bypassed confirmation or lost cue");
         Confirmed.IsChecked = true;
         if (!Next.IsEnabled) throw new InvalidOperationException("Missing next action");
+        var renamed = pending with { Label = "LAN1" };
+        ListAdapters([renamed, valid]);
+        if (!ReferenceEquals(Adapters.SelectedItem, renamed) || Next.IsEnabled || Confirmed.IsChecked == true)
+            throw new InvalidOperationException("Refresh lost adapter identity or retained consent");
+        ListAdapters([valid]);
+        if (Adapters.SelectedItem != null || Confirmed.IsEnabled || Next.IsEnabled)
+            throw new InvalidOperationException("Silently switched adapter on removal");
+        Adapters.SelectedIndex = 0;
+        Confirmed.IsChecked = true;
         Adapters.SelectedIndex = -1;
         if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Changed adapter");
         ListAdapters([invalid, valid]);
@@ -110,6 +145,14 @@ public partial class Wizard
             Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory)
             throw new InvalidOperationException("Cancelling the picker should return quietly");
         BeginSession(false);
+        ReturnToSetup(valid, "已停止。", false, true);
+        if (Connection.Visibility != Visibility.Visible || Next.IsEnabled || !retryBackup)
+            throw new InvalidOperationException("Cancelled backup lost the recovery page");
+        Confirmed.IsChecked = true;
+        ContinueSetup(Next, new RoutedEventArgs());
+        if (Start.Visibility == Visibility.Visible || Resume.Visibility != Visibility.Visible || !Resume.IsEnabled)
+            throw new InvalidOperationException("Cancelled backup allowed a fresh installation");
+        BeginSession(true);
         ReturnToSetup(valid with { Label = "Old name" }, "下载失败", true, true);
         CheckSteps(2, true);
         LayoutPage();
@@ -151,6 +194,15 @@ public partial class Wizard
         if (Connection.Visibility != Visibility.Visible || Notice.Text.Contains("仅备份") || !Notice.Text.Contains("已停止"))
             throw new InvalidOperationException("Unsafe retry");
         BeginSession(false);
+        using (var stopped = active = new CancellationTokenSource())
+        {
+            RequestStop();
+            Prompt(Tftp.Cue.Ready);
+            if (resetPrompted || Status.Text.Contains("接通电源"))
+                throw new InvalidOperationException("Power cue after cancellation");
+        }
+        active = null;
+        BeginSession(false);
         foreach (var (cue, expected) in new[] { (Tftp.Cue.Ready, "按住 Reset，接通电源"),
                      (Tftp.Cue.FirstImage, "保持按住 Reset"), (Tftp.Cue.SecondImage, "保持按住 Reset") })
         {
@@ -168,7 +220,7 @@ public partial class Wizard
         PageReady(false);
         if (Symbol.Stroke != System.Windows.Media.Brushes.SeaGreen || Status.Text != "松开 Reset" || ProgressLabel.Text != "")
             throw new InvalidOperationException("Missing release");
-        ReturnToSetup(valid, StopMessage("不兼容，已停止。"), false, true);
+        ReturnToSetup(valid, StopMessage("不兼容，已停止。"), false, false);
         if (!Notice.Text.Contains("若仍按住 Reset，请松手")) throw new InvalidOperationException("Missing release on failure");
         BeginSession(true);
         PageReady(true);
@@ -297,6 +349,21 @@ public partial class Wizard
             firmware = sample;
             automatic = Published(valid, saved, false);
         }
+        var failure = RunInstall(() =>
+        {
+            foreach (var phase in full) ReportInstall(phase);
+            return Task.FromException(new Recovery.WriteFailed());
+        });
+        await failure;
+        if (!attempted || !writeRequestConfirmed || !writeFailed || completed || installing ||
+            Status.Text != "设备报告写入失败" || Cue.Text.Contains("自动重启") || !Cue.Text.Contains("保持供电") ||
+            !Equals(Stop.Content, "退出说明") || InstallOptions.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("Device failure must not await reboot or allow retry");
+        done = null;
+        BeginSession(false);
+        if (writeFailed) throw new InvalidOperationException("Stale write failure");
+        firmware = sample;
+        automatic = Published(valid, saved, false);
         Notify("stale notice");
         await RunInstall(() =>
         {

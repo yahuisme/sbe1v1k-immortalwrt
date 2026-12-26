@@ -81,18 +81,29 @@ internal static class Tftp
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         lifetime.CancelAfter(TimeSpan.FromMinutes(5));
         var token = lifetime.Token;
+        token.ThrowIfCancellationRequested();
         using var tftp = link.Udp(69);
         using var dhcp = link.Udp(67);
         var session = new Dhcp();
         var readers = new List<Socket>(2);
         var buffer = new byte[2048];
         EndPoint any = new IPEndPoint(IPAddress.Any, 0);
-        log("DHCP / TFTP 已就绪。按住 Reset，接通电源。引导传输限时 5 分钟，传输完成后请继续按住，等待绿色松手提示。");
+        long nextCheck = 0;
+        token.ThrowIfCancellationRequested();
+        log("DHCP / TFTP 已就绪。引导传输限时 5 分钟。");
+        token.ThrowIfCancellationRequested();
         prompt(Cue.Ready);
         while (true)
         {
             // One reader on the worker thread: no outstanding DHCP receive after the first RRQ.
             token.ThrowIfCancellationRequested();
+            // A missing DHCP request must not hide an invalid live address for five minutes.
+            if (!session.Started && Environment.TickCount64 >= nextCheck)
+            {
+                try { link.Check(allowDown: true); }
+                catch (IOException) { await link.WaitReady(token); }
+                nextCheck = Environment.TickCount64 + 500;
+            }
             readers.Clear();
             readers.Add(tftp);
             if (!session.Started) readers.Add(dhcp);

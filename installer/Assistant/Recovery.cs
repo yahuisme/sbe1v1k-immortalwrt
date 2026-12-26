@@ -72,12 +72,14 @@ internal static partial class Recovery
         }
     }) { BaseAddress = new Uri(Home), Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 1024 * 1024 };
 
-    static async Task<string> Read(HttpClient client, string path, CancellationToken token)
+    static bool GatewayError(HttpStatusCode code) =>
+        code is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+
+    static async Task<string> Read(HttpClient client, string path, CancellationToken token, bool install = false)
     {
         using var response = await client.GetAsync(path, token);
         if (response.StatusCode == HttpStatusCode.NotFound) throw new Incompatible($"恢复页缺少 {path}。");
-        // Only the startup probe retries transient HTTP failures.
-        if (path == "/" && response.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+        if ((path == "/" || install) && GatewayError(response.StatusCode))
             response.EnsureSuccessStatusCode();
         if (response.StatusCode != HttpStatusCode.OK) throw new InvalidDataException($"{path} HTTP {(int)response.StatusCode}");
         return await response.Content.ReadAsStringAsync(token);
@@ -247,9 +249,11 @@ internal static partial class Recovery
         return backup with { Folder = final };
     }
 
-    static async Task<string> Download(HttpClient client, Stream file, BackupImage item, byte[] buffer, CancellationToken token)
+    static async Task<string> Download(HttpClient client, Stream file, BackupImage item, byte[] buffer, CancellationToken token,
+        bool install = false)
     {
         using var response = await client.GetAsync(item.Route, HttpCompletionOption.ResponseHeadersRead, token);
+        if (install && GatewayError(response.StatusCode)) response.EnsureSuccessStatusCode();
         var headers = response.Content.Headers;
         if (response.StatusCode != HttpStatusCode.OK || headers.ContentEncoding.Count != 0 ||
             headers.ContentType?.MediaType != "application/octet-stream" || headers.ContentLength != item.Size ||
