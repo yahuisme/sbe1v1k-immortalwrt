@@ -224,9 +224,10 @@ button{touch-action:manipulation}
 #digest-field{margin-top:16px}
 #update-digest{padding:0 12px;min-height:42px;font:13px ui-monospace,monospace;cursor:text}
 #confirm-update{width:min(400px,92vw);padding:22px;border:0;border-radius:16px;color:var(--ink);background:var(--surface)}
+#confirm-file{overflow-wrap:anywhere;font-size:13px;color:var(--muted)}
 #confirm-update::backdrop{background:rgba(0,0,0,.45)}
 #backup-boot,#confirm-update .choose-button{min-height:44px;border:1px solid var(--line-strong);border-radius:12px}
-#confirm-update .primary-button{background:var(--danger)}
+#confirm-update .primary-button{background:#b33730}
 .choose-button:hover:not(:disabled){color:var(--accent);background:var(--accent-soft)}
 .choose-button:disabled{cursor:default;opacity:.45}
 .file-name{min-width:0;padding:0 15px;overflow:hidden;color:var(--muted);text-overflow:ellipsis;white-space:nowrap}
@@ -295,8 +296,6 @@ button{touch-action:manipulation}
 .progress-row.active .progress-fill{background:var(--accent);animation:pulse 1.15s ease-in-out infinite}
 .progress-row.complete .progress-fill{background:var(--green)}
 .progress-percent{text-align:right;color:var(--muted);font:11px ui-monospace,SFMono-Regular,Consolas,monospace}
-.upload-view{padding-bottom:0}
-#firmware-actions{padding-top:0}
 .backup-label{display:block;margin-bottom:9px;font-size:13px;font-weight:710}
 .partition-select{
   width:100%;
@@ -387,7 +386,7 @@ button{touch-action:manipulation}
         <header class="surface-head">
           <div>
             <h1 id="view-title" tabindex="-1">刷入固件</h1>
-            <p id="view-copy">已有兼容引导可直接恢复，否则请用刷机助手。</p>
+            <p id="view-copy">兼容引导可直接恢复，否则请用刷机助手。</p>
           </div>
           <span class="state" id="state" data-tone="idle">待操作</span>
         </header>
@@ -478,8 +477,9 @@ button{touch-action:manipulation}
 
 <dialog id="confirm-update" aria-labelledby="confirm-title">
   <strong id="confirm-title">确认更新 Web U-Boot？</strong>
+  <p id="confirm-file" dir="auto"></p>
   <p id="confirm-target"></p>
-  <p id="confirm-risk">断电可能导致设备无法启动，无法自动回滚。确认已备份并保持供电。</p>
+  <p id="confirm-risk">无法自动回滚。请确认已备份，切勿断电。</p>
   <div class="actions">
     <button class="choose-button" type="button" id="cancel-update" autofocus>取消</button>
     <button class="primary-button" type="button" id="confirm-write">确认更新</button>
@@ -506,14 +506,14 @@ var uploadStarted=false;
 var profiles={
   firmware:{
     title:"刷入固件",
-    copy:"已有兼容引导可直接恢复，否则请用刷机助手。",
+    copy:"兼容引导可直接恢复，否则请用刷机助手。",
     target:"待核对",
     methodLabel:"方式",
     method:"先校验，再擦写",
     limitLabel:"固件上限",
     limit:"待核对",
-    help:"适用于当前布局的 SBE1V1K sysupgrade 固件。",
-    warning:"擦除内核、rootfs 和 rootfs_data，无法自动回滚。请勿断电、拔线或手动重启。CRC32 未验证来源，请核对发布的 SHA-256。",
+    help:"选择匹配当前布局的 sysupgrade 固件。",
+    warning:"擦除内核、rootfs 和 rootfs_data，无法回滚。勿断电、拔线或重启。CRC32 未验证来源，请核对 SHA-256。",
     action:"上传并刷入固件"
   },
   uboot:{
@@ -521,7 +521,7 @@ var profiles={
     copy:"保留分区布局、系统和配置。",
     target:"待核对",methodLabel:"方式",method:"原位更新",limitLabel:"文件上限",limit:"4 MiB",
     help:"选择同版 SBE1V1K-Web-U-Boot.itb。",
-    warning:"备份下载完成后再更新。断电可能导致设备无法启动。",
+    warning:"请先备份。断电可能导致设备无法启动。",
     action:"更新 Web U-Boot"
   },
   backup:{
@@ -855,7 +855,7 @@ async function inspectSelectedFile(file){
 function writeLock(){
   if(firmwareLocked)return lockReason;
   if(updateMode&&(!window.crypto||!window.crypto.getRandomValues))return "请使用支持随机数生成的现代浏览器。";
-  if(updateMode&&!updateReady)return "仅限从已安装的兼容 Web U-Boot 更新，不能使用助手临时引导。";
+  if(updateMode&&!updateReady)return "仅限已安装的兼容 Web U-Boot，临时引导不可更新。";
   return bootReady?"":"未核实兼容引导，请使用刷机助手。";
 }
 
@@ -932,7 +932,7 @@ function validateFile(){
   uploadButton.disabled=busy||!canUpload();
   if(confirmUpdate.open&&uploadButton.disabled)confirmUpdate.close();
   if(busy||activeView==="backup")return;
-  if(backupActive)setState("备份中","working","请在浏览器中确认下载完成后再继续。");
+  if(backupActive)setState("备份中","working","确认下载完成后再继续。");
   else if(locked)setState("已锁定","idle");
   else if(error)setState("未通过","error");
   else if(selectedFileFormat==="pending")setState("检查中","idle");
@@ -965,7 +965,7 @@ function updateBackupSelection(){
   partitionSelect.disabled=backupActive||!partitions.length;
   backupButton.disabled=backupActive||!part;
   if(backupActive){
-    setState("备份中","working","请在浏览器中确认下载完成后再继续。");
+    setState("备份中","working","确认下载完成后再继续。");
     return;
   }
   backupHelp.className=partitionsLoaded?"backup-help":"backup-help error";
@@ -982,7 +982,7 @@ function updateBackupSelection(){
   var target=part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name;
   document.getElementById("target-value").textContent=target;
   document.getElementById("limit-value").textContent=formatBytes(part.size);
-  backupHelp.textContent=(part.kind==="hardware"?"硬件启动区；":"起始 LBA："+part.start+"; ")+part.blocks+" 个逻辑块。";
+  backupHelp.textContent=(part.kind==="hardware"?"硬件启动区 · ":"起始 LBA："+part.start+" · ")+part.blocks+" 个逻辑块。";
   backupHelp.classList.add("ok");
   setState("就绪","success");
 }
@@ -1045,6 +1045,7 @@ function invalidatePartitions(){
 
 function setView(view){
   if(busy||(backupOnly&&view!=="backup")||!Object.prototype.hasOwnProperty.call(profiles,view))return;
+  if(confirmUpdate.open&&view!==activeView)confirmUpdate.close();
   if(updateMode!==(view==="uboot")){clearSelection();digestInput.value="";}
   updateMode=view==="uboot";
   activeView=view;
@@ -1085,14 +1086,16 @@ function setView(view){
 function updateServerProgress(data){
   var phase=data.phase||0;
   if(phase!==1&&phase!==2)return;
+  if(phase===2&&!updateMode&&!data.erase_total){
+    setState("传输与校验","working","正在接收或校验固件，请勿断电。");
+    return;
+  }
   var erase=data.erase_total?data.erase_done*100/data.erase_total:0;
   var write=data.write_total?data.write_done*100/data.write_total:0;
   setProgress("erase",erase,erase===100?"complete":phase===1?"active":"");
   setProgress("write",write,phase===2?"active":"");
   if(phase===1){
     setState("擦除中","working","正在擦除目标分区，请勿断电。");
-  }else if(!updateMode&&!data.erase_total){
-    if(uploadStarted)setState("传输与校验","working","设备正在接收或校验固件，请勿断电。");
   }else{
     setState("写入中","working",
       data.write_total&&data.write_done===data.write_total?
@@ -1296,19 +1299,18 @@ function sendUpload(){
 }
 
 function upload(){
-  if(busy||!canUpload())return;
-  if(updateMode||firmwareInfo.layout==="unknown"){
-    document.getElementById("confirm-title").textContent=updateMode?"确认更新 Web U-Boot？":"确认固件支持当前布局？";
-    document.getElementById("confirm-write").textContent=updateMode?"确认更新":"确认刷入";
-    document.getElementById("confirm-risk").hidden=!updateMode;
-    document.getElementById("confirm-target").textContent=updateMode?
-      "仅覆盖 "+profiles.uboot.target+"，保留系统和配置。":
-      "固件未声明布局。请确认它支持"+(activeLayout==="large"?"大分区（kernel）":"默认分区（0:HLOS）")+
-      "的启动与后续升级。刷入会清除系统和配置，不确定请取消。";
-    confirmUpdate.showModal();
-    return;
-  }
-  startWrite();
+  if(busy||confirmUpdate.open||!canUpload())return;
+  var unknown=!updateMode&&firmwareInfo.layout==="unknown";
+  var layout=activeLayout==="large"?"大分区（kernel）":"默认布局（0:HLOS）";
+  document.getElementById("confirm-title").textContent=updateMode?"确认更新 Web U-Boot？":"确认刷入固件？";
+  document.getElementById("confirm-file").textContent=selectedFile.name;
+  document.getElementById("confirm-write").textContent=updateMode?"确认更新":"确认刷入";
+  document.getElementById("confirm-risk").hidden=!updateMode;
+  document.getElementById("confirm-target").textContent=updateMode?
+    "仅覆盖 "+profiles.uboot.target+"，保留系统和配置。":
+    (unknown?"固件未声明布局。请确认支持"+layout+"的启动与后续升级，不确定请取消。":layout+" · ")+
+    "将清除系统和配置，保留 Web U-Boot。";
+  confirmUpdate.showModal();
 }
 
 function startWrite(){

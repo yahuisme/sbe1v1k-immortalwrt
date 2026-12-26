@@ -172,7 +172,7 @@ public partial class Wizard : Window
         Confirmed.IsEnabled = error == null;
         ManualAddress.Visibility = error == null && !pending ? Visibility.Collapsed : Visibility.Visible;
         NetworkHint.Text = error != null ? error :
-            pending ? "网卡未连接，可继续准备。通电后自动核对 IPv4。" : "网卡配置正常";
+            pending ? "未连接，可继续。通电后自动核对 IPv4。" : "网卡配置正常";
         NetworkHint.Foreground = error != null ? Brushes.Firebrick : pending ? Brushes.DarkSlateGray : Brushes.DarkGreen;
         NetworkHint.Visibility = Visibility.Visible;
     }
@@ -222,8 +222,8 @@ public partial class Wizard : Window
             ? Visibility.Visible : Visibility.Collapsed;
         PrepTitle.Text = BackupMode ? "备份准备" : "安装准备";
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
-        BootHint.Text = retryBackup ? "保持供电和连接，仅备份。"
-            : BackupMode ? "按提示通电；已在恢复页则保持供电。" : "路由器断电，等提示再通电。";
+        BootHint.Text = retryBackup ? "仅备份，保持供电和连接。"
+            : BackupMode ? "按提示通电。已在恢复页请保持供电。" : "路由器保持断电，等候提示。";
         if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
     }
 
@@ -267,7 +267,8 @@ public partial class Wizard : Window
     }
 
     const string Power = "M48,24 V48 M35,31 A22,22 0 1 0 61,31";
-    const string Release = "M48,70 V26 M31,43 L48,26 65,43";
+    const string Release = "M48,56 V23 M34,37 L48,23 62,37 M32,65 H64";
+    const string BackupIcon = "M48,24 V55 M35,42 L48,55 61,42 M26,57 V69 H70 V57";
     const string Press = "M48,26 V70 M31,53 L48,70 65,53";
     const string Check = "M26,48 L42,64 71,33";
 
@@ -286,22 +287,34 @@ public partial class Wizard : Window
     {
         Symbol.Stroke = hold ? Brushes.DarkOrange : Brushes.SeaGreen;
         Halo.Fill = hold ? Brushes.OldLace : Brushes.Honeydew;
-        if (!SystemParameters.ClientAreaAnimation || !IsVisible) return;
-        var motion = new TranslateTransform();
+        // One continuous press: stay down through both transfers, lift only on page detection.
+        var motion = new TranslateTransform(0, hold ? 6 : -6);
         Symbol.RenderTransform = motion;
+        if (!SystemParameters.ClientAreaAnimation || !IsVisible) return;
         motion.BeginAnimation(TranslateTransform.YProperty,
-            new DoubleAnimation(0, hold ? 7 : -7, TimeSpan.FromMilliseconds(560))
-                { AutoReverse = true, RepeatBehavior = hold ? RepeatBehavior.Forever : new RepeatBehavior(3) });
+            new DoubleAnimation(hold ? -6 : 6, motion.Y, TimeSpan.FromMilliseconds(hold ? 240 : 320))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            });
     }
 
     void Prompt(Tftp.Cue step) => Dispatcher.Invoke(() =>
     {
         if (active?.IsCancellationRequested == true) return;
-        resetPrompted = true;
-        Present(Press, step == Tftp.Cue.Ready ? "按住 Reset，接通电源" : "保持按住 Reset",
-            "等绿色提示再松手。");
-        Gesture(true);
-        ProgressLabel.Text = step == Tftp.Cue.Ready ? "等待设备…" : "正在传送引导文件…";
+        if (!resetPrompted)
+        {
+            resetPrompted = true;
+            Present("M48,23 V56 M34,42 L48,56 62,42 M32,65 H64", "按住 Reset，接通电源", "等绿色提示再松手。");
+            Gesture(true);
+        }
+        if (step != Tftp.Cue.Ready) Status.Text = "保持按住 Reset";
+        ProgressLabel.Text = step switch
+        {
+            Tftp.Cue.Ready => "等待设备…",
+            Tftp.Cue.FirstImage => "传送引导文件 · 1 / 2",
+            _ => "传送引导文件 · 2 / 2"
+        };
     });
 
     void WaitingForPage(bool linked) => Dispatcher.Invoke(() =>
@@ -312,7 +325,7 @@ public partial class Wizard : Window
     void PageReady(bool resume) => Dispatcher.Invoke(() =>
     {
         ProgressLabel.Text = "";
-        Present(resume ? Press : Release, resume ? "正在备份" : "松开 Reset", "保持供电和连接。");
+        Present(resume ? BackupIcon : Release, resume ? "正在备份" : "松开 Reset", "保持供电和连接。");
         if (!resume)
         {
             Gesture(false);
@@ -346,7 +359,7 @@ public partial class Wizard : Window
         Activity.Visibility = Visibility.Visible;
         Activity.IsIndeterminate = true;
         ProgressLabel.Text = "";
-        if (resume) Present(Press, "正在准备备份", "保持网线连接。");
+        if (resume) Present(BackupIcon, "正在准备备份", "保持网线连接。");
         else Present(Power, "正在准备引导", "路由器暂勿通电。");
     }
 

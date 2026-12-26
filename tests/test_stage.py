@@ -766,6 +766,9 @@ class PublishTests(unittest.TestCase):
         hold = ui.split('void Prompt(')[1].split('void PageReady(')[0]
         self.assertNotIn('松开 Reset', hold + transfer)
         self.assertNotIn('再次按', hold + transfer)
+        gesture = ui.split('void Gesture(')[1].split('void Prompt(')[0]
+        self.assertNotRegex(gesture, 'AutoReverse|RepeatBehavior', 'one press, one release')
+        self.assertIn('SystemParameters.ClientAreaAnimation', gesture)
         self.assertIn('引导传输限时 5 分钟', transfer)
         self.assertIn('松开 Reset', ui.split('void PageReady(')[1].split('void BackupProgress(')[0])
 

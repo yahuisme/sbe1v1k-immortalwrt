@@ -277,8 +277,10 @@ async function checkLarge() {
       assert.ok(p.get('confirm-risk').hidden);
       p.get('cancel-update').emit('click');
       assert.equal(p.posts.length, 0);
-      p.get('upload-button').emit('click'); p.get('confirm-write').emit('click');
+      p.get('upload-button').emit('click');
     }
+    assert.equal(p.posts.length, 0);
+    p.get('confirm-write').emit('click');
     assert.equal(p.posts[0].url, '/action/prepare/firmware' + largeQuery);
   }
   for (const control of [board + pin, board + dual + pin, board + dual + dual]) {
@@ -287,11 +289,19 @@ async function checkLarge() {
   }
   await recovery.select(image());
   assert.equal(recovery.get('upload-button').disabled, false);
-  recovery.get('upload-button').emit('click');
+  flashFirmware(recovery);
   assert.equal(recovery.posts[0].url, '/action/prepare/firmware' + largeQuery);
   recovery.prepared();
   recovery.posts[0].emit('load'); await flush();
   assert.equal(recovery.posts[1].url, '/upload/firmware' + largeQuery);
+}
+
+function flashFirmware(p) {
+  const before = p.posts.length;
+  p.get('upload-button').emit('click');
+  assert.equal(p.posts.length, before, 'never prepare before confirmation');
+  assert.equal(!!p.get('confirm-update').open, !p.get('upload-button').disabled);
+  p.get('confirm-write').emit('click');
 }
 
 async function checkSafety() {
@@ -301,7 +311,7 @@ async function checkSafety() {
     assert.deepEqual(p.nav.map(b => b['data-view']), ['firmware', 'uboot', 'backup']);
     assert.equal(p.context.activeView, 'firmware');
     await p.select(image());
-    p.get('upload-button').emit('click');
+    flashFirmware(p);
     assert.equal(p.posts.length, Number(recover), 'verify boot capability before POST');
     if (!recover) assert.match(p.get('file-help').textContent, /刷机助手/, 'guide blocked firmware recovery');
   }
@@ -493,7 +503,7 @@ async function checkPreparation() {
   async function begin() {
     const p = await page();
     await p.select(image());
-    p.get('upload-button').emit('click');
+    flashFirmware(p);
     assert.equal(p.posts.length, 1);
     return p;
   }
@@ -527,7 +537,7 @@ async function checkPreparation() {
     assert.equal(p.context.selectedFile, snapshot);
     assert.match(p.visible('status-message').textContent, /重试/);
     assert.equal(p.posts.length, 1);
-    retry.emit('click'); retry.emit('click');
+    flashFirmware(p); retry.emit('click');
     assert.equal(p.posts.length, 2);
     assert.equal(p.posts[1].url, post.url);
     p.status.error = 0; p.prepared(); post.emit('load'); await flush();
@@ -591,6 +601,20 @@ async function checkPreparation() {
 }
 
 async function main() {
+  const preview = await page();
+  await preview.select(image(), 'my firmware.bin');
+  preview.get('upload-button').emit('click');
+  assert.equal(preview.posts.length, 0, 'declared layout still needs consent');
+  assert.equal(preview.visible('confirm-file').textContent, 'my firmware.bin');
+  assert.match(preview.visible('confirm-target').textContent, /默认.*0:HLOS.*清除系统和配置/);
+  preview.get('cancel-update').emit('click');
+  assert.ok(!preview.get('confirm-update').open && !preview.posts.length);
+  preview.get('upload-button').emit('click');
+  preview.context.setView('backup');
+  assert.ok(!preview.get('confirm-update').open);
+  preview.context.setView('firmware');
+  preview.get('confirm-write').emit('click');
+  assert.ok(!preview.posts.length && !preview.get('upload-button').disabled);
   await checkPreparation();
   await checkUpdate();
   assert.ok(!/data-view="layout"|repartition|#layout|安装 Web U-Boot|backup-all|backup\/all\.tar|下载全部分区/.test(html), 'recovery only');
@@ -626,7 +650,7 @@ async function main() {
   for (const fault of ['missing', 'length', 'ack', 'short-write', 'no-owner', 'web-update']) {
     const p = await page();
     await p.select(image());
-    p.get('upload-button').emit('click');
+    flashFirmware(p);
     p.prepared();
     if (fault === 'missing') delete p.status.phase;
     if (fault === 'length') p.status.write_total++;
@@ -663,7 +687,7 @@ async function main() {
   await flush();
   assert.match(hang.get('device-layout').textContent, /当前布局/);
   await hang.select(image());
-  hang.get('upload-button').emit('click');
+  flashFirmware(hang);
   let latePrepare;
   hang.context.fetch = () => new Promise(resolve => { latePrepare = resolve; });
   hang.posts[0].emit('load');
@@ -686,7 +710,7 @@ async function main() {
   for (const upload of [false, true]) {
     const refused = await page();
     await refused.select(image());
-    refused.get('upload-button').emit('click');
+    flashFirmware(refused);
     if (upload) {
       refused.prepared();
       refused.posts[0].emit('load');
@@ -704,7 +728,7 @@ async function main() {
 
   const conflict = await page();
   await conflict.select(image());
-  conflict.get('upload-button').emit('click');
+  flashFirmware(conflict);
   conflict.prepared();
   conflict.posts[0].emit('load');
   await flush();
@@ -718,10 +742,15 @@ async function main() {
 
   const verify = await page();
   await verify.select(image());
-  verify.get('upload-button').emit('click');
+  flashFirmware(verify);
   verify.prepared();
   verify.posts[0].emit('load');
   await flush();
+  // Receiving into RAM is also phase 2, but no erase plan exists yet.
+  Object.assign(verify.status, {prepared: 0, phase: 2, in_progress: 1});
+  await verify.timers[500](); await flush();
+  assert.match(verify.get('state').textContent, /校验/);
+  assert.doesNotMatch(verify.get('row-write').className, /active/);
   // All bytes transferred, but readback is still in phase 2: no early success.
   Object.assign(verify.status, {prepared: 0, phase: 2, in_progress: 1, erase_total: 3, erase_done: 3, write_done: 8192, write_total: 8192});
   verify.posts[1].emit('load');
@@ -736,7 +765,7 @@ async function main() {
 
   const missed = await page();
   await missed.select(image());
-  missed.get('upload-button').emit('click');
+  flashFirmware(missed);
   missed.prepared();
   missed.posts[0].emit('load');
   await flush();
@@ -792,7 +821,7 @@ async function main() {
   assert.match(p.visible('warning-copy').textContent, /CRC32.*未验证.*来源.*SHA-256/);
   assert.ok(html.indexOf('id="warning-copy"') < html.indexOf('id="upload-button"'));
   assert.equal(p.posts.length, 0);
-  p.get('upload-button').emit('click');
+  flashFirmware(p);
   const query = '?format=tar&profile=mainline&board=askey_sbe1v1k';
   assert.equal(p.posts[0].url, '/action/prepare/firmware' + query);
   p.prepared();
@@ -840,7 +869,7 @@ async function main() {
   assert.equal(lost.context.selectedFile, newest);
   assert.equal(lost.get('upload-button').disabled, false);
   const submit = lost.get('upload-button');
-  submit.emit('click');
+  flashFirmware(lost);
   assert.equal(lost.get('progress-section').hidden, false);
   assert.equal(lost.get('upload-view').hidden, true);
   assert.match(lost.get('view-copy').textContent, /断电/);
@@ -881,7 +910,7 @@ async function main() {
   }
   assert.equal(q.posts.length, 0);
   await q.select(image());
-  q.get('upload-button').emit('click');
+  flashFirmware(q);
   assert.equal(q.posts[0].url, '/action/prepare/firmware' + query);
   q.status.error = 1;
   q.posts[0].emit('load');

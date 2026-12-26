@@ -225,6 +225,46 @@ class BuildCache(unittest.TestCase):
                 self.assertEqual((root / 'go-build/object').read_bytes(), b'compiled')
                 self.assertEqual((root / 'stats').read_bytes(), b'stats')
 
+    def test_compiler_cache_paths_checked_before_hit(self):
+        root = self.root / 'compiler'
+        for layout in ('.', 'ccache'):
+            with self.subTest(layout=layout):
+                bucket = root / layout / 'a'
+                bucket.mkdir(parents=True)
+                (bucket / 'object').write_bytes(b'warm')
+                if layout == 'ccache':
+                    for name in ('go-build/toolchain', 'go-host/key'):
+                        marker = root / name
+                        marker.parent.mkdir()
+                        marker.write_text('fixture')
+                cache.pack(root, self.out, 'ccache', '')
+                with contextlib.redirect_stdout(io.StringIO()) as result:
+                    cache_recovery.restore('ccache', root, self.out, '', 'cc-test', 'success')
+                self.assertIn('hit=true', result.getvalue())
+                self.assertEqual((bucket / 'object').read_bytes(), b'warm')
+                cache.clear(root)
+
+        for name, kind in [('a', 'file'), ('ccache/tmp', 'link'), ('go-host', 'link'),
+                           ('go-build/toolchain', 'fifo'), ('go-build/toolchain', 'link'),
+                           ('go-host/key', 'fifo'), ('go-host/key', 'link')]:
+            with self.subTest(name=name, kind=kind):
+                cache.clear(root)
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if kind == 'fifo':
+                    os.mkfifo(path)
+                elif kind == 'link':
+                    path.symlink_to('missing')
+                else:
+                    path.touch()
+                cache.pack(root, self.out, 'ccache', '')
+                with contextlib.redirect_stdout(io.StringIO()) as result, contextlib.redirect_stderr(io.StringIO()) as log:
+                    cache_recovery.restore('ccache', root, self.out, '', 'cc-test', 'success')
+                self.assertEqual(result.getvalue().splitlines(), ['hit=false', 'matched-key=', 'poisoned=false'])
+                self.assertIn(name, log.getvalue())
+                self.assertFalse(list(root.iterdir()))
+                self.assertFalse(list(self.out.iterdir()))
+
     def test_bad_compiler_directory_falls_back_to_cold_build(self):
         root = self.root / 'compiler'
         (root / 'ccache').mkdir(parents=True)

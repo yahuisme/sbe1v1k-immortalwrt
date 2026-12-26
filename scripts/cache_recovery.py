@@ -2,6 +2,7 @@
 """Fail-clean restoration for SBE1V1K cache archives."""
 import argparse
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tarfile
@@ -35,6 +36,26 @@ def extract_rolling(candidate, root):
             raise ValueError(f'{codec} decoding failed')
 
 
+def validate_compiler_cache(root):
+    def check(path, expected):
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return
+        if not expected(mode):
+            raise ValueError(f'invalid compiler cache path: {path.relative_to(root)}')
+
+    for name in ('ccache', 'go-build', 'go-host'):
+        check(root / name, stat.S_ISDIR)
+    # Legacy archives store the ccache tree directly at root.
+    ccache = root / 'ccache' if (root / 'ccache').is_dir() else root
+    for name in (*'0123456789abcdef', 'tmp'):
+        check(ccache / name, stat.S_ISDIR)
+    # grep and go_host.py would block on a FIFO before deciding hit or miss.
+    for name in ('go-build/toolchain', 'go-host/key'):
+        check(root / name, stat.S_ISREG)
+
+
 def restore(kind, root, archive, expected, restored, outcome):
     exact = kind == 'toolchain'
     clear_restored(kind, root)
@@ -65,10 +86,7 @@ def restore(kind, root, archive, expected, restored, outcome):
                     raise ValueError('missing/linked cache archive')
                 extract_rolling(candidate, root)
                 if kind == 'ccache':
-                    # Legacy archives store the ccache tree directly at root.
-                    for path in (root / 'ccache', root / 'go-build'):
-                        if path.is_symlink() or (path.exists() and not path.is_dir()):
-                            raise ValueError(f'invalid compiler cache directory: {path.name}')
+                    validate_compiler_cache(root)
             hit = True
     except (ValueError, EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error,
             subprocess.CalledProcessError) as exc:

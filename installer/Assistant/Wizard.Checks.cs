@@ -208,11 +208,16 @@ public partial class Wizard
         }
         active = null;
         BeginSession(false);
+        System.Windows.Media.Transform? held = null;
         foreach (var (cue, expected) in new[] { (Tftp.Cue.Ready, "按住 Reset，接通电源"),
                      (Tftp.Cue.FirstImage, "保持按住 Reset"), (Tftp.Cue.SecondImage, "保持按住 Reset") })
         {
             Prompt(cue);
             LayoutPage();
+            held ??= Symbol.RenderTransform;
+            if (held != Symbol.RenderTransform || held.Value.OffsetY <= 0 ||
+                cue != Tftp.Cue.Ready && !ProgressLabel.Text.Contains(cue == Tftp.Cue.FirstImage ? "1 / 2" : "2 / 2"))
+                throw new InvalidOperationException("Reset gesture restarted or transfer missing");
             if (Status.Text != expected || !Stop.IsEnabled || !resetPrompted || Symbol.Stroke != System.Windows.Media.Brushes.DarkOrange)
                 throw new InvalidOperationException("Wrong Reset cue");
         }
@@ -223,7 +228,8 @@ public partial class Wizard
         if (Status.Text != "保持按住 Reset" || !ProgressLabel.Text.Contains("识别"))
             throw new InvalidOperationException("Early release");
         PageReady(false);
-        if (Symbol.Stroke != System.Windows.Media.Brushes.SeaGreen || Status.Text != "松开 Reset" || ProgressLabel.Text != "")
+        if (Symbol.RenderTransform.Value.OffsetY >= 0 || Symbol.Stroke != System.Windows.Media.Brushes.SeaGreen ||
+            Status.Text != "松开 Reset" || ProgressLabel.Text != "")
             throw new InvalidOperationException("Missing release");
         ReturnToSetup(valid, StopMessage("不兼容，已停止。"), false, false);
         if (!Notice.Text.Contains("若仍按住 Reset，请松手")) throw new InvalidOperationException("Missing release on failure");

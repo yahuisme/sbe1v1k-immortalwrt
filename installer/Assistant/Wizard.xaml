@@ -294,7 +294,7 @@
          </Viewbox>
         </StackPanel>
        </Grid>
-       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">手动设置，网关和 DNS 留空。保存后刷新。</TextBlock>
+       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">手动设置，网关和 DNS 留空。保存后点「刷新」。</TextBlock>
       </StackPanel>
      </Border>
      <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
@@ -327,7 +327,7 @@
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock Style="{StaticResource Note}">使用本地非同步目录。备份仅供本机，勿公开。</TextBlock>
+     <TextBlock Style="{StaticResource Note}">选本地非同步目录。备份仅限本机，勿公开。</TextBlock>
      <CheckBox x:Name="BackupOnly" Margin="0,16,0,0" HorizontalAlignment="Center">仅备份，不刷入固件</CheckBox>
      <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0"/>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
@@ -374,13 +374,13 @@
             StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M26,48 L42,64 71,33"/>
      </Grid>
      <TextBlock Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive">刷机完成</TextBlock>
-     <TextBlock Style="{StaticResource Note}" FontSize="16">固件写入完成，勿断电或拔线。<LineBreak/>看到自动重启后再点「完成」。</TextBlock>
+     <TextBlock Style="{StaticResource Note}" FontSize="16">固件写入完成，勿断电、拔线。<LineBreak/>看到自动重启后点「完成」。</TextBlock>
      <Expander x:Name="LoginDetails" IsExpanded="False" Margin="0,16,0,0" HorizontalAlignment="Center">
       <Expander.Header>
        <TextBlock Foreground="{StaticResource Muted}">首次登录</TextBlock>
       </Expander.Header>
       <StackPanel Margin="0,8,0,0">
-       <TextBlock TextWrapping="Wrap">退出后，手动改为自动获取 IP 和 DNS。</TextBlock>
+       <TextBlock TextWrapping="Wrap">退出后手动改为自动获取 IP 和 DNS。</TextBlock>
        <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号以固件发布说明为准。</TextBlock>
        <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">核对型号和版本，设置管理员密码并修改 Wi-Fi 密码。</TextBlock>
       </StackPanel>
