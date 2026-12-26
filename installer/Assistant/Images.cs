@@ -126,7 +126,7 @@ internal static class Images
             "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUTS=mainline,large\n" => Mark.Dual,
             _ => throw new InvalidDataException("CONTROL 板型或布局声明不符。")
         };
-        var kernel = Member("kernel", 40, 32 << 20);
+        var kernel = Member("kernel", 512, 32 << 20);
         uint fit = ReadUInt32BigEndian(kernel[4..]);
         if (ReadUInt32BigEndian(kernel) != 0xd00dfeed || fit < 40 || fit > kernel.Length)
             throw new InvalidDataException("内核 FIT 格式或长度异常。");

@@ -69,6 +69,9 @@ elif args == REST_API and fault == 'rest-omits-current':
     pages = json.loads(Path('pages.json').read_text())
     print(json.dumps([[row for row in pages[0] if row['id'] != CURRENT_ID]]))
     sys.exit(0)
+elif args == GRAPHQL_API and not Path('draft-api.json').exists():
+    rows = json.loads(os.environ['BEFORE'])
+    print_inventory([rows[i:i+100] for i in range(0, len(rows), 100)] or [[]])
 elif args == GRAPHQL_API:
     again = Path('listed').exists()
     Path('listed').touch()
@@ -148,7 +151,7 @@ def release(tag: str, day: int, *, id=None) -> dict:
 
 
 class RetentionTests(unittest.TestCase):
-    def replay(self, pages, expected=(), fault='', success=True, checked=None, *, after=None, kept_tags=(), with_calls=False):
+    def replay(self, pages, expected=(), fault='', success=True, checked=None, *, before=(), after=None, kept_tags=(), with_calls=False):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / 'scripts').symlink_to(ROOT / 'scripts')
@@ -165,13 +168,16 @@ class RetentionTests(unittest.TestCase):
                 (base / 'after.json').write_text(after if isinstance(after, str) else json.dumps(after))
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ['PATH'],
                        GITHUB_SHA='a' * 40, GITHUB_REPOSITORY='fixture/repo', FAULT=fault,
-                       SYSTEM='immortalwrt', FIXTURE_OLD_TAG=OLD)
+                       SYSTEM='immortalwrt', FIXTURE_OLD_TAG=OLD, BEFORE=json.dumps(before))
             self.assertIn('${{ steps.stage.outputs.acceptance }}', BLOCK)
             block = BLOCK.replace('${{ steps.stage.outputs.acceptance }}', acceptance(base))
             result = subprocess.run(['bash', '-e', '-c', block],
                                     cwd=base, env=env, capture_output=True, text=True)
             calls = [json.loads(line) for line in (base / 'calls').read_text().splitlines()]
             log = result.stdout + result.stderr
+            # Separate the pre-tag freshness gate from post-publication retention reads.
+            self.assertEqual(calls[:2], [MAIN, API], log)
+            calls.pop(1)
             self.assertEqual(result.returncode == 0, success, log)
             deletes = [c for c in calls if c[:2] == ['release', 'delete']
                        or c[0] == 'api' and 'DELETE' in c]
@@ -230,6 +236,17 @@ class RetentionTests(unittest.TestCase):
             if API in calls:
                 self.assertLess(calls.index(PUBLIC), calls.index(API))
             return (result, calls) if with_calls else result
+
+    def test_rerun_cannot_publish_older_or_equal_artifacts(self):
+        for tag in (NEWER, CURRENT):
+            with self.subTest(tag=tag):
+                result, calls = self.replay([], before=[release(OLD, 1), release(tag, 3)], with_calls=True)
+                self.assertIn('Skipping stale', result.stdout)
+                self.assertEqual(calls, [MAIN])  # No tag, draft, publication or deletion.
+        self.replay([[release(CURRENT, 3)]], before=[release(OLD, 1), dict(release(NEWER, 4), draft=True)])
+        result, calls = self.replay([], before=[release(OLD, 1)] * 2, success=False, with_calls=True)
+        self.assertIn('Duplicate release', result.stderr)
+        self.assertEqual(calls, [MAIN])
 
     def test_zero_releases(self):
         self.assertIn('retaining all releases', self.replay([[]]).stdout)

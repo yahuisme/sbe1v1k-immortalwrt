@@ -3,7 +3,9 @@ import contextlib
 import io
 import json
 import os
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -24,6 +26,40 @@ class CacheApiTests(unittest.TestCase):
     def cleanup(self, *entries):
         self.api.return_value = json.dumps([dict(total_count=len(entries), actions_caches=entries)])
         return helper.cleanup(self.prefix, self.key, '[1,4]')
+
+    def test_download_admission_boundaries(self):
+        prefix = helper.PROFILE['cache_prefix']['dl']
+        old = dict(self.old, key=prefix + 'old', size_in_bytes=3_000_000_000)
+        peer = dict(old, id=2, ref='refs/heads/other')
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        payload = folder / 'dl.tar.zst'
+        output = folder / 'output'
+        self.enterContext(patch.dict(os.environ, GITHUB_OUTPUT=str(output)))
+
+        def admit(size):
+            with payload.open('wb') as stream:
+                stream.truncate(size)
+            return helper.admit(prefix, payload, prefix + 'new', replace=True)
+
+        self.assertFalse(admit(4_000_000_001))
+        self.api.assert_not_called()
+        self.delete.assert_not_called()
+        self.assertEqual(output.read_text(), 'save=false\n')
+        self.assertIn('oversized', self.log.getvalue())
+
+        def page(*rows):
+            return json.dumps([dict(total_count=len(rows), actions_caches=rows)])
+
+        # Even deleting our seed could not free enough room. Peer is protected.
+        self.api.return_value = page(old, dict(peer, size_in_bytes=6_000_000_000))
+        self.assertFalse(admit(4_000_000_000))
+        self.assertIn('cannot fit', self.log.getvalue())
+        self.delete.assert_not_called()
+        # At the inclusive cap, only the approved same-branch seed may go.
+        self.api.side_effect = [page(old, peer), page(peer)]
+        self.assertTrue(admit(4_000_000_000))
+        self.delete.assert_called_once_with(['gh', 'cache', 'delete', '1'], check=True, timeout=30)
+        self.assertTrue(output.read_text().endswith('before-ids=[1,2]\nsave=true\n'))
 
     def test_ambiguous_upload_preserves_old_generation(self):
         for size in (0, 100):

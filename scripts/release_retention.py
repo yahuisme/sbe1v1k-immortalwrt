@@ -36,6 +36,9 @@ def select(pages, system, current, verified_id, *deleted_ids):
     current_build = build_time(current, (current_pattern,))
     if current_build is None:
         raise ValueError('Invalid current SBE1V1K release tag')
+    # No public anchor is expected before the first publication.
+    if verified_id is None and pages == [[]]:
+        return True
     # release_inventory.py requests 100 entries per page.
     if (not isinstance(pages, list) or not pages or any(not isinstance(p, list) for p in pages)
             or any(len(p) != 100 for p in pages[:-1]) or not 1 <= len(pages[-1]) <= 100):
@@ -52,6 +55,10 @@ def select(pages, system, current, verified_id, *deleted_ids):
                 raise ValueError('Duplicate release ID or tag across pages')
             ids.add(row['id'])
             inventory[tag] = row
+    if verified_id is None:
+        return all(row['draft'] or row['prerelease'] or
+                   (build_time(tag, (current_pattern,)) or datetime.min) < current_build
+                   for tag, row in inventory.items())
     for deleted_id in deleted_ids:
         if deleted_id in ids:
             raise ValueError(f'Deleted Release ID still listed: {deleted_id}')
@@ -80,7 +87,10 @@ def check_candidate(row, release_id, tag, publication):
 if __name__ == '__main__':
     try:
         data = json.load(sys.stdin)
-        if sys.argv[1] == '--check-candidate':
+        if sys.argv[1] == '--fresh':
+            _, system, current = sys.argv[1:]
+            print('yes' if select(data, system, current, None) else 'no')
+        elif sys.argv[1] == '--check-candidate':
             release_id, tag, publication = sys.argv[2:]
             check_candidate(data, int(release_id), tag, publication)
         else:

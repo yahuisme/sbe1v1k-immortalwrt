@@ -5,8 +5,10 @@ using System.Net.Sockets;
 
 namespace Assistant;
 
-internal sealed record Link(string Id, int Index, string Label)
+internal sealed record Link(string Id, int Index, string Label, string Mac)
 {
+    public bool SameAdapter(Link other) => Id == other.Id && Index == other.Index && Mac == other.Mac;
+
     public static readonly IPAddress Boot = IPAddress.Parse("172.16.252.252");
     public static readonly IPAddress Peer = IPAddress.Parse("172.16.252.10");
 
@@ -14,8 +16,11 @@ internal sealed record Link(string Id, int Index, string Label)
         n.Supports(NetworkInterfaceComponent.IPv4) && n.GetPhysicalAddress().GetAddressBytes().Length == 6;
 
     public static IEnumerable<Link> List(NetworkInterface[] all) => all.Where(Ethernet)
-        .Select(n => new Link(n.Id, n.GetIPProperties().GetIPv4Properties().Index,
-            $"{n.Name}  ·  {n.Description}  ·  {n.GetPhysicalAddress()}"));
+        .Select(n =>
+        {
+            string mac = n.GetPhysicalAddress().ToString();
+            return new Link(n.Id, n.GetIPProperties().GetIPv4Properties().Index, $"{n.Name}  ·  {n.Description}  ·  {mac}", mac);
+        });
 
     // Physical cabling cannot be inferred. Require explicit confirmation in addition to isolation.
     public void Check(bool allowDown = false, NetworkInterface[]? snapshot = null)
@@ -30,7 +35,7 @@ internal sealed record Link(string Id, int Index, string Label)
         var props = nic.GetIPProperties();
         var ip = props.GetIPv4Properties();
         var addresses = props.UnicastAddresses.Where(x => x.Address.AddressFamily == AddressFamily.InterNetwork).ToArray();
-        if (ip.Index != Index) throw new IOException("网卡已变化。");
+        if (ip.Index != Index || nic.GetPhysicalAddress().ToString() != Mac) throw new IOException("网卡已变化。");
         if (ip.IsForwardingEnabled) throw new IOException("请关闭网络共享和转发。");
         if (ip.IsDhcpEnabled) throw new IOException("请改用静态 IPv4。");
         if (props.GatewayAddresses.Count != 0) throw new IOException("请清空直连网卡的默认网关。");

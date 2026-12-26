@@ -2,6 +2,11 @@ name: SBE1V1K Firmware
 
 on:
   workflow_dispatch:
+    inputs:
+      cold_downloads:
+        description: Rebuild the download cache without restoring old downloads
+        type: boolean
+        default: false
 
   # Daily at 12:00 Hong Kong time.
   schedule:
@@ -53,7 +58,10 @@ jobs:
       id: dl
       continue-on-error: true
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-      with: {path: dlarchive, key: '${{ env.DL_PREFIX }}${{ github.run_id }}.${{ github.run_attempt }}', restore-keys: '${{ env.DL_PREFIX }}'}
+      with:
+        path: dlarchive
+        key: '${{ env.DL_PREFIX }}${{ github.run_id }}.${{ github.run_attempt }}'
+        restore-keys: "${{ !inputs.cold_downloads && env.DL_PREFIX || '' }}"
     - name: Extract compiler cache
       id: cc_restore
       run: |
@@ -111,6 +119,9 @@ jobs:
           started=$SECONDS
           git clone --filter=blob:none --no-tags --single-branch --branch "$REPO_BRANCH" "$REPO_URL" "$DK_OPENWRT"
           cd "$DK_OPENWRT"
+          revision=$(git rev-parse --verify HEAD)
+          printf "%s\n" "$revision" > /build-record/immortalwrt.txt
+          printf "Source %s/%s: %s\n" "$REPO_URL" "$REPO_BRANCH" "$revision"
           printf "Build timing: source=%ss\n" "$((SECONDS - started))"
           started=$SECONDS
           # Skip the unused video feed before indexing its recursive Qt5 options.
@@ -121,6 +132,15 @@ jobs:
           # Parallelize native per-feed metadata scans, not feed initialization.
           MAKEFLAGS=-j"$(nproc)" ./scripts/feeds update -a >/dev/null || { echo "::error::feeds update failed"; exit 1; }
           for feed in packages luci routing telephony; do test -s "feeds/$feed.index"; done
+          for feed in feeds/*; do
+            [ -e "$feed/.git" ] || continue
+            feed_root=$(git -C "$feed" rev-parse --show-toplevel)
+            feed_path=$(realpath -- "$feed")
+            [[ "$feed_root" = "$feed_path" ]] || { echo "::error::Invalid feed checkout: $feed"; exit 1; }
+            revision=$(git -C "$feed" rev-parse --verify HEAD)
+            printf "Feed %s: %s\n" "${feed##*/}" "$revision"
+          done
+          ./scripts/feeds list -sf > /build-record/feeds.conf
           ./scripts/feeds install -a >/dev/null || { echo "::error::feeds install failed"; exit 1; }
           printf "Build timing: feeds=%ss\n" "$((SECONDS - started))"
           cp $DK_PROFILE/config.diff .config
@@ -132,21 +152,8 @@ jobs:
           python3 /cache-scripts/external_packages.py prepare .
           python3 /cache-scripts/pin_layout.py
           python3 /cache-scripts/go_host.py prepare
-          # Log actual source/feed revisions after customization; fail on broken Git access.
-          revision=$(git rev-parse --verify HEAD)
-          printf "Source %s/%s: %s\n" "$REPO_URL" "$REPO_BRANCH" "$revision"
-          for feed in feeds/*; do
-            [ -e "$feed/.git" ] || continue
-            feed_root=$(git -C "$feed" rev-parse --show-toplevel)
-            feed_path=$(realpath -- "$feed")
-            [[ "$feed_root" = "$feed_path" ]] || { echo "::error::Invalid feed checkout: $feed"; exit 1; }
-            revision=$(git -C "$feed" rev-parse --verify HEAD)
-            printf "Feed %s: %s\n" "${feed##*/}" "$revision"
-          done
           make defconfig
           python3 /cache-scripts/image.py --check-config
-          git rev-parse HEAD > /build-record/immortalwrt.txt
-          ./scripts/feeds list -sf > /build-record/feeds.conf
           ./scripts/diffconfig.sh > /build-record/config.diff
         '
         KEY=$(docker_exec DK python3 /cache-scripts/cache.py key "$DK_OPENWRT" /tcarchive "$BUILDER_FINGERPRINT")
@@ -265,6 +272,7 @@ jobs:
         (cd build-record && sha256sum -c SHA256SUMS)
         digest=$(cut -d ' ' -f1 build-record/SHA256SUMS)
         [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+        date +%s > build-record/built-at.txt
         echo "sha256=$digest" >> "$GITHUB_OUTPUT"
 
     # Go may add downloads during world; cache-only faults must not block staging.
@@ -308,6 +316,7 @@ jobs:
           build-record/*.bin
           build-record/metadata.json
           build-record/immortalwrt.txt
+          build-record/built-at.txt
         compression-level: 0
         if-no-files-found: error
         retention-days: 1
@@ -457,7 +466,9 @@ jobs:
         [[ "$core" =~ ^[0-9a-f]{40}$ && "$revision" =~ ^r[0-9]+-[0-9a-f]{7,40}$ && "$core" == "${revision#*-}"* ]] || {
           echo '::error::Firmware revision does not match the ImmortalWrt commit'; exit 1;
         }
-        timestamps=$(TZ=Asia/Hong_Kong date +'%y.%m.%d_%H.%M.%S|%Y-%m-%d %H:%M:%S %Z')
+        built=$(<inputs/firmware/built-at.txt)
+        [[ "$built" =~ ^[0-9]{10}$ ]]
+        timestamps=$(TZ=Asia/Hong_Kong date -d "@$built" +'%y.%m.%d_%H.%M.%S|%Y-%m-%d %H:%M:%S %Z')
         IFS='|' read -r stamp build_time <<< "$timestamps"
         VERSION="SBE1V1K-ImmortalWrt-${revision%%-*}-${stamp}"
         echo "$VERSION" > firmware/version.txt

@@ -56,7 +56,7 @@ internal sealed class AdapterLease
         try
         {
             child = Process.Start(new ProcessStartInfo(exe,
-                $"--adapter-lease {Environment.ProcessId} {nonce} {id:N} {link.Index}")
+                $"--adapter-lease {Environment.ProcessId} {nonce} {id:N} {link.Index} {link.Mac}")
                 { UseShellExecute = true, Verb = "runas", WorkingDirectory = Environment.SystemDirectory })
                 ?? throw new IOException("未能启动网卡配置进程。");
             using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(40));
@@ -120,7 +120,7 @@ internal sealed class AdapterLease
     {
         try
         {
-            if (args is not ["--adapter-lease", var owner, var key, var adapter, var index] ||
+            if (args is not ["--adapter-lease", var owner, var key, var adapter, var index, var mac] ||
                 !int.TryParse(owner, out int pid) || pid <= 0 || !Guid.TryParseExact(key, "N", out var nonce) ||
                 !Guid.TryParseExact(adapter, "N", out var guid) || !int.TryParse(index, out int number) || number <= 0)
                 return 1;
@@ -129,7 +129,7 @@ internal sealed class AdapterLease
             using var channel = Connect("SBE1V1K-" + nonce.ToString("N"));
             await channel.ConnectAsync(10000);
             var link = Link.List(NetworkInterface.GetAllNetworkInterfaces()).Single(a =>
-                a.Index == number && Guid.TryParse(a.Id, out var current) && current == guid);
+                a.Index == number && a.Mac == mac && Guid.TryParse(a.Id, out var current) && current == guid);
             using var lifetime = new CancellationTokenSource(TimeSpan.FromHours(6));
             return await Serve(channel, pid, dhcp => SetAddress(link, dhcp), lifetime.Token) ? 0 : 1;
         }
@@ -146,7 +146,7 @@ internal sealed class AdapterLease
             if (all.Any(n => n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
                              n.OperationalStatus == OperationalStatus.Up)) return false;
             var nic = all.Single(n => n.Id == link.Id);
-            if (link.Index <= 0 || !Link.List(all).Contains(link) || nic.OperationalStatus != OperationalStatus.Down) return false;
+            if (link.Index <= 0 || !Link.List(all).Any(link.SameAdapter) || nic.OperationalStatus != OperationalStatus.Down) return false;
             var props = nic.GetIPProperties();
             var ip = props.GetIPv4Properties();
             return ip.IsDhcpEnabled && !ip.IsForwardingEnabled && props.GatewayAddresses.Count == 0 &&
@@ -158,9 +158,7 @@ internal sealed class AdapterLease
 
     static async Task SetAddress(Link link, bool dhcp)
     {
-        var snapshot = NetworkInterface.GetAllNetworkInterfaces();
-        if (!Link.List(snapshot).Contains(link)) throw new IOException("网卡标识已变化。");
-        if (dhcp) link.Check(true, snapshot);
+        if (dhcp) link.Check(allowDown: true);
         else if (!CanConfigure(link)) throw new IOException("网卡状态已变化，请重新检查。");
         string mode = dhcp ? "source=dhcp" : $"source=static address={Link.Boot} mask=255.255.0.0 gateway=none";
         var command = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netsh.exe"),
@@ -179,7 +177,7 @@ internal sealed class AdapterLease
         {
             await Task.Delay(250);
             var all = NetworkInterface.GetAllNetworkInterfaces();
-            if (!Link.List(all).Contains(link)) break;
+            if (!Link.List(all).Any(link.SameAdapter)) break;
             if (dhcp)
             {
                 var props = all.Single(n => n.Id == link.Id).GetIPProperties();

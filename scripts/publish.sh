@@ -22,6 +22,14 @@ proof=firmware/accepted-images.json
 verified=$(python3 scripts/verify_staged.py firmware "$proof" "$acceptance")
 mapfile -t images <<< "$verified"
 VERSION="$(cat firmware/version.txt)"
+# A Release-only rerun can reuse an older artifact at the same recipe SHA.
+releases=$(python3 scripts/release_inventory.py)
+fresh=$(python3 scripts/release_retention.py --fresh "$SYSTEM" "$VERSION" <<< "$releases")
+if [ "$fresh" = no ]; then
+  echo '::notice::Skipping stale or already published firmware.'
+  exit 0
+fi
+[[ "$fresh" = yes ]]
 missing_tag=$(python3 scripts/verify_release.py --check-tag "$VERSION")
 if [ -n "$missing_tag" ]; then
   current_main

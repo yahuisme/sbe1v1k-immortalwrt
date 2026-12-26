@@ -19,7 +19,8 @@ internal static partial class Recovery
         _ => throw new InvalidDataException("未知安装方式。")
     };
 
-    internal enum Phase { Check, Prepare, Upload, Boot, Confirm, AwaitWrite }
+    internal enum Phase { Check, Prepare, Upload, UploadAndWrite, Repartition, Confirm, AwaitWrite }
+    internal sealed class Refused() : Exception("设备拒绝了本次操作，未写入。") { }
 
     public static async Task Install(Link link, Backup saved, Images.Package package, Plan plan, Action<Phase> report)
     {
@@ -30,7 +31,7 @@ internal static partial class Recovery
     }
 
     // One session, no parallel readers or write retries. Only the exact status of
-    // the previous POST can arm its successor; a lost response locks the wizard.
+    // the previous POST can arm its successor. Never infer refusal from a lost reply.
     internal static async Task Install(HttpClient client, Backup saved, Images.Package package, Plan plan,
         Action<Phase> report, CancellationToken token)
     {
@@ -71,20 +72,33 @@ internal static partial class Recovery
                 throw new InvalidDataException("设备未确认本次请求。");
         }
 
+        bool bootInstalled = false;
         async Task Expect(int expected, int reboot = 0)
         {
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
             const int idleMinutes = 4;
             int lastDone = -1, lastPhase = -1;
+            bool canRefuse = expected != 0 && !bootInstalled;
             wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));
             while (true)
             {
                 using var status = JsonDocument.Parse(await Read(client, "/status", wait.Token));
+                var names = new HashSet<string>();
+                foreach (var field in status.RootElement.EnumerateObject())
+                    if (!names.Add(field.Name)) throw new InvalidDataException("设备状态字段重复。");
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
                 if (status.RootElement.GetProperty("update_sha256").GetString() != "")
                     throw new InvalidDataException("检测到网页更新状态，停止助手操作。");
                 int phase = Field("phase");
                 int done = Field("done");
+                // Only a clean refusal of this POST can disarm the first write.
+                // A later refusal cannot undo a previous GPT/boot installation.
+                if (phase == 1 || done != 0 || Field("erase_done") != 0 || Field("write_done") != 0)
+                    canRefuse = false;
+                if (canRefuse && phase == -2 && Field("error") == 1 && Field("total") >= 0 && Field("erase_total") >= 0 &&
+                    Field("write_total") >= 0 && (expected == 3 && !keep || Field("write_total") == (expected == 4 ? 0 : image.Length)) &&
+                    Field("in_progress") == 0 && Field("prepared") == 0 && Field("ok") == 0 && Field("reboot") == 0)
+                    throw new Refused();
                 if (phase != lastPhase || done > lastDone)
                 {
                     lastPhase = phase;
@@ -115,16 +129,18 @@ internal static partial class Recovery
         await Post("/action/prepare/firmware" + (keep ? suffix : migration),
             new StringContent(image.Length.ToString(CultureInfo.InvariantCulture), Encoding.ASCII));
         await Expect(4);
-        report(Phase.Upload);
         var upload = new ByteArrayContent(image);
         upload.Headers.ContentType = new("application/octet-stream");
+        // A full install stages the upload in RAM. System-only can erase on receipt.
+        report(keep ? Phase.UploadAndWrite : Phase.Upload);
         await Post("/upload/firmware" + suffix, upload);
         if (!keep)
         {
             await Expect(5);
-            report(Phase.Boot);
+            report(Phase.Repartition);
             await Post("/action/repartition" + migration, new StringContent("SBE1V1K_REPARTITION:" + digest, Encoding.ASCII));
             await Expect(3);
+            bootInstalled = true;
             report(Phase.Confirm);
             await Identify(true);
             await Expect(3);

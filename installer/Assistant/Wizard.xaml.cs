@@ -160,7 +160,7 @@ public partial class Wizard : Window
 
     bool CheckNetwork(Link link, bool allowDown = true)
     {
-        string? error = temporary != null && link != temporary.Adapter ? "请使用本次临时配置的网卡。" : networkError(link, allowDown);
+        string? error = temporary != null && !link.SameAdapter(temporary.Adapter) ? "请使用本次临时配置的网卡。" : networkError(link, allowDown);
         NetworkResult(error);
         return error == null;
     }
@@ -196,7 +196,6 @@ public partial class Wizard : Window
     {
         if (active != null) return;
         Confirmed.IsChecked = false;
-        SetRetry(false);
         Navigate(Connection);
         if (Adapters.SelectedItem is Link selected) CheckNetwork(selected);
         Adapters.Focus();
@@ -398,7 +397,7 @@ public partial class Wizard : Window
     void ReturnToSetup(Link link, string message, bool retry, bool atPage)
     {
         SetRetry(retry && atPage);
-        bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected, allowDown: !atPage) && selected == link;
+        bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected, allowDown: !atPage) && selected.SameAdapter(link);
         if (retry && valid && Connected) ChooseDestination();
         else
         {

@@ -14,7 +14,7 @@ sbe1v1k_size() (
 		size=$((rest + $3))
 		case "$2" in
 			*/kernel)
-				[ "${h:0:8}" = d00dfeed ] || return 1
+				[ "$size" -ge 512 ] && [ "${h:0:8}" = d00dfeed ] || return 1
 				used=$((0x${h:8:8})) ;;
 			*/root)
 				# SquashFS v4: little-endian bytes_used at offset 40.
@@ -90,8 +90,8 @@ sbe1v1k_targets() {
 	local part
 	sbe1v1k_ranges || return 1
 	sbe1v1k_part 25 0:HLOS 81954 14336 && sbe1v1k_part 26 0:HLOS_1 96290 14336 || return 1
-	if sbe1v1k_part 27 rootfs 110626 249856 && sbe1v1k_part 29 rootfs_data 610338 1048576 &&
-	   sbe1v1k_part 40 rsvd_2 5201954 65536; then
+	if sbe1v1k_part 27 rootfs 110626 249856 && sbe1v1k_part 28 rootfs_1 360482 249856 &&
+	   sbe1v1k_part 29 rootfs_data 610338 1048576 && sbe1v1k_part 40 rsvd_2 5201954 65536; then
 		EMMC_KERN_DEV=/dev/mmcblk0p25
 		EMMC_ROOT_DEV=/dev/mmcblk0p27
 		EMMC_DATA_DEV=/dev/mmcblk0p29

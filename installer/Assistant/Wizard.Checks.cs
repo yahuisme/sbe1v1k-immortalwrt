@@ -41,8 +41,8 @@ public partial class Wizard
         if (Next.IsEnabled || Records.IsExpanded || ManualAddress.Visibility != Visibility.Collapsed ||
             Destination.Visibility != Visibility.Collapsed)
             throw new InvalidOperationException("Unexpected initial state");
-        var valid = new Link("offline", 1, new string('W', 200));
-        var invalid = new Link("invalid", 0, "Other");
+        var valid = new Link("offline", 1, new string('W', 200), "001122334455");
+        var invalid = new Link("invalid", 0, "Other", "001122334456");
         ListAdapters([valid, valid with { Index = 2 }]);
         if (Adapters.SelectedIndex != -1) throw new InvalidOperationException("Ambiguous adapter selected");
         ListAdapters([invalid, valid]);
@@ -98,7 +98,7 @@ public partial class Wizard
             !Notice.Text.Contains("目录不可用")) throw new InvalidOperationException("Stale backup destination");
         SetFolder(AppContext.BaseDirectory);
         BeginSession(false);
-        ReturnToSetup(valid, "下载失败", true, true);
+        ReturnToSetup(valid with { Label = "Old name" }, "下载失败", true, true);
         CheckSteps(2, true);
         LayoutPage();
         if (Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory || !Connected ||
@@ -107,6 +107,16 @@ public partial class Wizard
             !Resume.IsEnabled || Resume.Style != FindResource("Primary") || Start.Visibility != Visibility.Collapsed ||
             !Notice.Text.Contains("重新备份") || !Notice.Text.Contains(Restore))
             throw new InvalidOperationException("Missing backup retry or network instructions");
+        GoBack(Back, new RoutedEventArgs());
+        CheckSteps(1, true);
+        if (Connected || Next.IsEnabled) throw new InvalidOperationException("Stale retry confirmation");
+        Confirmed.IsChecked = true;
+        ContinueSetup(Next, new RoutedEventArgs());
+        CheckSteps(2, true);
+        if (!retryBackup || Start.Visibility != Visibility.Collapsed || ChooseImage.Visibility != Visibility.Collapsed ||
+            BackupOnly.Visibility != Visibility.Collapsed || Resume.Visibility != Visibility.Visible || !Resume.IsEnabled ||
+            !Equals(Resume.Content, "重新备份") || !BootHint.Text.Contains("保持供电"))
+            throw new InvalidOperationException("Back enabled boot or installation during backup retry");
         BeginSession(true);
         CheckSteps(3, true);
         PageReady(true);
@@ -162,7 +172,7 @@ public partial class Wizard
         if (!Activity.IsIndeterminate || InstallOptions.Visibility != Visibility.Collapsed ||
             ShowBackup.Visibility != Visibility.Collapsed || backup != null)
             throw new InvalidOperationException("Unverified backup");
-        var sample = new Images.Package([1], new(Images.Mark.Unspecified, 40, 96, 4608));
+        var sample = new Images.Package([1], new(Images.Mark.Unspecified, 512, 96, 4608));
         imageName = new string('W', 200);
         var saved = new Recovery.Backup(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"),
             [(Images.First, BootPins.FirstSize, BootPins.FirstSha)], new(false, false, true));
@@ -194,8 +204,8 @@ public partial class Wizard
             firmware = sample;
             KeepBoot.IsChecked = true;
             ReportInstall(Recovery.Phase.Prepare);
-            if (!attempted || !Status.Text.Contains("准备接收") || Status.Text.Contains("擦除"))
-                throw new InvalidOperationException("Prepare must lock exit without claiming erase");
+            if (attempted || !Status.Text.Contains("准备接收") || Status.Text.Contains("擦除"))
+                throw new InvalidOperationException("Prepare is RAM only");
         }
         BeginSession(false);
         firmware = sample;
@@ -227,30 +237,44 @@ public partial class Wizard
         if (!Impact.Text.Contains("27")) throw new InvalidOperationException("Missing destructive warning");
         CheckSteps(4);
         // Drive the same async UI boundary as InstallNow. No device calls or modal prompts.
-        foreach (var last in Enum.GetValues<Recovery.Phase>())
+        Recovery.Phase[] full = [Recovery.Phase.Check, Recovery.Phase.Prepare, Recovery.Phase.Upload,
+            Recovery.Phase.Repartition, Recovery.Phase.Confirm, Recovery.Phase.AwaitWrite];
+        Recovery.Phase[] system = [Recovery.Phase.Check, Recovery.Phase.Prepare,
+            Recovery.Phase.UploadAndWrite, Recovery.Phase.AwaitWrite];
+        foreach (var route in new[] { full, system })
+        foreach (var last in route)
+        foreach (bool refused in new[] { false, true })
         {
+            if (refused && last is not (Recovery.Phase.Prepare or Recovery.Phase.Upload or Recovery.Phase.Repartition) &&
+                !(route == system && last == Recovery.Phase.AwaitWrite)) continue;
             var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var pendingWrite = RunInstall(() => result.Task);
-            foreach (var phase in Enum.GetValues<Recovery.Phase>())
+            foreach (var phase in route)
             {
                 ReportInstall(phase);
                 CheckSteps(4);
                 if (RequestStop() || automatic.IsCompleted || InstallOptions.Visibility != Visibility.Collapsed ||
                     ShowBackup.Visibility != Visibility.Collapsed ||
-                    attempted != (phase != Recovery.Phase.Check) || uploaded != (phase == Recovery.Phase.AwaitWrite))
+                    attempted != (phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition or
+                        Recovery.Phase.Confirm or Recovery.Phase.AwaitWrite) || uploaded != (phase == Recovery.Phase.AwaitWrite))
                     throw new InvalidOperationException("Unsafe install progress");
-                if (phase == Recovery.Phase.Upload && !Status.Text.Contains("正在上传固件"))
+                if (phase is Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite && !Status.Text.Contains("正在上传固件"))
                     throw new InvalidOperationException("Premature upload acknowledgement");
                 if (phase == last) break;
             }
-            result.SetException(new TimeoutException("offline"));
+            bool unknown = !refused && attempted;
+            result.SetException(refused ? new Recovery.Refused() : new TimeoutException("offline"));
             await pendingWrite;
             CheckSteps(4);
-            if (Cue.Text.Contains("退出核对版本") != (last == Recovery.Phase.AwaitWrite))
-                throw new InvalidOperationException("Unexpected reboot guidance after failure");
-            if (completed || installing || firmware != null || !Stop.IsEnabled || Equals(Stop.Content, "完成") ||
-                Status.Text != (attempted ? "写入结果未确认" : "复核未通过"))
-                throw new InvalidOperationException("Failure presented as success");
+            if (attempted != unknown || uploaded != (!refused && last == Recovery.Phase.AwaitWrite) ||
+                Cue.Text.Contains("退出核对版本") != uploaded || leaveNetwork ||
+                !Equals(Stop.Content, unknown ? "退出说明" : "退出助手"))
+                throw new InvalidOperationException("Unexpected exit or reboot guidance after failure");
+            if (completed || installing || firmware != null || !Stop.IsEnabled || InstallOptions.Visibility != Visibility.Collapsed ||
+                Status.Text != (unknown ? "写入结果未确认" : refused ? "设备已拒绝，未写入" : "尚未发起写入"))
+                throw new InvalidOperationException("Failure presented as success or retry");
+            if (!unknown && (!RequestStop() || !automatic.IsCompletedSuccessfully || leaveNetwork))
+                throw new InvalidOperationException("Safe exit must allow DHCP restoration");
             done = null;
             BeginSession(false);
             firmware = sample;
@@ -259,7 +283,7 @@ public partial class Wizard
         Notify("stale notice");
         await RunInstall(() =>
         {
-            foreach (var phase in Enum.GetValues<Recovery.Phase>()) ReportInstall(phase);
+            foreach (var phase in full) ReportInstall(phase);
             CheckSteps(4);
             return Task.CompletedTask;
         });

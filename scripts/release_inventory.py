@@ -37,7 +37,7 @@ def inventory(responses):
         more = index < len(responses) - 1
         cursor = page_info['endCursor']
         if (page_info['hasNextPage'] is not more or not isinstance(nodes, list)
-                or (len(nodes) != 100 if more else not 1 <= len(nodes) <= 100)
+                or (len(nodes) != 100 if more else len(nodes) > 100 or (count and not nodes))
                 or (more and (not isinstance(cursor, str) or not cursor or cursor in cursors))):
             raise ValueError('Invalid or incomplete GraphQL Release inventory pagination')
         if more:

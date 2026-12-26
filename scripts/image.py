@@ -48,7 +48,7 @@ def check_packages(installed):
 
 
 def check_sizes(kernel, root):
-    if not (40 <= kernel <= 7 << 20 and 96 <= root <= 122 << 20):
+    if not (512 <= kernel <= 7 << 20 and 96 <= root <= 122 << 20):
         raise ValueError(f'Outside Mainline partition limits: {kernel=}, {root=}')
 
 
@@ -100,6 +100,24 @@ def inspect_archive(stream, dest=None):
         return sizes
 
 
+def check_fit(data):
+    # Follow the configuration bootm will use, not just the first image.
+    import libfdt
+    fit = libfdt.Fdt(data)
+    configs = fit.path_offset('/configurations')
+    default = fit.subnode_offset(configs, fit.getprop(configs, 'default').as_str())
+    images = fit.path_offset('/images')
+    kernel = fit.subnode_offset(images, fit.getprop(default, 'kernel').as_str())
+    if (not fit.getprop(kernel, 'data') or
+            [fit.getprop(kernel, key).as_str() for key in ('type', 'os', 'arch')] != ['kernel', 'linux', 'arm64']):
+        raise ValueError('Default FIT kernel must be ARM64 Linux')
+    fdt = fit.subnode_offset(images, fit.getprop(default, 'fdt').as_str())
+    blob = fit.getprop(fdt, 'data')
+    dtb = libfdt.Fdt(blob)
+    if dtb.totalsize() > len(blob) or BOARD not in dtb.getprop(0, 'compatible').as_stringlist():
+        raise ValueError('Wrong default FIT device tree')
+
+
 def collect(output):
     import external_packages
     folder = Path('bin/targets') / TARGET
@@ -123,6 +141,7 @@ def collect(output):
         check_metadata(json.loads(metadata.read_text()))
         sizes = inspect_archive(stream, work)
         subprocess.run(['dumpimage', '-l', work / 'kernel'], check=True)
+        check_fit((work / 'kernel').read_bytes())
         root = work / 'rootfs'
         subprocess.run(['unsquashfs', '-no-progress', '-d', root, work / 'root'], check=True)
         platform = Path('target/linux/qualcommbe/ipq95xx/base-files/lib/upgrade/platform.sh')

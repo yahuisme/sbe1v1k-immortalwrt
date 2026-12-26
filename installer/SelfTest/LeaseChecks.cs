@@ -6,6 +6,10 @@ internal static class LeaseChecks
     // No UAC, netsh invocation or real adapter. Use paired local Windows pipes.
     public static async Task Run(Action<bool, string> check)
     {
+        var link = new Link("adapter", 7, "Ethernet", "001122334455");
+        check(link.SameAdapter(link with { Label = "直连" }) &&
+            !link.SameAdapter(link with { Id = "other" }) && !link.SameAdapter(link with { Index = 8 }) &&
+            !link.SameAdapter(link with { Mac = "001122334456" }), "adapter identity survives only a rename");
         foreach (string mode in new[] { "restore", "keep", "disconnect", "wrong owner", "bad start", "refuse", "changed", "bad command" })
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));

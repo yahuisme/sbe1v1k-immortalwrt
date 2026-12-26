@@ -236,8 +236,17 @@ static volatile u32 prog_erase_done;
 static volatile u32 prog_write_total;
 static volatile u32 prog_write_done;
 /* Phase 4: ready for upload. Phase 5: validated, waiting for installation. */
-static volatile int prog_phase; /* -2 update refused before erase, -1 error, 0 idle, 1 erase, 2 write, 3 done */
+static volatile int prog_phase; /* -2 refused before write, -1 error, 0 idle, 1 erase, 2 write, 3 done */
 static volatile int prog_reboot;
+/* Never clear this between GPT/boot installation and the final firmware commit. */
+static bool storage_touched;
+
+static void recovery_fail(void)
+{
+	post_ok = 0;
+	prog_phase = storage_touched ? -1 : -2;
+}
+
 static void post_delay_cb(void *arg)
 {
     (void)arg;
@@ -1736,6 +1745,7 @@ recovery_mmc_update_erase_progress(struct recovery_status_led_ctrl *status_leds,
 /* Even a failed first erase or zero-fill may have changed the medium. */
 static void recovery_mmc_begin_erase(void)
 {
+	storage_touched = true;
 	if (update_fit)
 		boot_ready = false;
 	prog_phase = 1;
@@ -2542,6 +2552,7 @@ static int recovery_write_sbe1v1k_gpt(const struct recovery_sbe1v1k_layout_desc 
 	}
 	/* Native writer computes both CRCs and leaves the backup header in memory. */
 	header->header_crc32 = 0;
+	storage_touched = true;
 	ret = write_gpt_table(desc, header, entries);
 	blkcache_invalidate(desc->uclass_id, desc->devnum);
 	if (ret)
@@ -4378,8 +4389,7 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p)
 		size_t clen = q->len;
 
 		if (clen > avail) {
-			post_ok = 0;
-			prog_phase = -1;
+			recovery_fail();
 			pbuf_free(p);
 			return ERR_ARG;
 		}
@@ -4443,8 +4453,7 @@ void httpd_post_finished(void *connection, char *response_uri, u16_t response_ur
 
 fail:
 	recovery_free_update();
-	post_ok = 0;
-	prog_phase = -1;
+	recovery_fail();
 	recovery_mmc_stream_reset();
 	strlcpy(response_uri, "/400.html", response_uri_len);
 }
@@ -4480,13 +4489,6 @@ static int flash_image(struct recovery_status_led_ctrl *status_leds)
 	if (update_fit) {
 		ret = recovery_update_boot(status_leds);
 		recovery_free_update();
-		/* Before any erase, retry a failed installed-FIT probe without the upload buffer. */
-		if (ret && !prog_phase) {
-			if (!web_update_ready)
-				boot_ready = recovery_boot_ready();
-			prog_phase = -2;
-			return ret;
-		}
 	} else {
 		boot_ready = false;
 		ret = recovery_change_sbe1v1k_profile(status_leds, recovery_stream.profile);
@@ -4496,7 +4498,15 @@ static int flash_image(struct recovery_status_led_ctrl *status_leds)
 		if (!boot_ready)
 			ret = -EIO;
 	}
-	prog_phase = ret ? -1 : 3;
+	if (ret) {
+		recovery_mmc_stream_reset();
+		/* Re-probe the installed loader after releasing staging memory. */
+		if (!storage_touched)
+			boot_ready = recovery_boot_ready();
+		recovery_fail();
+	} else {
+		prog_phase = 3;
+	}
 	return ret;
 }
 
@@ -4535,6 +4545,7 @@ int run_http_recovery(void)
 	prepare_request = 0;
 	prepare_size = 0;
 	current_prepare_only = false;
+	storage_touched = false;
 	prog_phase = prog_reboot = 0;
 	prog_done = prog_total = 0;
 	prog_erase_done = prog_erase_total = 0;
@@ -4653,8 +4664,7 @@ int run_http_recovery(void)
 			}
 			recovery_mmc_stream_reset();
 			if (rc) {
-				post_ok = 0;
-				prog_phase = -1;
+				recovery_fail();
 				printf("Firmware validation or write failed: %d\n", rc);
 			} else {
 				prog_phase = 3;
@@ -4668,7 +4678,8 @@ int run_http_recovery(void)
 			rc = recovery_mmc_stream_prepare(prepare_size);
 			prepare_request = 0;
 			if (rc) {
-				prog_phase = -1;
+				recovery_mmc_stream_reset();
+				recovery_fail();
 				printf("Firmware upload preparation failed: %d\n",
 				       rc);
 			} else {

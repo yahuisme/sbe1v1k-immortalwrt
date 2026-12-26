@@ -71,6 +71,16 @@ class HostGo(unittest.TestCase):
                 self.assertEqual((source / 'src/make.bash').read_text(), 'changed source')
                 with patch.dict(os.environ, GOHOSTARCH='different'):
                     check(8)
+                    with patch.object(Path, 'rename', interrupt), \
+                            patch.object(os, 'replace', side_effect=OSError('cannot restore src')) as rollback:
+                        with self.assertRaisesRegex(RuntimeError, 'rollback failed') as failed:
+                            go_host.build(source, cache, ['bash', 'make.bash'])
+                    self.assertEqual(native.call_count, 8)
+                    backup, dest = rollback.call_args.args
+                    self.assertEqual(dest, source / 'src')
+                    self.assertEqual((backup / 'make.bash').read_text(), 'changed source')
+                    self.assertIn(str(backup.parent), str(failed.exception))
+                    self.assertEqual(str(failed.exception.__cause__), 'cannot restore src')
 
     def test_wrap_host_only(self):
         with tempfile.TemporaryDirectory() as tmp:

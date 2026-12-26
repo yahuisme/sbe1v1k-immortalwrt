@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -14,18 +15,17 @@ import tarfile
 if __package__:
     from . import cache_config, toolchain_archive
     from .build_profile import load
+    from .cache_limits import LIMITS
 else:
     import cache_config
     import toolchain_archive
     from build_profile import load
+    from cache_limits import LIMITS
 
 BOARD, SUBTARGET = load()["target"].split("/")
 EPOCH = 946684800
 INPUTS = ('tools', 'toolchain', 'include', 'scripts', 'config', 'target/linux/generic', 'target/linux/' + BOARD,
           'rules.mk', 'Makefile', 'Config.in', '.config')
-# Compressed archive caps; oversized output is declined, never forced through.
-# dl covers current ~3.75 GB archives; total admission stays separate.
-LIMITS = {'toolchain': 2_000_000_000, 'ccache': 3_000_000_000, 'dl': 4_000_000_000}
 
 
 class PackRejected(ValueError):
@@ -151,23 +151,42 @@ def validate_artifacts(root):
     return paths
 
 
-def restore(root, cache, expected):
+def clear(path):
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(mode):
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def clear_toolchain(root):
     # Never merge an image's staging or target objects with another generation.
     for name in ('build_dir', 'staging_dir'):
-        p = root / name
-        if p.is_symlink():
-            p.unlink()
-        elif p.exists():
-            shutil.rmtree(p)
+        clear(root / name)
+
+
+def restore(root, cache, expected):
+    clear_toolchain(root)
     archive = toolchain_archive.candidate(cache)
     if archive is None:
         print('cold toolchain')
         return False
-    if (cache / 'key').read_text().strip() != expected:
+    extract_toolchain(root, archive, expected)
+    return True
+
+
+def extract_toolchain(root, archive, expected):
+    """Extract a selected archive into already cleared build/staging roots."""
+    keyfile = archive.parent / 'key'
+    if keyfile.is_symlink() or not keyfile.is_file():
+        raise ValueError('missing/linked exact cache metadata')
+    if keyfile.read_text().strip() != expected:
         raise ValueError('toolchain key mismatch')
     toolchain_archive.extract(archive, root)
     print('exact toolchain restored')
-    return True
 
 
 def pack(root, cache, kind, expected):
@@ -202,7 +221,12 @@ def pack(root, cache, kind, expected):
         print(f'{kind}: measured compressed bytes={size}, cap={LIMITS[kind]}')
         if size > LIMITS[kind]:
             archive.unlink()
-            print('cache upload declined: over per-entry budget')
+            if kind == 'dl':
+                print(f'::warning::Download cache oversized: compressed bytes={size}, cap={LIMITS[kind]}; '
+                      'keeping old caches. Run manually with cold_downloads=true to rebuild without '
+                      'restoring previous downloads.', file=sys.stderr)
+            else:
+                print('cache upload declined: over per-entry budget')
             return
         if exact:
             try:

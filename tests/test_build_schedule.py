@@ -45,7 +45,13 @@ class BuildScheduleTests(unittest.TestCase):
     def test_manual_dispatch_remains_available(self):
         triggers = self.workflow.get('on', self.workflow.get(True))
         self.assertIn('workflow_dispatch', triggers)
-        self.assertIsNone(triggers['workflow_dispatch'])
+        cold = triggers['workflow_dispatch']['inputs']['cold_downloads']
+        self.assertEqual(cold['type'], 'boolean')
+        self.assertIs(cold['default'], False)
+        steps = self.workflow['jobs']['firmware']['steps']
+        dl, = (s['with'] for s in steps if s.get('id') == 'dl')
+        self.assertEqual(dl['key'], '${{ env.DL_PREFIX }}${{ github.run_id }}.${{ github.run_attempt }}')
+        self.assertEqual(dl['restore-keys'], "${{ !inputs.cold_downloads && env.DL_PREFIX || '' }}")
 
 
 if __name__ == '__main__':

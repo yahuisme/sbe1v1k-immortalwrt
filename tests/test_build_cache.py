@@ -73,6 +73,45 @@ class BuildCache(unittest.TestCase):
         self.assertNotIn('images', cache_helper.PROFILE)
         self.assertIn('python3 scripts/build_profile.py >> "$GITHUB_ENV"', self.steps['Load cache namespaces'])
 
+    def test_compressed_limits(self):
+        self.assertEqual(cache.LIMITS, {'toolchain': 2_000_000_000, 'ccache': 3_000_000_000,
+                                        'dl': 4_000_000_000})
+        prefixes = cache_helper.PROFILE['cache_prefix']
+        self.assertEqual(cache_helper.SLOTS, {prefixes['tc']: cache.LIMITS['toolchain'],
+                                              prefixes['cc']: cache.LIMITS['ccache'],
+                                              prefixes['dl']: cache.LIMITS['dl']})
+
+    def test_cold_download_seed_and_oversize_warning(self):
+        root = self.root / 'dlcache'
+        root.mkdir()
+        (root / 'stale').touch()
+        self.out.mkdir()
+        (self.out / 'dl.tar.gz').touch()
+        result = subprocess.check_output([sys.executable, 'scripts/cache_recovery.py', 'restore',
+                                          'dl', root, self.out, 'unused', '--outcome', 'skipped'], text=True)
+        self.assertEqual(result.splitlines(), ['hit=false', 'matched-key=', 'poisoned=false'])
+        self.assertFalse(list(root.iterdir()))
+        self.assertFalse(list(self.out.iterdir()))
+        state = self.root / 'before.json'
+
+        def snapshot(mode):
+            return subprocess.check_output([sys.executable, 'scripts/dlcache.py', mode, root, state,
+                                            '--restored', ''], text=True).strip()
+
+        self.assertEqual(snapshot('prepare'), 'matched-key=')
+        self.assertEqual(snapshot('check'), 'save=false')
+        (root / 'fresh').write_bytes(b'fixture')
+        self.assertEqual(snapshot('check'), 'save=true')
+        cache.pack(root, self.out, 'dl', '')
+        archive = self.out / 'dl.tar.zst'
+        self.assertGreater(archive.stat().st_size, 1)
+        log = io.StringIO()
+        with patch.dict(cache.LIMITS, dl=1), contextlib.redirect_stderr(log):
+            cache.pack(root, self.out, 'dl', '')
+        self.assertFalse(list(self.out.iterdir()))
+        self.assertEqual((root / 'fresh').read_bytes(), b'fixture')
+        self.assertRegex(log.getvalue(), r'::warning::.*bytes=\d+.*cap=1.*cold_downloads')
+
     def test_release_name(self):
         artifact = dict(type='sysupgrade', filesystem='squashfs', name='immortalwrt-wrong.bin')
         profile = dict(supported_devices=[image.BOARD], images=[artifact])
@@ -178,6 +217,38 @@ class BuildCache(unittest.TestCase):
                 cache_recovery.restore('toolchain', self.root / 'tree', self.out, 'tc-broken', 'tc-broken', outcome)
             self.assertEqual('tc-broken' in log.getvalue(), outcome == 'success')
             self.assertEqual('remove' in log.getvalue(), outcome == 'success')
+
+    def test_toolchain_clean_once_and_discard_partial_restore(self):
+        root = self.root / 'tree'
+        root.mkdir()
+        marker = root / 'Makefile'
+        marker.write_text('protected')
+        for outcome, clears in [('skipped', 1), ('success', 2)]:
+            with self.subTest(outcome=outcome):
+                (root / 'build_dir').symlink_to(self.root)
+                (root / 'staging_dir').mkdir()
+                self.out.mkdir(exist_ok=True)
+                (self.out / 'toolchain.tar.zst').touch()
+                (self.out / 'key').write_text('tc')
+
+                def partial(archive, tree):
+                    self.assertFalse((tree / 'build_dir').exists())
+                    self.assertFalse((tree / 'staging_dir').exists())
+                    (tree / 'build_dir').mkdir()
+                    (tree / 'build_dir/partial').touch()
+                    raise subprocess.CalledProcessError(2, 'tar')
+
+                output = io.StringIO()
+                with patch.object(cache_recovery, 'clear_restored', wraps=cache_recovery.clear_restored) as clear, \
+                        patch.object(toolchain_archive, 'extract', side_effect=partial) as extract, \
+                        contextlib.redirect_stdout(output):
+                    cache_recovery.restore('toolchain', root, self.out, 'tc', 'tc', outcome)
+                self.assertEqual(extract.call_count, int(outcome == 'success'))
+                self.assertEqual(clear.call_count, clears)
+                self.assertEqual(list(root.iterdir()), [marker])
+                self.assertEqual(marker.read_text(), 'protected')
+                self.assertEqual(output.getvalue().splitlines(), ['hit=false', 'matched-key=', 'poisoned=true'])
+                self.assertFalse(list(self.out.iterdir()))
 
     def test_exact_toolchain(self):
         root = self.root / 'tree'

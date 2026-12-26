@@ -56,7 +56,7 @@ function squashfs(used = 96, version = 4) {
   h.writeBigUInt64LE(BigInt(used), 40);
   return h;
 }
-function image(control = board + dual, root = squashfs(), kernel = fit()) {
+function image(control = board + dual, root = squashfs(), kernel = Buffer.concat([fit(), Buffer.alloc(472)])) {
   const tar = Buffer.concat([...entry('', '', '5'), ...entry('CONTROL', control), ...entry('kernel', kernel),
     ...entry('root', root), Buffer.alloc(1024)].map(b => Buffer.from(b)));
   return new Blob([fwtool(tar, 1, Buffer.concat([Buffer.alloc(8), Buffer.from('{"supported_devices":["askey,sbe1v1k"]}')]))]);
@@ -127,7 +127,7 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
     setRequestHeader() {}
     send(body) { this.body = body; posts.push(this); }
   }
-  const status = {update_sha256: '', phase: 0, error: 0, in_progress: 0, prepared: 0, ok: 0, reboot: 0};
+  const status = {update_sha256: '', phase: 0, done: 0, write_total: 0, error: 0, in_progress: 0, prepared: 0, ok: 0, reboot: 0};
   function prepared() {
     Object.assign(status, {phase: 4, prepared: 1, ok: 0, write_total: context.selectedFile.size, write_done: 0});
   }
@@ -203,10 +203,12 @@ function checkNativeLayouts() {
     assert.match(erase, new RegExp(`recovery_mmc_begin_erase\\(\\);\\s*if \\(${op}\\(`));
   }
   const flash = src.split('static int flash_image(')[1].split('\n}')[0];
-  assert.match(flash, /recovery_free_update\(\);[\s\S]*if \(ret && !prog_phase\)/);
-  const refused = flash.split('if (ret && !prog_phase) {')[1].split('}')[0];
-  assert.match(refused, /if \(!web_update_ready\)\s*boot_ready = recovery_boot_ready\(\);\s*prog_phase = -2;\s*return ret;/);
-  assert.match(flash, /if \(!ret\) \{\s*boot_ready = recovery_boot_ready\(\);[\s\S]*prog_phase = ret \? -1 : 3;/);
+  assert.match(begin, /storage_touched = true;/);
+  assert.match(src, /storage_touched = true;\s*ret = write_gpt_table\(/);
+  assert.match(src, /prog_phase = storage_touched \? -1 : -2;/);
+  assert.equal(src.match(/storage_touched = false;/g).length, 1);
+  assert.match(flash, /recovery_free_update\(\);[\s\S]*if \(!storage_touched\)\s*boot_ready = recovery_boot_ready\(\);\s*recovery_fail\(\);/);
+  assert.match(flash, /if \(!ret\) \{\s*boot_ready = recovery_boot_ready\(\);[\s\S]*prog_phase = 3;/);
   for (const gate of ['part.start != layout->uboot_start', 'part.size != layout->uboot_size', 'memalign('])
     assert.ok(install.includes(gate) && install.indexOf(gate) < install.indexOf('recovery_mmc_erase_resolved('));
   assert.match(install, /blk_dwrite[\s\S]*blk_dread[\s\S]*memcmp\(readback, fit, fit_size\)[\s\S]*recovery_validate_chainloader_fit\(readback/);
@@ -405,7 +407,7 @@ async function checkUpdate() {
     (await select(q)).emit('click'); q.get('confirm-write').emit('click');
     if (fault === 'late') await q.advance(91000);
     if (fault === 'missing') q.posts[0].responseText = 'other';
-    Object.assign(q.status, {phase: fault === 'erase' ? -1 : -2, error: 1, update_sha256: digest});
+    Object.assign(q.status, {phase: fault === 'erase' ? -1 : -2, error: 1, write_done: 0, erase_done: 0, update_sha256: digest});
     q.posts[0].emit('load'); await flush();
     if (fault === 'erase') {
       assert.match(q.visible('status-message').textContent, /写入失败.*勿刷新/);
@@ -491,6 +493,38 @@ async function main() {
   await flush();
   assert.match(hang.visible('status-message').textContent, /固件写入完成/);
   assert.equal(hang.posts.length, 2);
+
+  for (const upload of [false, true]) {
+    const refused = await page();
+    await refused.select(image());
+    refused.get('upload-button').emit('click');
+    if (upload) {
+      refused.prepared();
+      refused.posts[0].emit('load');
+      await flush();
+    }
+    Object.assign(refused.status, {phase: -2, error: 1, prepared: 0, write_done: 0, erase_done: 0});
+    refused.posts[Number(upload)].emit('load');
+    await flush();
+    assert.match(refused.visible('view-title').textContent, /未写入/);
+    refused.context.window.emit('beforeunload', {preventDefault: () => assert.fail('refusal locked refresh')});
+    refused.get('upload-button').emit('click');
+    assert.equal(refused.posts.length, upload ? 2 : 1);
+  }
+
+  const conflict = await page();
+  await conflict.select(image());
+  conflict.get('upload-button').emit('click');
+  conflict.prepared();
+  conflict.posts[0].emit('load');
+  await flush();
+  Object.assign(conflict.status, {prepared: 0, phase: 1, in_progress: 1, done: 0, erase_done: 0});
+  conflict.posts[1].emit('load');
+  await flush();
+  Object.assign(conflict.status, {phase: -2, in_progress: 0, error: 1});
+  conflict.timers[500]();
+  await flush();
+  assert.match(conflict.visible('view-title').textContent, /未确认/);
 
   const verify = await page();
   await verify.select(image());
@@ -630,7 +664,8 @@ async function main() {
   for (const bad of [image(board + dual, 'hsqs'), image(board + dual, squashfs(0)),
     image(board + dual, squashfs(1)), image(board + dual, squashfs(97)),
     image(board + dual, squashfs(2 ** 32 + 96)), image(board + dual, squashfs(96, 3)),
-    image(board + dual, undefined, fit(0)), image(board + dual, undefined, fit(41))]) {
+    image(board + dual, undefined, fit(0)), image(board + dual, undefined, fit(41)),
+    image(board + dual, undefined, Buffer.concat([fit(), Buffer.alloc(471)]))]) {
     await q.select(bad);
     assert.equal(q.get('upload-button').disabled, true, 'invalid FIT/SquashFS header before erase');
     assert.match(q.get('file-help').textContent, /内核|根文件系统/);

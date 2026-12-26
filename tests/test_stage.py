@@ -64,6 +64,10 @@ class PublishTests(unittest.TestCase):
         self.assertFalse(steps[0]['with']['persist-credentials'])
         self.assertEqual(steps[-2]['env']['BOOT_SHA'], '${{ needs.installer.outputs.binding }}')
         self.assertIn('build-record/immortalwrt.txt', upload['with']['path'].splitlines())
+        self.assertIn('build-record/built-at.txt', upload['with']['path'].splitlines())
+        prepare, = (s['run'] for s in jobs['firmware']['steps'] if '/cache-scripts/packages.sh' in s.get('run', ''))
+        for record in ('immortalwrt.txt', 'feeds.conf'):
+            self.assertLess(prepare.index('/build-record/' + record), prepare.index('/cache-scripts/packages.sh'))
         self.assertEqual(steps[-2]['id'], 'stage')
         block = steps[-2]['run']
         self.assertLess(block.index('python3 scripts/stage.py'), block.index('node tests/recovery.test.js'))
@@ -85,6 +89,7 @@ class PublishTests(unittest.TestCase):
             output.mkdir()
             core = 'abcdef12' * 5
             (inputs / 'immortalwrt.txt').write_text(core + '\n')
+            (inputs / 'built-at.txt').write_text('1767398400\n')
             for revision in ('r51-abcdef12', 'r51-12345678', 'r51-a'):
                 (inputs / 'metadata.json').write_text(json.dumps({'version': {'revision': revision}}))
                 result = subprocess.run(['bash', '-ec', script], cwd=tmp, capture_output=True, text=True)
@@ -96,7 +101,7 @@ class PublishTests(unittest.TestCase):
                     self.assertIn('/sbe1v1k-first-flash.md#web-uboot)', notes)
                     self.assertIn('已安装本项目', notes)
                     self.assertIn('不改变分区布局和系统', notes)
-                    self.assertTrue((output / 'version.txt').read_text().startswith('SBE1V1K-ImmortalWrt-r51-'))
+                    self.assertEqual((output / 'version.txt').read_text().strip(), 'SBE1V1K-ImmortalWrt-r51-26.01.03_08.00.00')
                 else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('Firmware revision does not match', result.stdout)

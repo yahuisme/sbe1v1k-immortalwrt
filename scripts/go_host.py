@@ -55,37 +55,46 @@ def build(root, cache, command, revision=''):
             hashlib.sha256(Path(__file__).read_bytes()).hexdigest()], sort_keys=True).encode()).hexdigest()
     except (OSError, ValueError):
         return subprocess.run(command, cwd=root / 'src', check=True)
+    tmp = None
     try:
         if saved.is_symlink() or (saved / 'pkg').is_symlink() or (saved / 'key').is_symlink():
             raise ValueError('linked host cache')
         expected, checksum = (saved / 'key').read_text().split()
         if expected == key and digest(saved, OUTPUTS) == checksum:
             # Copy into a private tree before touching a freshly prepared source.
-            with tempfile.TemporaryDirectory(dir=root) as tmp:
-                for part in OUTPUTS:
-                    shutil.copytree(saved / part, Path(tmp) / part)
-                if digest(Path(tmp), OUTPUTS) != checksum:
-                    raise ValueError('incomplete host copy')
-                # Roll back each rename in reverse order before a native retry.
-                moves = []
+            tmp = Path(tempfile.mkdtemp(dir=root))
+            for part in OUTPUTS:
+                shutil.copytree(saved / part, tmp / part)
+            if digest(tmp, OUTPUTS) != checksum:
+                raise ValueError('incomplete host copy')
+            # Roll back each rename in reverse order before a native retry.
+            moves = []
+            try:
+                for part in ('bin', 'pkg', 'src'):
+                    target = root / part
+                    if target.exists():
+                        old = tmp / ('old-' + part)
+                        target.rename(old)
+                        moves.append((old, target))
+                    new = tmp / part
+                    new.rename(target)
+                    moves.append((target, new))
+            except OSError:
                 try:
-                    for part in ('bin', 'pkg', 'src'):
-                        target = root / part
-                        if target.exists():
-                            old = Path(tmp) / ('old-' + part)
-                            target.rename(old)
-                            moves.append((old, target))
-                        new = Path(tmp) / part
-                        new.rename(target)
-                        moves.append((target, new))
-                except OSError:
                     for src, dest in reversed(moves):
                         os.replace(src, dest)
-                    raise
+                except OSError as exc:
+                    # Never retry on a mixed tree or delete its only originals.
+                    backup, tmp = tmp, None
+                    raise RuntimeError(f'Go host: rollback failed; backups retained in {backup}') from exc
+                raise
             print('Go host: exact compiler restored')
             return
     except (OSError, ValueError) as exc:
         print('Go host: cache miss:', exc)
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp)
     subprocess.run(command, cwd=root / 'src', check=True)
     try:
         if saved.is_symlink() or saved.is_file():

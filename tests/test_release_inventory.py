@@ -13,6 +13,9 @@ class GraphQLInventoryTests(unittest.TestCase):
         self.pages = [rows[:100], rows[100:200], rows[200:]]
         self.responses = graphql_response(self.pages)
 
+    def test_first_publication(self):
+        self.assertEqual(inventory(graphql_response([[]])), [[]])
+
     def test_full_inventory_preserves_drafts_and_numeric_ids(self):
         self.assertEqual(inventory(self.responses), self.pages)
 

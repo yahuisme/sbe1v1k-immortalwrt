@@ -763,7 +763,7 @@ function inspectSysupgrade(buffer){
       else if(control!==board+"SBE1V1K_LAYOUTS=mainline,large\n")throw new Error("固件板型或布局声明不符。");
     }else{
       if(part==="kernel"){
-        if(entry.size<40||entry.size>32*MiB)throw new Error("内核不完整或超过 32 MiB。");
+        if(entry.size<512||entry.size>32*MiB)throw new Error("内核不完整或超过 32 MiB。");
         var kernelSize=entry.size,fit=new DataView(buffer,off,8);
         var total=fit.getUint32(4);
         if(fit.getUint32(0)!==0xd00dfeed||total<40||total>entry.size)
@@ -1114,7 +1114,7 @@ function missingAck(xhr){
 }
 
 // Only forward progress extends the wait, not repeated or stale status replies.
-var resultTimer,lastDone;
+var resultTimer,lastDone,writeSeen;
 const RESULT_TIMEOUT_MS=90000;
 function waitForResult(){
   clearTimeout(resultTimer);
@@ -1162,17 +1162,22 @@ async function pollStatus(epoch){
     var data=await readJSON("/status");
     if(epoch!==pollEpoch||pollOutcome!==0)return;
     if(data.update_sha256!==updateDigest)return;
-    if(updateMode&&data.phase===-2&&data.error===1&&data.in_progress===0&&data.ok===0&&data.reboot===0){
+    if(data.phase===1||data.done>0||data.erase_done>0||data.write_done>0)writeSeen=true;
+    var sizeMatches=selectedFile&&data.write_total===selectedFile.size;
+    if(data.phase===-2&&!writeSeen&&data.error===1&&data.in_progress===0&&data.ok===0&&data.reboot===0&&
+       data.prepared===0&&data.done===0&&data.write_done===0&&data.erase_done===0&&
+       (sizeMatches||data.write_total===0&&(updateMode||!uploadStarted))){
       stopPolling();
       pollOutcome=-2;
       document.getElementById("view-title").textContent="校验未通过，未写入";
-      document.getElementById("view-copy").textContent="请核对设备、更新文件和 SHA-256 后刷新页面。";
-      setState("已停止","error","设备在擦除前拒绝了本次更新。");
+      document.getElementById("view-copy").textContent="请核对设备、文件和 SHA-256 后刷新页面。";
+      setState("已停止","error",uploadStarted?"设备在擦除前拒绝了本次更新。":"设备未能准备接收固件。");
       return;
     }
     var idle=data.in_progress===0&&data.error===0;
-    var sizeMatches=selectedFile&&data.write_total===selectedFile.size;
-    if(data.error){
+    if(data.phase===-2){
+      unconfirmed("设备状态不一致。");
+    }else if(data.error){
       failOperation("失败","设备报告写入失败。");
     }else if(idle&&data.phase===4&&data.prepared===1&&data.ok===0&&data.reboot===0&&
              sizeMatches&&data.write_done===0&&activeView==="firmware"&&!uploadStarted){
@@ -1270,6 +1275,7 @@ function startWrite(){
   var epoch=++pollEpoch;
   pollOutcome=0;
   lastDone=0;
+  writeSeen=false;
   if(updateMode){
     updateDigest=expectedDigest();
     setState("上传中","working","先上传并校验引导文件，请勿断电。");

@@ -29,7 +29,7 @@ internal static class InstallChecks
         return result;
     }
 
-    internal static byte[] Archive(string layout = Dual, string metadata = Metadata, Action<byte[]>? alter = null)
+    internal static byte[] Archive(string layout = Dual, string metadata = Metadata, Action<byte[]>? alter = null, int kernelSize = 512)
     {
         using var data = new MemoryStream();
         const string dir = "sysupgrade-askey_sbe1v1k/";
@@ -39,7 +39,7 @@ internal static class InstallChecks
             void Add(string name, byte[] bytes) => tar.WriteEntry(new UstarTarEntry(
                 TarEntryType.RegularFile, dir + name) { DataStream = new MemoryStream(bytes) });
             Add("CONTROL", Encoding.UTF8.GetBytes(Board + layout));
-            byte[] fit = new byte[40], root = new byte[96];
+            byte[] fit = new byte[kernelSize], root = new byte[96];
             WriteUInt32BigEndian(fit, 0xd00dfeed);
             WriteUInt32BigEndian(fit.AsSpan(4), 40);
             "hsqs"u8.CopyTo(root);
@@ -100,7 +100,12 @@ internal static class InstallChecks
             """{"supported_devices":"askey,sbe1v1k"}""", """{"supported_devices":[],"supported_devices":["askey,sbe1v1k"]}""" })
             Reject(() => Images.Inspect(Archive(metadata: bad)), "metadata " + bad);
         // Recompute CRC so the parser itself must reject the damaged tar / files.
-        foreach (int offset in new[] { 100, 2048 + 7, 3072 + 28, 3072 + 47, 3584, 4096 })
+        check(Images.Inspect(Archive()).Kernel == 512, "one-sector kernel with 40-byte FIT header");
+        foreach (int size in new[] { 40, 511 })
+            Reject(() => Images.Inspect(Archive(kernelSize: size)), "short kernel member " + size);
+        foreach (uint size in new uint[] { 39, 513 })
+            Reject(() => Images.Inspect(Archive(alter: bytes => WriteUInt32BigEndian(bytes.AsSpan(2052), size))), "FIT size " + size);
+        foreach (int offset in new[] { 100, 2048, 3072 + 28, 3072 + 47, 3584, 4096 })
             Reject(() => Images.Inspect(Archive(alter: bytes => bytes[offset] ^= 1)), "archive offset " + offset);
         var valid = Archive();
         Reject(() => Images.Inspect(valid[..4608]), "missing fwtool trailer");
@@ -128,13 +133,16 @@ internal static class InstallChecks
         foreach (var plan in Enum.GetValues<Recovery.Plan>())
         foreach (var (fault, step) in new[] { ("",4), ("initial",4), ("old",0), ("device",0), ("busy",0),
             ("corrupt",0), ("wrongTarget",0), ("pin",0), ("changed",0), ("webIdle",0),
-            ("prepare",1), ("stalePrepare",1), ("beforeBody",2), ("upload",2), ("rejected",2),
+            ("prepare",1), ("stalePrepare",1), ("refusePrepare",1), ("beforeBody",2), ("upload",2), ("rejected",2),
+            ("refuseUpload",2), ("unsafeError",2), ("badRefusal",2), ("missingError",2), ("afterErase",2),
+            ("refuseBoot",3), ("lateRefusal",3),
             ("validation",2), ("migration",3), ("capacity",3), ("profile",3), ("staleLayout",3),
             ("map",3), ("noBoot",3), ("shortBoot",3), ("webBoot",3), ("commit",4),
-            ("webWrite",4), ("lostStatus",4), ("stale",4) })
+            ("webWrite",4), ("lostStatus",4), ("stale",4), ("shortWrite",4), ("wrongTotal",4), ("refuseCommit",4) })
         {
             bool keep = plan == Recovery.Plan.SystemOnly;
-            if (keep && (step == 3 || fault is "initial" or "validation" or "commit")) continue;
+            if (keep && (step == 3 || fault is "initial" or "validation" or "commit" or "refuseCommit")) continue;
+            if (!keep && fault == "afterErase") continue;
             int expected = keep && step == 4 ? 2 : step;
             bool large = keep ? saved.Device.Large : plan == Recovery.Plan.Large;
             if (fault == "staleLayout" && saved.Device.Large == large) continue;
@@ -142,7 +150,7 @@ internal static class InstallChecks
             var source = initial ? saved with { Device = saved.Device with { Ready = false } } : saved;
             var fake = new Protocol(saved.Device.Large, large, keep, fault, map, largeMap, about, original);
             using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
-            bool success = false;
+            bool success = false, refused = false;
             var phases = new List<Recovery.Phase>();
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             try
@@ -154,16 +162,25 @@ internal static class InstallChecks
                     package = package with { Bytes = (byte[])bytes.Clone() };
                     package.Bytes[2056] ^= 1;
                 }
-                await Recovery.Install(client, source, package, plan, phases.Add, limit.Token);
+                await Recovery.Install(client, source, package, plan, phase =>
+                {
+                    if (phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition)
+                        check(fake.Posts == (keep ? 1 : 2), "lock immediately before first possible write");
+                    phases.Add(phase);
+                }, limit.Token);
                 success = true;
             }
+            catch (Recovery.Refused) { refused = true; }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
             check(success == (initial || fault == "") && fake.Posts == expected &&
-                (!keep || !phases.Contains(Recovery.Phase.Boot)), $"{saved.Device.Large} {plan} {fault}: POST sequence");
+                refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot") &&
+                phases.Contains(Recovery.Phase.UploadAndWrite) == (keep && expected >= 2) &&
+                phases.Contains(Recovery.Phase.Repartition) == (expected >= 3), $"{saved.Device.Large} {plan} {fault}: POST sequence");
+            if (fault == "afterErase") check(fake.FinalReads == 2, "refusal after erase indication remains unsafe");
             if (step == 4)
             {
-                bool acknowledged = fault is "" or "initial" or "lostStatus" or "stale" or "webWrite";
-                check(phases.Contains(Recovery.Phase.Upload) &&
+                bool acknowledged = fault != "commit";
+                check(phases.Contains(keep ? Recovery.Phase.UploadAndWrite : Recovery.Phase.Upload) &&
                     phases.Contains(Recovery.Phase.AwaitWrite) == acknowledged &&
                     fake.FinalReads == (acknowledged ? 1 : 0), $"{large} {fault}: upload acknowledgement");
             }
@@ -175,6 +192,7 @@ internal static class InstallChecks
         int Step => keep && Posts == 2 ? 4 : Posts;
         public int Posts { get; private set; }
         public int FinalReads { get; private set; }
+        int bootReads;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             string path = req.RequestUri!.PathAndQuery;
@@ -237,13 +255,30 @@ internal static class InstallChecks
                 FinalReads++;
                 if (fault == "lostStatus") throw new HttpRequestException("final status unavailable");
             }
-            int phase = Step switch { 0 => fault == "busy" ? 2 : 0, 1 => 4, 2 => fault == "validation" ? -1 : 5, _ => 3 };
-            return Text(System.Text.Json.JsonSerializer.Serialize(new { phase, done = 0, error = 0, in_progress = phase == 2 ? 1 : 0,
+            if (Step == 3) bootReads++;
+            int phase = Step switch { 0 => fault == "busy" ? 2 : 0, 1 => 4, 2 => 5, _ => 3 };
+            phase = (Posts, fault) switch
+            {
+                (1, "refusePrepare") or (2, "refuseUpload" or "badRefusal" or "missingError") or
+                    (3, "refuseBoot") or (4, "refuseCommit") => -2,
+                (3, "lateRefusal") when bootReads == 2 => -2,
+                (2, "afterErase") => FinalReads == 1 ? 1 : -2,
+                (2, "unsafeError" or "validation") => -1,
+                _ => phase
+            };
+            int total = Step == 3 ? 8192 : file.Length;
+            if (Step == 0 || phase < 0 && Posts != 2) total = 0;
+            if (Step == 4 && fault == "wrongTotal") total--;
+            int written = phase == 3 ? total : 0;
+            if (phase == 4 && fault == "stalePrepare" || phase == -2 && fault == "badRefusal") written = 1;
+            if (Step == 3 && fault == "shortBoot" || Step == 4 && fault == "shortWrite") written--;
+            return Text(System.Text.Json.JsonSerializer.Serialize(new { phase, done = phase == 3 ? written : 0,
+                total, erase_done = 0, erase_total = 0, error = phase < 0 && fault is not ("validation" or "missingError") ? 1 : 0,
+                in_progress = phase is 1 or 2 ? 1 : 0,
                 update_sha256 = (Step == 0 && fault == "webIdle" || Step == 3 && fault == "webBoot" ||
                     Step == 4 && fault == "webWrite") ? new string('a', 64) : "",
-                prepared = phase == 4 ? 1 : 0, ok = phase == 3 ? 1 : 0, reboot = Step == 4 && fault != "stale" ? 1 : 0,
-                write_total = file.Length, write_done = phase == 3 ? (fault == "shortBoot" ? 1 : file.Length) :
-                    phase == 4 && fault == "stalePrepare" ? 1 : 0 }));
+                prepared = phase == 4 ? 1 : 0, ok = phase == 3 ? 1 : 0, reboot = Step == 4 && phase == 3 && fault != "stale" ? 1 : 0,
+                write_total = total, write_done = written }));
         }
     }
 }

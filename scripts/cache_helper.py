@@ -14,12 +14,14 @@ import time
 
 if __package__:
     from .build_profile import load
+    from .cache_limits import LIMITS
 else:
     from build_profile import load
+    from cache_limits import LIMITS
 
 PROFILE = load()
-SLOTS = {PROFILE['cache_prefix'][kind]: limit for kind, limit in
-         [('tc', 2_000_000_000), ('cc', 3_000_000_000), ('dl', 4_000_000_000)]}
+SLOTS = {PROFILE['cache_prefix'][slot]: LIMITS[kind] for slot, kind in
+         [('tc', 'toolchain'), ('cc', 'ccache'), ('dl', 'dl')]}
 BUDGET = 10_000_000_000
 HEADROOM = 64 * 1024 * 1024
 

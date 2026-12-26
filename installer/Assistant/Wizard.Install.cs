@@ -33,15 +33,15 @@ public partial class Wizard
 
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>
     {
-        attempted |= phase is Recovery.Phase.Boot or Recovery.Phase.Prepare;
+        attempted |= phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition;
         uploaded |= phase == Recovery.Phase.AwaitWrite;
         string text = phase switch
         {
             Recovery.Phase.Check => "正在复核固件、备份和设备",
-            Recovery.Phase.Boot => "正在安装 Web U-Boot",
+            Recovery.Phase.Repartition => "正在安装 Web U-Boot",
             Recovery.Phase.Confirm => "正在核对分区和写入权限",
             Recovery.Phase.Prepare => "正在准备接收固件",
-            Recovery.Phase.Upload => "已准备接收，正在上传固件",
+            Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite => "已准备接收，正在上传固件",
             Recovery.Phase.AwaitWrite => "固件已上传，正在核对写入结果",
             _ => throw new InvalidOperationException()
         };
@@ -85,9 +85,11 @@ public partial class Wizard
         catch (Exception ex)
         {
             Log(ex.Message);
-            Present("M48,25 V54 M48,68 V70", attempted ? "写入结果未确认" : "复核未通过",
+            bool refused = ex is Recovery.Refused;
+            if (refused) attempted = uploaded = false;
+            Present("M48,25 V54 M48,68 V70", attempted ? "写入结果未确认" : refused ? "设备已拒绝，未写入" : "尚未发起写入",
                 (attempted ? "请保持供电和连接，勿改网、重启或重复提交。"
-                           : "尚未发起写入。请核对设备、备份和网络。") +
+                           : "可退出助手，核对网卡设置、设备和固件。") +
                 (uploaded ? "\n仅在固件上传后亲眼看到设备自动重启，才可退出核对版本。" : "") +
                 "\n详情请查看下方「运行记录」。");
             Symbol.Stroke = System.Windows.Media.Brushes.Firebrick;
