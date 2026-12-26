@@ -22,20 +22,33 @@ internal static class LinkChecks
         check(link.HasDefaultRoute(rows), "refuse routed IPv4 default");
         try { link.HasDefaultRoute(rows[..^1]); throw new Exception("accepted truncated routes"); }
         catch (IOException) { check(true, "incomplete routing table"); }
-        var good = (Link.Boot, 16, DuplicateAddressDetectionState.Preferred);
-        check(Link.CheckAddress(OperationalStatus.Down, true, []), "defer absent offline address");
-        check(!Link.CheckAddress(OperationalStatus.Up, false, [good]), "online address verified");
-        void Refuse(Action action, string reason)
+        var good = new Link.IPv4(Link.Boot, 16, DuplicateAddressDetectionState.Preferred,
+            PrefixOrigin.Manual, SuffixOrigin.Manual);
+        void Refuse(Action action, string reason, string? diagnostic = null)
         {
             try { action(); throw new Exception("accepted " + reason); }
-            catch (IOException) { check(true, reason); }
+            catch (IOException ex) { check(diagnostic == null || ex.Message.Contains(diagnostic), reason); }
         }
-        Refuse(() => Link.CheckAddress(OperationalStatus.Down, false, []), "cannot send with unverified address");
-        Refuse(() => Link.CheckAddress(OperationalStatus.Up, true, []), "cannot defer while online");
-        Refuse(() => Link.CheckAddress(OperationalStatus.Down, true, [(Link.Peer, 16, good.Item3)]), "wrong offline IP");
-        Refuse(() => Link.CheckAddress(OperationalStatus.Down, true, [(Link.Boot, 24, good.Item3)]), "wrong offline mask");
-        Refuse(() => Link.CheckAddress(OperationalStatus.Up, false, [good, good]), "extra address");
-        Refuse(() => Link.CheckAddress(OperationalStatus.Up, false,
-            [(Link.Boot, 16, DuplicateAddressDetectionState.Duplicate)]), "duplicate address");
+        foreach (bool dhcp in new[] { false, true })
+        {
+            bool Prepare(params Link.IPv4[] ips) => Link.CheckAddress(OperationalStatus.Down, true, dhcp, ips);
+            bool Ready(params Link.IPv4[] ips) => Link.CheckAddress(OperationalStatus.Up, false, dhcp, ips);
+            check(Prepare(), "defer absent offline address");
+            check(Prepare(good), "even a visible offline address needs a live recheck");
+            Refuse(() => Link.CheckAddress(OperationalStatus.Down, false, dhcp, []), "cannot send offline");
+            Refuse(() => Link.CheckAddress(OperationalStatus.Down, false, dhcp, [good]), "offline with address");
+            Refuse(() => Link.CheckAddress(OperationalStatus.Up, true, dhcp, []), "cannot defer while online");
+            Refuse(() => Prepare(good with { Address = Link.Peer }), "wrong offline IP", Link.Peer.ToString());
+            Refuse(() => Prepare(good with { PrefixLength = 24 }), "wrong offline mask", "/24");
+            check(!Ready(good), $"manual address verified with adapter DHCP={dhcp}");
+            Refuse(() => Ready(good, good), "extra address");
+            Refuse(() => Ready(good with { State = DuplicateAddressDetectionState.Duplicate }), "duplicate address");
+            Refuse(() => Ready(good with { State = DuplicateAddressDetectionState.Tentative }), "tentative address");
+            var lease = good with { Prefix = PrefixOrigin.Dhcp, Suffix = SuffixOrigin.OriginDhcp };
+            Refuse(() => Ready(lease), "lease matching the requested IP", "DHCP");
+            Refuse(() => Ready(good with { Suffix = SuffixOrigin.OriginDhcp }), "mixed origin", "DHCP");
+            Refuse(() => Ready(good with { Prefix = PrefixOrigin.Other }), "unknown origin");
+            check(!Ready(good), "refresh after DHCP to manual");
+        }
     }
 }

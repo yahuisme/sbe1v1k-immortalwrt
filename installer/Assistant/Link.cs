@@ -37,23 +37,41 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
         var props = nic.GetIPProperties();
         var ip = props.GetIPv4Properties();
         var addresses = props.UnicastAddresses.Where(x => x.Address.AddressFamily == AddressFamily.InterNetwork)
-            .Select(x => (x.Address, x.PrefixLength, x.DuplicateAddressDetectionState)).ToArray();
+            .Select(x => new IPv4(x.Address, x.PrefixLength, x.DuplicateAddressDetectionState,
+                x.PrefixOrigin, x.SuffixOrigin)).ToArray();
         if (ip.Index != Index || nic.GetPhysicalAddress().ToString() != Mac) throw new IOException("网卡已变化。");
         if (ip.IsForwardingEnabled) throw new IOException("请关闭网络共享和转发。");
-        if (ip.IsDhcpEnabled) throw new IOException("请改用静态 IPv4。");
         if (HasDefaultRoute())
             throw new IOException($"「{nic.Name}」仍有 IPv4 默认路由，请检查默认网关。");
-        return CheckAddress(nic.OperationalStatus, allowDown, addresses);
+        return CheckAddress(nic.OperationalStatus, allowDown, ip.IsDhcpEnabled, addresses);
     }
 
-    // True means preparation only: Windows has not exposed the static address yet.
-    internal static bool CheckAddress(OperationalStatus status, bool allowDown,
-        (IPAddress Address, int PrefixLength, DuplicateAddressDetectionState State)[] addresses)
+    internal readonly record struct IPv4(IPAddress Address, int PrefixLength,
+        DuplicateAddressDetectionState State, PrefixOrigin Prefix, SuffixOrigin Suffix);
+
+    // True means preparation only. Windows may expose no address with LAN1 powered off.
+    internal static bool CheckAddress(OperationalStatus status, bool allowDown, bool dhcpEnabled, IPv4[] addresses)
     {
-        if (allowDown && status == OperationalStatus.Down && addresses.Length == 0) return true;
-        if (addresses.Length != 1 || !addresses[0].Address.Equals(Boot) || addresses[0].PrefixLength != 16)
-            throw new IOException("请核对 IPv4 和子网掩码，仅保留一个 IPv4 地址。");
-        if (status == OperationalStatus.Up && addresses[0].State != DuplicateAddressDetectionState.Preferred)
+        bool pending = allowDown && status == OperationalStatus.Down;
+        if (!pending && status != OperationalStatus.Up) throw new IOException("请检查 LAN1 链路。");
+        if (addresses.Length == 0)
+        {
+            if (pending) return true;
+            throw new IOException(dhcpEnabled ? "未检测到 IPv4，网卡显示 DHCP 已开启。请核对手动设置。" :
+                "未检测到 IPv4，请核对网卡设置后刷新。");
+        }
+        if (addresses.Length != 1) throw new IOException($"检测到 {addresses.Length} 个 IPv4 地址，请只保留下方地址。");
+        var ip = addresses[0];
+        string current = $"{ip.Address}/{ip.PrefixLength}";
+        // The interface flag does not identify how this particular address was assigned.
+        if (ip.Prefix == PrefixOrigin.Dhcp || ip.Suffix == SuffixOrigin.OriginDhcp)
+            throw new IOException($"当前地址 {current} 由 DHCP 分配，请改为手动设置。");
+        if (!ip.Address.Equals(Boot) || ip.PrefixLength != 16)
+            throw new IOException($"当前地址为 {current}，请核对 IPv4 和子网掩码。");
+        if (pending) return true;
+        if (ip.Prefix != PrefixOrigin.Manual || ip.Suffix != SuffixOrigin.Manual)
+            throw new IOException($"无法确认 {current} 为手动设置，请核对网卡后刷新。");
+        if (ip.State != DuplicateAddressDetectionState.Preferred)
             throw new IOException("IPv4 地址尚不可用。请检查地址冲突和 LAN1 链路。");
         return false;
     }

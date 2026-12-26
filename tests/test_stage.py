@@ -641,6 +641,12 @@ class PublishTests(unittest.TestCase):
         self.assertIn('GetIpForwardTable', link)
         self.assertIn('OperationalStatus.Down', link)
         self.assertIn('DuplicateAddressDetectionState.Preferred', link)
+        # Test the snapshot wiring too: a veto here bypasses every CheckAddress fixture.
+        snapshot = link.split('public bool Check(')[1].split('internal static bool CheckAddress(')[0]
+        self.assertNotRegex(snapshot, r'if\s*\(ip\.IsDhcpEnabled\)')
+        self.assertIn('x.PrefixOrigin', snapshot)
+        self.assertIn('x.SuffixOrigin', snapshot)
+        self.assertIn('CheckAddress(nic.OperationalStatus, allowDown, ip.IsDhcpEnabled, addresses)', snapshot)
         # Detect occupied ports before prompting; allow the operator the whole boot window.
         self.assertLess(boot.index('link.Udp(69)'), boot.index('prompt(Cue.Ready)'))
         self.assertLess(boot.index('link.Udp(67)'), boot.index('prompt(Cue.Ready)'))
