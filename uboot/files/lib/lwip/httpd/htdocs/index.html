@@ -494,7 +494,7 @@ var selectedFile=null;
 var selectedFileFormat="",firmwareInfo=null;
 var fileInspection=0;
 var firmwareMax=0;
-var firmwareLocked=true;
+var firmwareLocked=true,backupOnly=false;
 var lockReason="正在核对设备布局和写入锁。";
 var MiB=1024*1024;
 var busy=false;
@@ -762,7 +762,13 @@ function configureActiveLayout(data){
     data.uboot_part===(large?"0#chainloader":"0#rsvd_2")&&
     Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
   if(valid&&partitionsLoaded&&partitionLayout!==data.layout)partitionMismatch=true;
+  var block=data&&data.install_block;
+  var reason=block==="gpt"?"分区表未通过写入校验。":
+    block==="env_crc"?"启动环境 CRC 校验失败。":
+    block==="env"?"无法读取或更新启动环境。":
+    block==="profile"?"启动设置与分区布局不符。":"设备写入锁未解除。";
   lockReason=!data?"无法读取设备信息，请停止操作。":
+    block?reason+"仅可备份，请勿刷写。":
     data.layout==="factory"&&["tail","gap","compact"].includes(data.factory_source)?"原厂布局需由刷机助手完整安装，网页写入已锁定。":
     !valid?(data.layout==="factory"||data.layout==="unknown"?"未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。":"设备布局不受支持，请停止操作。"):
     data.firmware_locked!==0?"设备写入锁未解除，请停止操作。":
@@ -775,6 +781,16 @@ function configureActiveLayout(data){
   profiles.firmware.target=firmwareLocked?"已锁定":large?"kernel + rootfs":"0:HLOS + rootfs";
   profiles.firmware.limit=firmwareLocked?"不可用":formatBytes(firmwareMax);
   profiles.uboot.target=firmwareLocked||!updateReady?"已锁定":large?"P27 · chainloader":"P40 · rsvd_2";
+  if(!busy&&data){
+    backupOnly=!!block;
+    for(var i=0;i<navButtons.length;i++)
+      navButtons[i].disabled=backupOnly&&navButtons[i].getAttribute("data-view")!=="backup";
+    if(backupOnly&&activeView!=="backup"){
+      clearSelection();
+      uploadButton.disabled=true;
+      return setView("backup");
+    }
+  }
   if(activeView==="backup")updateBackupSelection();
   else{
     document.getElementById("target-value").textContent=profiles[activeView].target;
@@ -1025,7 +1041,7 @@ function invalidatePartitions(){
 }
 
 function setView(view){
-  if(busy||!Object.prototype.hasOwnProperty.call(profiles,view))return;
+  if(busy||(backupOnly&&view!=="backup")||!Object.prototype.hasOwnProperty.call(profiles,view))return;
   if(updateMode!==(view==="uboot")){clearSelection();digestInput.value="";}
   updateMode=view==="uboot";
   activeView=view;

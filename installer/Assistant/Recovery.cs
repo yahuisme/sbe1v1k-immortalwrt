@@ -219,7 +219,8 @@ internal static partial class Recovery
         string about = await Read(client, "/about", token);
         var device = Validate("恢复环境 /about", about, value => CheckProfile(value));
         string json = await Read(client, "/partitions", token);
-        var layout = Validate("分区清单 /partitions", json, value => Layout.Parse(value, full, device.Large, device.Factory));
+        var layout = Validate("分区清单 /partitions", json, value => Layout.Parse(value, full, device.Large, device.Factory,
+            criticalOnly: device.Block == "gpt" && !device.Paired && !full));
         return await SavePartitions(client, folder, log, token, progress, full, layout.Images,
             (about, json, device, layout.CanMainline));
     }

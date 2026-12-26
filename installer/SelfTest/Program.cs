@@ -284,6 +284,19 @@ try
             Check(device.Calls == calls && !sandbox.EnumerateFileSystemInfos().Any(), "incompatible: no backup requests");
         }
     }
+    // Unselected tail labels are not prerequisites for a locked critical backup.
+    {
+        string changedTail = json.Replace("rsvd_3", "vendor_tail");
+        Reject(() => Layout.Parse(changedTail), "changed install map");
+        Reject(() => Layout.Parse(changedTail, full: true, criticalOnly: true), "changed full backup map");
+        Reject(() => Layout.Parse(changedTail.Replace("rsvd_2", "other"), criticalOnly: true), "changed boot partition");
+        Reject(() => Layout.Parse(changedTail.Replace("\"start\":5201954,", "\"start\":5201953,"), criticalOnly: true), "shifted boot partition");
+        var device = new FakeDevice(locked, changedTail, routes, names, "");
+        using var client = new HttpClient(device) { BaseAddress = new Uri(Recovery.Home) };
+        var snapshot = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
+        Check(!snapshot.Device.Paired && !snapshot.CanMainline && device.Calls == routes.Length, "locked critical backup only");
+        Directory.Delete(snapshot.Folder, true);
+    }
     // Keep every full-layout route and filename, but serve one sector per image.
     foreach (var (layout, profile, table) in new[] { (all, about, json), (fullLarge, InstallChecks.Large(about), largeJson) })
     foreach (bool truncate in new[] { false, true })

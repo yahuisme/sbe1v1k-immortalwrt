@@ -189,7 +189,11 @@ function checkNativeLayouts() {
   assert.deepEqual([...new Set(routes)].sort(), ['/action/commit', '/action/prepare/firmware', '/action/repartition', '/upload/firmware', '/upload/uboot']);
   assert.ok(!/backup\/all\.tar|restore_prepare_request|qwrt_button|prepare_auth|TARGET_UBOOT/.test(src));
   const envCheck = src.split('static int recovery_profile_env(')[1].split('\n}')[0];
-  assert.match(envCheck, /marker && \(active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY \|\|\s*strcmp\(marker, source\)\)\) \{\s*ret = -EPERM;\s*goto out;/, 'reject all mismatched markers, including qwrt, before installation');
+  assert.match(envCheck, /marker && \(active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY \|\|\s*strcmp\(marker, source\)[\s\S]*!recovery_previous_boot\(desc, data, size, marker\)[\s\S]*ret = -EPERM;/);
+  const prior = src.split('static bool recovery_previous_boot(')[1].split('\n}')[0];
+  assert.match(prior, /!strcmp\(marker, "mainline"\)[\s\S]*!strcmp\(marker, "large"\)[\s\S]*else\s*return false;/, 'reject unknown profiles including qwrt');
+  assert.match(prior, /recovery_boot_env\(previous, data, size, ENV_CHECK_BOOT\)[\s\S]*recovery_read_loader_at\([\s\S]*recovery_validate_chainloader_fit\(/);
+  assert.doesNotMatch(prior, /blk_dwrite|blk_derase|boot_ready\s*=|boot_sha256|ENV_WRITE_BOOT/);
   const update = src.split('static int recovery_update_boot(')[1].split('\n}')[0];
   assert.doesNotMatch(update, /write_sbe1v1k_gpt|profile_env|ENV_WRITE_BOOT|change_sbe1v1k_profile/);
   const gates = ['recovery_verify_sbe1v1k_gpt(layout, true)', 'recovery_boot_ready()',
@@ -876,6 +880,28 @@ async function main() {
   q.get('upload-button').emit('click');
   assert.equal(q.posts.length, 1, 'do not repeat a failed operation');
 
+  for (const [install_block, message] of [['env_crc', /CRC/], ['env', /启动环境/], ['profile', /启动设置/], ['gpt', /分区表/]]) {
+    const blocked = {install_block, boot_ready: 0, boot_sha256: '', firmware_locked: 1};
+    if (install_block !== 'gpt') Object.assign(blocked, {layout: 'factory', factory_source: 'tail',
+      kernel_pad: 0, firmware_max: 0, rootarg: '', uboot_part: ''});
+    const r = await page(blocked);
+    const reason = r.visible('device-layout').textContent;
+    assert.match(reason, message);
+    assert.match(reason, /仅可备份/);
+    assert.doesNotMatch(reason, /完整安装/);
+    assert.equal(r.get('upload-button').disabled, true);
+    assert.equal(r.context.activeView, 'backup');
+    assert.equal(r.visible('partition-select').disabled, false);
+    assert.ok(r.nav[0].disabled && r.nav[1].disabled && !r.nav[2].disabled);
+    r.context.setView('uboot');
+    assert.equal(r.context.activeView, 'backup');
+    assert.ok(r.get('firmware-actions').hidden);
+    assert.equal(r.posts.length, 0);
+    Object.assign(r.info, about, {install_block: ''});
+    await r.timers[1000]();
+    assert.ok(r.nav.every(b => !b.disabled));
+    assert.equal(r.context.activeView, 'backup', 'do not interrupt a backup');
+  }
   for (const change of [{layout: 'large'}, {layout: 'qwrt', qwrt_unlocked: 1}, {layout: 'factory'},
     ...['tail','gap','compact'].map(factory_source => ({layout: 'factory', factory_source, boot_ready: 0,
       firmware_locked: 1, kernel_pad: 0, firmware_max: 0, rootarg: '', uboot_part: ''})),

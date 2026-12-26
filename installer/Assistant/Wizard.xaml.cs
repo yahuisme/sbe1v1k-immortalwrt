@@ -354,7 +354,7 @@ public partial class Wizard : Window
     {
         resetPrompted = false;
         backup = saved;
-        bool blocked = !backupOnly && (!saved.Device.Paired || firmware == null);
+        bool blocked = saved.Device.Block != "" || !backupOnly && (!saved.Device.Paired || firmware == null);
         backupOnly |= blocked;
         Step(4, backupOnly);
         string layout = saved.Device.Factory != "" ? "原厂布局" : saved.Device.Large ? "大分区" : "默认布局";
@@ -368,6 +368,7 @@ public partial class Wizard : Window
             }) + "仅可备份，请勿刷写。"
             : backupOnly ? "未刷入固件。退出后请手动恢复网卡原设置。"
             : $"{layout} · {(saved.Device.Ready ? "已识别 Web U-Boot" : "需安装 Web U-Boot")}";
+        if (blocked) Log($"{layout}：{hint}");
         Present(Check, backupOnly ? "备份完成" : "备份已完成", hint);
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;

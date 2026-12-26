@@ -195,6 +195,7 @@ internal static class InstallChecks
             ("upload",2), ("post503",2), ("rejected",2), ("refuseUpload",2), ("unsafeError",2),
             ("badRefusal",2), ("missingError",2), ("afterErase",2), ("afterEraseLoss",2),
             ("refuseBoot",3), ("refuseBootPlanned",3), ("badBootRefusal",3), ("lateRefusal",3),
+            ("failedBoot",3), ("badBootFailure",3), ("failedGpt",3),
             ("validation",2), ("migration",3), ("capacity",3), ("profile",3), ("staleLayout",3),
             ("map",3), ("noBoot",3), ("shortBoot",3), ("wrongBootTotal",3), ("staleBoot",3),
             ("webBoot",3), ("commit",4), ("shortErase",4), ("wrongProgress",4),
@@ -239,7 +240,7 @@ internal static class InstallChecks
             catch (OperationCanceledException) when (limit.IsCancellationRequested) { cancelled = true; }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
             check(success == (initial || fault is "" or "transient") && fake.Posts == expected &&
-                failed == (fault is "earlyFailure" or "failedWrite" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
+                failed == (fault is "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
                 refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot" or "refuseBootPlanned") &&
                 phases.Contains(Recovery.Phase.UploadAndWrite) == (keep && expected >= 2) &&
                 phases.Contains(Recovery.Phase.Repartition) == (expected >= 3), $"{saved.Device.Large} {plan} {fault}: POST sequence");
@@ -371,10 +372,11 @@ internal static class InstallChecks
                 _ => phase
             };
             bool failed = Step == 4 && fault is "failedWrite" or "badFailureCount" or "busyFailure" or "rebootFailure" or "webFailure";
-            if (failed || (Step == 4 && fault is "earlyFailure" or "staleFailure")) phase = -1;
+            bool bootFailure = Step == 3 && fault is "failedBoot" or "badBootFailure" or "failedGpt";
+            if (failed || bootFailure || (Step == 4 && fault is "earlyFailure" or "staleFailure")) phase = -1;
             // API 4 reports FIT + APPSBLENV for boot and the whole upload for firmware.
             int total = Step == 3 ? BootPins.SecondSize + 262144 : file.Length;
-            bool planned = phase == 3 || failed || (Step == 3 && fault is "refuseBootPlanned" or "badBootRefusal");
+            bool planned = phase == 3 || failed || bootFailure || (Step == 3 && fault is "refuseBootPlanned" or "badBootRefusal");
             if (Step == 0 || phase < 0 && Posts != 2 && !planned) total = 0;
             // Only the upload retains the prepared length; commit clears it.
             if (Step == 4 && fault == "staleFailure") total = keep ? 0 : file.Length;
@@ -386,6 +388,8 @@ internal static class InstallChecks
             if (Step == 3 && fault == "shortBoot" || Step == 4 && fault == "shortWrite") written--;
             int erase = planned ? (Step == 3 ? 1000 : 3000) : 0;
             int erased = phase == 3 || failed ? erase : 0;
+            if (bootFailure && fault != "failedGpt") { erased = erase; written = BootPins.SecondSize; }
+            if (bootFailure && fault == "badBootFailure") total--;
             if (Step == 4 && fault == "shortErase") erased--;
             int done = erased + written;
             if (Step == 4 && fault is "wrongProgress" or "badFailureCount") done--;

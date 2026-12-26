@@ -48,7 +48,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_stock_chainloader_boot(self):
         src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
-        profile = src.split('static int recovery_profile_env(', 1)[1].split('\n}', 1)[0]
+        profile = src.split('static int recovery_boot_env(', 1)[1].split('\n}', 1)[0]
         template = re.search(r'snprintf\(boot_chainloader, sizeof\(boot_chainloader\),\s*"([^"]+)"', profile)[1]
         stub = 'mmc() { echo "mmc $*"; [[ $1 != "$fault" ]]; }\nbootm() { echo "bootm $*"; }\n'
         for start in (5201954, 110626):
@@ -62,15 +62,33 @@ class LayoutTests(unittest.TestCase):
     def test_stock_chainloader_compatibility(self):
         src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         profile = src.split('static int recovery_profile_env(', 1)[1].split('\n}', 1)[0]
-        check, write = profile.split('if (action == ENV_CHECK_BOOT) {')[1].split('if (action == ENV_PREFLIGHT_BOOT)')
+        check = src.split('static int recovery_boot_env(', 1)[1].split('\n}', 1)[0]
+        write = profile.split('if (action == ENV_PREFLIGHT_BOOT)', 1)[1]
         legacy = '"mmc dev 0 0; mmc read 0x44000000 0x%llx 0x2000; bootm 0x44000000"'
-        self.assertEqual(profile.count(legacy), 1)
+        self.assertEqual(check.count(legacy), 1)
+        self.assertNotIn(legacy, profile)
         self.assertIn('installed && strcmp(installed, boot_chainloader)', check)
         self.assertLess(check.index(legacy), check.index('recovery_verify_env_updates('))
         self.assertIn('layout->uboot_start', check)
-        self.assertLess(write.index('blk_dread('), write.index('recovery_verify_env_updates('))
+        self.assertLess(write.index('blk_dread('), write.index('recovery_boot_env(layout, data, size, ENV_READBACK)'))
+        self.assertIn('action == ENV_CHECK_BOOT && installed', check)
         verify = src.split('static int recovery_verify_env_updates(', 1)[1].split('\n}', 1)[0]
         self.assertIn('if (strcmp(value, updates[i].value))', verify)
+
+    def test_previous_boot(self):
+        src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        previous = src.split('static bool recovery_previous_boot(', 1)[1].split('\n}', 1)[0]
+        for marker, current in [('mainline', 'LARGE'), ('large', 'MAINLINE')]:
+            branch = previous.split(f'!strcmp(marker, "{marker}")', 1)[1].split(';', 1)[0]
+            self.assertIn(f'RECOVERY_SBE1V1K_LAYOUT_{current}', branch)
+            self.assertIn(f'&sbe1v1k_layout_{marker}', branch)
+            self.assertEqual('LAYOUT_FACTORY' in branch, marker == 'mainline')
+        self.assertIn('!factory_gap', previous)
+        read = src.split('static int recovery_read_loader_at(', 1)[1].split('\n}', 1)[0]
+        for guard in ('desc->blksz != 512', 'layout->uboot_start > desc->lba',
+                      'desc->lba - layout->uboot_start', 'fit_size > RECOVERY_MAX_UBOOT_SIZE_MMC'):
+            self.assertLess(read.index(guard), read.index('blocks, fit)'))
+        self.assertNotIn('blk_dwrite', read)
 
     def test_chainloader_boot(self):
         # Exercise the shipped commands with only U-Boot primitives replaced.

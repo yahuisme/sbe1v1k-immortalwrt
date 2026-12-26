@@ -331,8 +331,10 @@ class PublishTests(unittest.TestCase):
     def test_reverse_kernel_guard(self):
         src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         gpt = src.split('static int recovery_write_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
-        self.assertIn('if (!large) {', gpt)
-        guard = gpt.split('if (!large) {')[1].split('\n\t}')[0]
+        condition = 'if (!large && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE) {'
+        self.assertIn(condition, gpt)
+        self.assertEqual(gpt.count('blk_dwrite(desc, RECOVERY_SBE1V1K_HLOS_START,'), 1)
+        guard = gpt.split(condition)[1].split('\n\t}')[0]
         order = ['storage_touched = true;', 'memset(verify, 0, 512)',
                  'blk_dwrite(desc, RECOVERY_SBE1V1K_HLOS_START, 1, verify) != 1',
                  'blkcache_invalidate(', 'blk_dread(desc, RECOVERY_SBE1V1K_HLOS_START, 1, verify + 512) != 1',
@@ -371,7 +373,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('!boot_sha256[0]', route)
         gpt = source.split('static int recovery_write_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
         order = ['recovery_read_sbe1v1k_map(', 'header->last_usable_lba = cpu_to_le64(desc->lba - 34)',
-                 'if (fill)', 'recovery_copy_factory_slot(', 'if (!large)', 'write_gpt_table(']
+                 'if (fill)', 'recovery_copy_factory_slot(', 'if (!large && active_sbe1v1k_layout', 'write_gpt_table(']
         self.assertEqual(sorted(order, key=gpt.index), order)
         copy = source.split('static int recovery_copy_factory_slot(', 1)[1].split('\n}', 1)[0]
         order = ['blk_dread(desc, src', 'storage_touched = true', 'blk_dwrite(desc, dst',
@@ -445,7 +447,9 @@ class PublishTests(unittest.TestCase):
         for check in ('DriveType.Fixed', 'AvailableFreeSpace', 'FileMode.CreateNew', 'Flush(', 'Delete('):
             self.assertIn(check, probe)
         publish = recovery.split('Task<Backup> SaveCritical(')[1]
-        self.assertIn('Layout.Parse(value, full, device.Large, device.Factory)', publish)
+        self.assertIn('Layout.Parse(value, full, device.Large, device.Factory,', publish)
+        self.assertIn('criticalOnly: device.Block == "gpt"', publish)
+        self.assertIn('if (blocked) Log(', source)
         self.assertIn('progress, full, layout.Images', publish)
         self.assertLess(publish.index('CheckFolder(folder, full,'), publish.index('await Download('))
         self.assertLess(publish.index('VerifyAsync(token)'), publish.index('Directory.Move('))
@@ -529,7 +533,8 @@ class PublishTests(unittest.TestCase):
             self.assertLess(flash.index(lookup), flash.index('recovery_mmc_erase_resolved('))
             self.assertIn(f'recovery_mmc_erase_resolved(layout->{part}_part,', flash)
         self.assertNotIn('"recovery_part_', source)
-        # A QWRT/conflicting marker may be backed up but must never authorize writes.
+        # A marker alone never authorizes recovery of an interrupted migration.
+        self.assertIn('!recovery_previous_boot(desc, data, size, marker)', source)
         self.assertIn('strcmp(marker, source)', source)
         self.assertIn('install_block[0] || !layout', source)
         self.assertIn('install_block = "gpt"', source)
@@ -663,6 +668,8 @@ class PublishTests(unittest.TestCase):
         self.assertIn('wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));', expect)
         self.assertIn('done > lastDone', expect)
         self.assertIn('phase != lastPhase', expect)
+        self.assertIn('if (complete && phase == -1', expect)
+        self.assertIn('!boot && totals == (0, reserved, 0)', expect)
 
     def test_web_result_wait_and_unsupported_factory_message(self):
         page = Path('uboot/files/lib/lwip/httpd/htdocs/index.html').read_text()

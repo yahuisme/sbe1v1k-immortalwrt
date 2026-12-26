@@ -2621,7 +2621,7 @@ static int recovery_write_sbe1v1k_gpt(const struct recovery_sbe1v1k_layout_desc 
 	}
 	/* Large boots P28. Before publishing a map that boots P25 again,
 	 * retire its stale FIT header; P27 does not yet contain a rootfs. */
-	if (!large) {
+	if (!large && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE) {
 		ret = -EIO;
 		storage_touched = true;
 		memset(verify, 0, 512);
@@ -2837,41 +2837,30 @@ static bool recovery_ram_range_ok(ulong addr, size_t size)
 	return addr <= ram_end && size <= ram_end - addr;
 }
 
-static int recovery_read_installed_chainloader_fit(void **fitp,
-					   size_t *fit_sizep)
+/* After a GPT switch the previous slot may no longer have a name. Read only
+ * a compiled-in loader range on the already selected eMMC user area. */
+static int recovery_read_loader_at(struct blk_desc *desc,
+				   const struct recovery_sbe1v1k_layout_desc *layout,
+				   void **fitp, size_t *fit_sizep)
 {
-	const struct recovery_sbe1v1k_layout_desc *layout =
-		recovery_sbe1v1k_layout_desc(active_sbe1v1k_layout);
-	const char *uboot_part;
-	struct disk_partition part;
-	struct blk_desc *desc;
-	unsigned long long capacity;
+	const char *uboot_part = layout->uboot_part;
+	const ulong blksz = 512;
 	unsigned long max = recovery_uboot_limit();
 	lbaint_t blocks;
-	ulong blksz;
 	size_t fit_size;
 	size_t read_size;
 	u8 *header = NULL;
 	u8 *fit = NULL;
 	int ret;
 
-	if (!layout)
-		return -EPERM;
-	uboot_part = layout->uboot_part;
-
-	ret = recovery_get_mmc_part(uboot_part, &desc, &part);
-	if (ret)
-		return ret;
-
-	blksz = part.blksz ?: desc->blksz;
-	if (!blksz || !part.size)
+	if (desc->blksz != 512 || layout->uboot_start > desc->lba ||
+	    layout->uboot_size > desc->lba - layout->uboot_start)
 		return -EINVAL;
-	capacity = (unsigned long long)part.size * blksz;
-
+	blkcache_invalidate(desc->uclass_id, desc->devnum);
 	header = memalign(ARCH_DMA_MINALIGN, blksz);
 	if (!header)
 		return -ENOMEM;
-	if (blk_dread(desc, part.start, 1, header) != 1) {
+	if (blk_dread(desc, layout->uboot_start, 1, header) != 1) {
 		printf("Failed to read chainloader FIT header from '%s'\n",
 		       uboot_part);
 		ret = -EIO;
@@ -2883,7 +2872,8 @@ static int recovery_read_installed_chainloader_fit(void **fitp,
 	}
 
 	fit_size = fit_get_size(header);
-	if (!fit_size || fit_size > max || fit_size > capacity) {
+	if (fit_size < sizeof(struct fdt_header) || fit_size > max ||
+	    fit_size > RECOVERY_MAX_UBOOT_SIZE_MMC || fit_size > layout->uboot_size * blksz) {
 		printf("Installed chainloader FIT size %lu is invalid for '%s'\n",
 		       (ulong)fit_size, uboot_part);
 		ret = -EFBIG;
@@ -2897,13 +2887,13 @@ static int recovery_read_installed_chainloader_fit(void **fitp,
 		ret = -ENOMEM;
 		goto out;
 	}
-	if (blk_dread(desc, part.start, blocks, fit) != blocks) {
+	if (blk_dread(desc, layout->uboot_start, blocks, fit) != blocks) {
 		printf("Failed to read chainloader FIT from '%s'\n",
 		       uboot_part);
 		ret = -EIO;
 		goto out;
 	}
-	/* The sole caller validates the complete FIT before advertising readiness. */
+	/* Callers validate the complete FIT before using it as boot evidence. */
 	*fitp = fit;
 	*fit_sizep = fit_size;
 	fit = NULL;
@@ -2915,6 +2905,18 @@ out:
 	free(fit);
 	free(header);
 	return ret;
+}
+
+static int recovery_read_installed_chainloader_fit(
+	const struct recovery_sbe1v1k_layout_desc *layout, void **fitp, size_t *fit_sizep)
+{
+	struct disk_partition part;
+	struct blk_desc *desc;
+	int ret = recovery_get_mmc_part(layout->uboot_part, &desc, &part);
+
+	if (ret || part.start != layout->uboot_start || part.size != layout->uboot_size)
+		return ret ?: -EINVAL;
+	return recovery_read_loader_at(desc, layout, fitp, fit_sizep);
 }
 
 static int recovery_validate_chainloader_fit(const void *fit, size_t fit_size)
@@ -3213,12 +3215,12 @@ static int recovery_verify_env_updates(const u8 *env_data, size_t data_size,
 	return 0;
 }
 
-enum recovery_env_action { ENV_CHECK_BOOT, ENV_PREFLIGHT_BOOT, ENV_WRITE_BOOT };
+/* Build the same six fields for verification and installation. Only an
+ * existing installation may use YYH's original unguarded read command. */
+enum recovery_env_action { ENV_CHECK_BOOT, ENV_PREFLIGHT_BOOT, ENV_WRITE_BOOT, ENV_READBACK };
 
-static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layout,
-				enum recovery_env_action action,
-				struct recovery_status_led_ctrl *status_leds,
-				size_t progress_base)
+static int recovery_boot_env(const struct recovery_sbe1v1k_layout_desc *layout,
+			     u8 *data, size_t size, enum recovery_env_action action)
 {
 	char bootargs[128];
 	char boot_chainloader[128];
@@ -3232,12 +3234,6 @@ static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layou
 		{ RECOVERY_SBE1V1K_LAYOUT_ENV, layout->name },
 	};
 	const size_t update_count = ARRAY_SIZE(updates);
-	struct disk_partition part;
-	struct blk_desc *desc;
-	size_t env_bytes;
-	u8 *env_buf;
-	u32 crc;
-	int ret;
 
 	if (snprintf(bootargs, sizeof(bootargs),
 		     "console=ttyMSM0,115200n8 rootwait root=%s",
@@ -3252,6 +3248,63 @@ static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layou
 		     "echo \"Hit ctrl+c for shell...\"; if sleep 3; then setenv bootargs %s; run do_boot; else run do_nothing; fi;",
 		     bootargs) >= sizeof(bootcmd))
 		return -ENOSPC;
+	if (action == ENV_CHECK_BOOT || action == ENV_READBACK) {
+		const char *installed = recovery_env_find_value(data, size, "boot_chainloader");
+
+		/* Only an installed profile may match the exact previous command. */
+		if (action == ENV_CHECK_BOOT && installed && strcmp(installed, boot_chainloader) &&
+		    snprintf(boot_chainloader, sizeof(boot_chainloader),
+			     "mmc dev 0 0; mmc read 0x44000000 0x%llx 0x2000; bootm 0x44000000",
+			     (unsigned long long)layout->uboot_start) >= sizeof(boot_chainloader))
+			return -ENOSPC;
+		return recovery_verify_env_updates(data, size, updates, update_count);
+	}
+	return recovery_update_env_data(data, size, updates, update_count);
+}
+
+/* An upstream Mainline install can retain the OEM tail. A GPT switch can
+ * also leave the old boot command pointing into a now unnamed slot. This
+ * evidence permits preflight only, never boot_ready or reuse of that FIT. */
+static bool recovery_previous_boot(struct blk_desc *desc, u8 *data, size_t size,
+				   const char *marker)
+{
+	const struct recovery_sbe1v1k_layout_desc *previous;
+	void *fit;
+	size_t length;
+	int ret;
+
+	if (!strcmp(marker, "mainline") &&
+	    (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE ||
+	     (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY && !factory_gap)))
+		previous = &sbe1v1k_layout_mainline;
+	else if (!strcmp(marker, "large") &&
+		 active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
+		previous = &sbe1v1k_layout_large;
+	else
+		return false;
+
+	if (recovery_boot_env(previous, data, size, ENV_CHECK_BOOT) ||
+	    recovery_read_loader_at(desc, previous, &fit, &length))
+		return false;
+	ret = recovery_validate_chainloader_fit(fit, length);
+	free(fit);
+	return !ret;
+}
+
+
+static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layout,
+				enum recovery_env_action action,
+				struct recovery_status_led_ctrl *status_leds,
+				size_t progress_base)
+{
+	struct disk_partition part;
+	struct blk_desc *desc;
+	size_t env_bytes;
+	u8 *env_buf;
+	u32 crc;
+	int ret;
+	u8 *data;
+	size_t size;
 
 	ret = recovery_load_appsblenv(&env_buf, &env_bytes, &desc, &part);
 	if (ret)
@@ -3261,40 +3314,21 @@ static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layou
 	if (ret)
 		goto out;
 
-	if (action == ENV_CHECK_BOOT) {
-		const u8 *data = env_buf + RECOVERY_ENV_CRC_SIZE;
-		size_t size = env_bytes - RECOVERY_ENV_CRC_SIZE;
-		const char *installed = recovery_env_find_value(data, size, "boot_chainloader");
-
-		/* Only an installed profile may match the exact previous command. */
-		if (installed && strcmp(installed, boot_chainloader) &&
-		    snprintf(boot_chainloader, sizeof(boot_chainloader),
-			     "mmc dev 0 0; mmc read 0x44000000 0x%llx 0x2000; bootm 0x44000000",
-			     (unsigned long long)layout->uboot_start) >= sizeof(boot_chainloader)) {
-			ret = -ENOSPC;
-			goto out;
-		}
-		ret = recovery_verify_env_updates(data, size, updates, update_count);
-		goto out;
-	}
+	data = env_buf + RECOVERY_ENV_CRC_SIZE;
+	size = env_bytes - RECOVERY_ENV_CRC_SIZE;
 	if (action == ENV_PREFLIGHT_BOOT) {
-		const char *marker = recovery_env_find_value(
-			env_buf + RECOVERY_ENV_CRC_SIZE, env_bytes - RECOVERY_ENV_CRC_SIZE,
-			RECOVERY_SBE1V1K_LAYOUT_ENV);
+		const char *marker = recovery_env_find_value(data, size, RECOVERY_SBE1V1K_LAYOUT_ENV);
 		const char *source = recovery_sbe1v1k_layout_name(active_sbe1v1k_layout);
 
-		/* Third-party second stages can omit the marker. A proven GPT permits
-		 * a full install, never reuse of an unverified boot chain. */
 		if (marker && (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY ||
-			       strcmp(marker, source))) {
+			       strcmp(marker, source)) &&
+		    !recovery_previous_boot(desc, data, size, marker)) {
 			ret = -EPERM;
 			goto out;
 		}
 	}
 
-	ret = recovery_update_env_data(env_buf + RECOVERY_ENV_CRC_SIZE,
-				       env_bytes - RECOVERY_ENV_CRC_SIZE,
-				       updates, update_count);
+	ret = recovery_boot_env(layout, data, size, action);
 	if (ret || action != ENV_WRITE_BOOT)
 		goto out;
 
@@ -3308,6 +3342,7 @@ static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layou
 		goto out;
 	}
 
+	blkcache_invalidate(desc->uclass_id, desc->devnum);
 	memset(env_buf, 0, env_bytes);
 	if (blk_dread(desc, part.start, part.size, env_buf) != part.size) {
 		printf("Failed to read back updated APPSBLENV from eMMC\n");
@@ -3319,9 +3354,7 @@ static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layou
 	if (ret)
 		goto out;
 
-	ret = recovery_verify_env_updates(env_buf + RECOVERY_ENV_CRC_SIZE,
-					  env_bytes - RECOVERY_ENV_CRC_SIZE,
-					  updates, update_count);
+	ret = recovery_boot_env(layout, data, size, ENV_READBACK);
 	if (ret)
 		goto out;
 
@@ -3374,7 +3407,7 @@ static bool recovery_boot_ready(void)
 	web_update_ready = false;
 	if (install_block[0] || !layout ||
 	    recovery_profile_env(layout, ENV_CHECK_BOOT, NULL, 0) ||
-	    recovery_read_installed_chainloader_fit(&fit, &size))
+	    recovery_read_installed_chainloader_fit(layout, &fit, &size))
 		return false;
 	ret = recovery_validate_chainloader_fit(fit, size);
 	web_update_ready = !ret && recovery_is_web_update(fit);

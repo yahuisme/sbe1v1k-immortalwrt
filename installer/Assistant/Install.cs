@@ -22,7 +22,8 @@ internal static partial class Recovery
 
     internal enum Phase { Check, Prepare, Upload, UploadAndWrite, Repartition, Confirm, AwaitWrite }
     internal sealed class Refused() : Exception("设备拒绝了本次操作，未写入。") { }
-    internal sealed class WriteFailed() : Exception("设备报告固件写入失败，未安排自动重启。") { }
+    internal sealed class WriteFailed(bool boot = false) : Exception(boot
+        ? "设备报告分区表或引导写入失败，未提交固件。" : "设备报告固件写入失败，未安排自动重启。") { }
 
     static bool TransientRead(Exception ex) => ex switch
     {
@@ -142,14 +143,14 @@ internal static partial class Recovery
                     (totals == (0, reserved, 0) || complete && totals == (erase, bytes, progress)) &&
                     Field("in_progress") == 0 && Field("prepared") == 0 && Field("ok") == 0 && Field("reboot") == 0)
                     throw new Refused();
-                // Only the acknowledged final firmware request can report this
-                // outcome, either before erase allocation or with partial progress.
-                if (reboot == 1 && phase == -1 && Field("error") == 1 &&
+                // GPT/boot always sets its own totals before touching storage.
+                // Only firmware commit can fail before allocating an erase plan.
+                if (complete && phase == -1 && Field("error") == 1 &&
                     Field("in_progress") == 0 && Field("prepared") == 0 && Field("ok") == 0 && Field("reboot") == 0 &&
                     done >= lastDone && erased >= 0 && written >= 0 && written <= bytes &&
-                    (totals == (0, reserved, 0) && erased == 0 && written == 0 ||
+                    (!boot && totals == (0, reserved, 0) && erased == 0 && written == 0 ||
                      totals == (erase, bytes, progress) && erased <= erase) && done == erased + written)
-                    throw new WriteFailed();
+                    throw new WriteFailed(boot);
                 if (phase != lastPhase || done > lastDone)
                 {
                     lastPhase = phase;

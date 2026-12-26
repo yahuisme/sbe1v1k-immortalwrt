@@ -290,6 +290,12 @@ public partial class Wizard
             ShowBackup.Visibility != Visibility.Visible || !Cue.Text.Contains("请勿刷写"))
             throw new InvalidOperationException("Unpaired recovery allowed a write");
         BeginSession(false);
+        firmware = sample;
+        Verified(saved with { Device = new(false, false, false, "tail", "env_crc") }, false);
+        if (InstallOptions.Visibility != Visibility.Collapsed || !Cue.Text.Contains("CRC") ||
+            !LogBox.Text.Contains("原厂布局") || !LogBox.Text.Contains(Cue.Text))
+            throw new InvalidOperationException("Missing read-only reason in the log");
+        BeginSession(false);
         Verified(saved, false);
         CheckSteps(4, true);
         if (InstallOptions.Visibility != Visibility.Collapsed || !Equals(Stop.Content, "完成"))
