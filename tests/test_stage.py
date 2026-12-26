@@ -268,6 +268,10 @@ class PublishTests(unittest.TestCase):
         self.assertNotEqual(only.get('IsChecked'), 'True')
         self.assertEqual(''.join(only.itertext()).strip(), '仅备份，不刷入固件')
         self.assertEqual(nodes['Start'].text, '引导并备份')
+        alternate = nodes['ChooseImage']
+        self.assertEqual((alternate.text, alternate.get('Click')), ('选择其他固件…', 'Run'))
+        self.assertEqual(alternate.get('Visibility'), 'Collapsed')
+        self.assertIn(f'**{alternate.text}**', Path(GUIDE).read_text())
         self.assertEqual(nodes['Resume'].get('Visibility'), 'Collapsed')
 
     def test_setup_polish(self):
@@ -405,6 +409,7 @@ class PublishTests(unittest.TestCase):
         pick = run.split('if (!backupOnly)')[1].split('using var cts')[0]
         self.assertIn('Images.AdjacentFirmware(', pick)
         self.assertIn('new OpenFileDialog', pick)
+        self.assertIn('校验后自动引导并备份', pick)
         self.assertIn('if (!resume)', run.split('await Tftp.BootAsync')[0])
         _, nodes = self.wizard_nodes()
         self.assertEqual([e.get('Click') for e in nodes['Session'].iter() if e.tag.endswith('}Button')],
@@ -507,6 +512,9 @@ class PublishTests(unittest.TestCase):
         _, nodes = self.wizard_nodes()
         hint = ''.join(nodes['InstallHint'].itertext()).strip()
         self.assertEqual(hint, '将清空系统和配置。')
+        options = list(nodes['InstallOptions'].iter())
+        order = [options.index(nodes[k]) for k in ('CheckedFile', 'Expanded', 'Impact', 'InstallHint', 'Write')]
+        self.assertEqual(order, sorted(order))
         self.assertIn('勿断电、拔线、重启或退出助手', Path('installer/Assistant/Wizard.Install.cs').read_text())
         self.assertNotRegex(hint, '选择布局|预检固件|上传同一份固件')
         order = ['备份关键分区（推荐）', '256 MiB', '备份所有分区（耗时较长）', '9 GiB', '选择目录',

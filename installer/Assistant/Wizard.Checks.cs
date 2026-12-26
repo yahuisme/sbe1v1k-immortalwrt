@@ -98,6 +98,11 @@ public partial class Wizard
             !Notice.Text.Contains("目录不可用")) throw new InvalidOperationException("Stale backup destination");
         SetFolder(AppContext.BaseDirectory);
         BeginSession(false);
+        ReturnToSetup(valid, "", true, false);
+        if (Notice.Visibility != Visibility.Collapsed || !Start.IsEnabled || !Connected || BackupMode ||
+            Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory)
+            throw new InvalidOperationException("Cancelling the picker should return quietly");
+        BeginSession(false);
         ReturnToSetup(valid with { Label = "Old name" }, "下载失败", true, true);
         CheckSteps(2, true);
         LayoutPage();
@@ -258,8 +263,10 @@ public partial class Wizard
                     attempted != (phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition or
                         Recovery.Phase.Confirm or Recovery.Phase.AwaitWrite) || uploaded != (phase == Recovery.Phase.AwaitWrite))
                     throw new InvalidOperationException("Unsafe install progress");
-                if (phase is Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite && !Status.Text.Contains("正在上传固件"))
+                if (phase is Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite && Status.Text != "正在上传固件")
                     throw new InvalidOperationException("Premature upload acknowledgement");
+                if (phase == Recovery.Phase.AwaitWrite && Status.Text != "正在确认写入结果")
+                    throw new InvalidOperationException("Missing write verification");
                 if (phase == last) break;
             }
             bool unknown = !refused && attempted;

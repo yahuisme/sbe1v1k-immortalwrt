@@ -29,6 +29,13 @@ internal static class InstallChecks
         return result;
     }
 
+    static void SetDirectoryChecksum(byte[] bytes)
+    {
+        bytes.AsSpan(148, 8).Fill((byte)' ');
+        int sum = bytes.Take(512).Sum(b => (int)b);
+        Encoding.ASCII.GetBytes(Convert.ToString(sum, 8).PadLeft(6, '0') + "\0 ", bytes.AsSpan(148, 8));
+    }
+
     internal static byte[] Archive(string layout = Dual, string metadata = Metadata, Action<byte[]>? alter = null, int kernelSize = 512)
     {
         using var data = new MemoryStream();
@@ -49,6 +56,9 @@ internal static class InstallChecks
             Add("root", root);
         }
         byte[] bytes = data.ToArray();
+        // .NET 8 leaves an empty directory's size blank. Match sysupgrade's octal zero.
+        "00000000000\0"u8.CopyTo(bytes.AsSpan(124, 12));
+        SetDirectoryChecksum(bytes);
         alter?.Invoke(bytes);
         return Append(bytes, 1, [.. new byte[8], .. Encoding.UTF8.GetBytes(metadata)]);
     }
@@ -100,6 +110,11 @@ internal static class InstallChecks
             """{"supported_devices":"askey,sbe1v1k"}""", """{"supported_devices":[],"supported_devices":["askey,sbe1v1k"]}""" })
             Reject(() => Images.Inspect(Archive(metadata: bad)), "metadata " + bad);
         // Recompute CRC so the parser itself must reject the damaged tar / files.
+        Reject(() => Images.Inspect(Archive(alter: bytes =>
+        {
+            bytes.AsSpan(124, 12).Clear();
+            SetDirectoryChecksum(bytes);
+        })), "missing directory size with valid checksum");
         check(Images.Inspect(Archive()).Kernel == 512, "one-sector kernel with 40-byte FIT header");
         foreach (int size in new[] { 40, 511 })
             Reject(() => Images.Inspect(Archive(kernelSize: size)), "short kernel member " + size);

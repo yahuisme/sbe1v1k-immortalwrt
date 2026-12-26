@@ -368,7 +368,7 @@ public partial class Wizard : Window
         InstallOptions.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
         if (!backupOnly)
         {
-            CheckedFile.Text = (firmware!.Pin == null ? "手选 · CRC32 通过 · " : "同版 · SHA-256 通过 · ") + imageName;
+            CheckedFile.Text = (firmware!.Pin == null ? "手选 · CRC32 通过\n" : "同版 · SHA-256 通过\n") + imageName;
             KeepBoot.Visibility = saved.Device.Ready ? Visibility.Visible : Visibility.Collapsed;
             Standard.Visibility = saved.CanMainline ? Visibility.Visible : Visibility.Collapsed;
             (saved.Device.Ready ? KeepBoot : saved.Device.Large ? Expanded : Standard).IsChecked = true;
@@ -404,8 +404,8 @@ public partial class Wizard : Window
             Confirmed.IsChecked = false;
             Navigate(Connection);
         }
-        if (retry && atPage) message += " 仍在恢复页且尚未写入时，可点「重新备份」。";
-        Notify(message + "\n" + Restore);
+        if (retry && atPage) message += " 仍在恢复页且未写入时，可点「重新备份」。";
+        if (message.Length != 0) Notify(message + "\n" + Restore);
     }
 
     async void Run(object sender, RoutedEventArgs e)
@@ -440,7 +440,7 @@ public partial class Wizard : Window
                     if (!automatic)
                     {
                         var picker = new OpenFileDialog { Filter = "所有文件|*.*", AddExtension = false,
-                            Title = "选择完整的 SBE1V1K sysupgrade 固件" };
+                            Title = "选择 SBE1V1K sysupgrade 固件（校验后自动引导并备份）" };
                         if (picker.ShowDialog(this) != true) { retry = true; return; }
                         path = picker.FileName;
                     }

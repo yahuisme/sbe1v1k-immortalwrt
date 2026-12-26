@@ -12,7 +12,7 @@ public partial class Wizard
         if (changingAddress || active != null || temporary != null || Adapters.SelectedItem is not Link link ||
             !AdapterLease.CanConfigure(link)) return;
         if (MessageBox.Show(this, $"{link.Label}\n\n确认仅直连已断电的 SBE1V1K，原设置为自动获取 IP，无备用配置。\n" +
-            "电脑 IPv4：172.16.252.252\n子网掩码：255.255.0.0\n\n仅需一次授权。正常退出时尝试恢复自动获取 IP，无需再次授权。",
+            "电脑 IPv4：172.16.252.252\n子网掩码：255.255.0.0\n\n仅需一次授权。正常退出时会尝试恢复自动获取 IP。",
             "临时配置专用网卡", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         changingAddress = true;
         Connection.IsEnabled = false;

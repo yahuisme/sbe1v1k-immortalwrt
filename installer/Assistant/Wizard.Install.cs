@@ -11,8 +11,8 @@ public partial class Wizard
     {
         if (!info.Accepts(large)) return "固件布局声明或容量与目标分区不符，请更换固件。";
         if (info.Layout != Images.Mark.Unspecified) return "";
-        return "固件未声明布局。须向发布者确认支持" +
-            (large ? "大分区及后续升级写入 kernel。" : "默认布局及后续升级写入 0:HLOS。") + "不确定请取消。";
+        string target = large ? "大分区（升级写入 kernel）" : "默认布局（升级写入 0:HLOS）";
+        return $"固件未声明布局。请向发布者确认支持{target}，未确认前请勿写入。";
     }
 
     void UpdateImpact()
@@ -27,7 +27,7 @@ public partial class Wizard
         FirmwareHint.Visibility = warning.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         Impact.Text = keep ? "保留 Web U-Boot、启动设置和分区表。" :
             (large == saved.Device.Large ? "保留分区表。" : "重建分区表，第 27 分区起的数据将丢失。") +
-            $"更新第 {(large ? 27 : 40)} 分区和启动设置。" +
+            $"更新 Web U-Boot（第 {(large ? 27 : 40)} 分区）和启动设置。" +
             (saved.Device.Large && !large ? "不恢复原厂系统和数据。" : "");
     }
 
@@ -37,12 +37,12 @@ public partial class Wizard
         uploaded |= phase == Recovery.Phase.AwaitWrite;
         string text = phase switch
         {
-            Recovery.Phase.Check => "正在复核固件、备份和设备",
+            Recovery.Phase.Check => "正在复核安装条件",
             Recovery.Phase.Repartition => "正在安装 Web U-Boot",
-            Recovery.Phase.Confirm => "正在核对分区和写入权限",
+            Recovery.Phase.Confirm => "正在核对分区与写入权限",
             Recovery.Phase.Prepare => "正在准备接收固件",
-            Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite => "已准备接收，正在上传固件",
-            Recovery.Phase.AwaitWrite => "固件已上传，正在核对写入结果",
+            Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite => "正在上传固件",
+            Recovery.Phase.AwaitWrite => "正在确认写入结果",
             _ => throw new InvalidOperationException()
         };
         Present(Press, text, "勿断电、拔线、重启或退出助手。");
@@ -58,13 +58,13 @@ public partial class Wizard
         bool large = Recovery.TargetLarge(plan, saved.Device);
         if (!package.Info.Accepts(large)) return;
         string warning = Compatibility(package.Info, large);
-        string action = plan == Recovery.Plan.SystemOnly ? "仅重装系统" : "安装 Web U-Boot 并刷入固件";
+        string action = plan == Recovery.Plan.SystemOnly ? "仅重装系统" : "完整安装";
         if (MessageBox.Show(this,
-            $"SBE1V1K · {(large ? "大分区" : "默认布局")}\n{imageName}\n\n{Impact.Text}\n" +
-            "将清空系统和配置。备份不能保证整机还原。\n底层引导已更换或不明时，请取消。\n\n" +
-            (package.Pin == null ? "未验证来源，请核对发布者提供的 SHA-256。\n" : "") +
+            $"SBE1V1K · {(large ? "大分区" : "默认布局")}\n{imageName}\n\n" +
+            $"{InstallHint.Text}备份不能保证整机还原。\n{Impact.Text}\n\n" +
+            (package.Pin == null ? "来源未验证，请核对发布者提供的 SHA-256。\n" : "") +
             (warning.Length == 0 ? "" : warning + "\n") +
-            $"确认{action}？", "确认写入", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+            $"底层引导已更换或不明时，请选「否」。\n\n确认{action}？", "确认写入", MessageBoxButton.YesNo, MessageBoxImage.Warning,
             MessageBoxResult.No) != MessageBoxResult.Yes) return;
         await RunInstall(() => Task.Run(() => Recovery.Install(link, saved, package, plan, ReportInstall)));
     }
@@ -88,10 +88,10 @@ public partial class Wizard
             bool refused = ex is Recovery.Refused;
             if (refused) attempted = uploaded = false;
             Present("M48,25 V54 M48,68 V70", attempted ? "写入结果未确认" : refused ? "设备已拒绝，未写入" : "尚未发起写入",
-                (attempted ? "请保持供电和连接，勿改网、重启或重复提交。"
-                           : "可退出助手，核对网卡设置、设备和固件。") +
-                (uploaded ? "\n仅在固件上传后亲眼看到设备自动重启，才可退出核对版本。" : "") +
-                "\n详情请查看下方「运行记录」。");
+                (attempted ? "保持供电和连接，勿改网、重启或重复提交。"
+                           : "可退出助手。请核对网卡、设备、备份和固件。") +
+                (uploaded ? "\n固件上传后，亲眼看到设备自动重启才可退出核对版本。" : "") +
+                "\n详见「运行记录」。");
             Symbol.Stroke = System.Windows.Media.Brushes.Firebrick;
             Halo.Fill = System.Windows.Media.Brushes.MistyRose;
             Stop.Content = attempted ? "退出说明" : "退出助手";
@@ -117,14 +117,14 @@ public partial class Wizard
         if (!uploaded)
         {
             // No upload acknowledgement: leave the adapter untouched even on exit.
-            if (MessageBox.Show(this, "未确认固件上传完成。建议保留窗口和运行记录。退出后不会恢复网卡。\n请保持供电和连接，勿重启或重复提交。仍要退出？",
+            if (MessageBox.Show(this, "未确认上传完成。请保留窗口和运行记录。\n保持供电和连接，勿重启或重复提交。\n\n退出后不会恢复网卡。仍要退出？",
                 "保留现场", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
             leaveNetwork = true;
             return true;
         }
         return MessageBox.Show(this,
             (completed ? "设备已报告写入完成。" : "写入结果未确认，退出不代表成功。") +
-            "\n固件上传后，是否已亲眼看到设备自动重启？\n未看到自动重启请选「否」继续等待。确认后退出，助手会尝试恢复临时设置的网卡。",
+            "\n固件上传后，是否已亲眼看到设备自动重启？\n未看到请选「否」继续等待。\n选「是」退出，助手会尝试恢复临时配置的网卡。",
             "确认自动重启", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 }
