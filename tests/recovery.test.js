@@ -535,6 +535,16 @@ async function checkPreparation() {
     p.posts[1].emit('load'); await flush();
     assert.equal(p.posts[2].body, snapshot);
   }
+  // A device can become backup-only while reconciling a lost prepare response.
+  const stopped = await begin();
+  Object.assign(stopped.info, {install_block: 'env_crc', firmware_locked: 1, boot_ready: 0});
+  stopped.posts[0].emit('error'); await flush();
+  await stopped.timers[1000]();
+  assert.equal(stopped.context.activeView, 'backup');
+  assert.ok(stopped.nav[0].disabled && stopped.nav[1].disabled && !stopped.nav[2].disabled);
+  assert.equal(stopped.visible('partition-select').disabled, false);
+  assert.equal(stopped.context.selectedFile, null);
+  assert.equal(stopped.posts.length, 1);
   const idle = await begin(), online = idle.context.fetch;
   // Phase zero alone also covers a queued prepare. Storage must be available.
   idle.context.fetch = async url => url === '/partitions' ? {ok: false, status: 409} : online(url);

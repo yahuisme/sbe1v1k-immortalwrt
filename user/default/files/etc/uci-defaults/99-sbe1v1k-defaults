@@ -10,7 +10,7 @@ fi
 # Retry prepared deltas, never regenerate defaults against a later configuration.
 RETRY=/etc/.sbe1v1k-defaults-retry
 ORIGIN=/etc/.sbe1v1k-defaults-origin
-SCOPE='system network dhcp luci firewall wireless'
+SCOPE='system network dhcp luci firewall'
 retire_defaults() {
     # Persist the commits and script removal before dropping the retry guard.
     sync && rm -f /etc/uci-defaults/99-sbe1v1k-defaults && sync && rm -rf "$RETRY" "$ORIGIN"
@@ -97,29 +97,8 @@ else
     sync && : > "$ORIGIN/ready" && sync || exit 1
 fi
 
-# Only initialize Wi-Fi with an unambiguous, complete first-boot inventory.
-read_wireless() {
-    WIRELESS="$(uci -q -X show wireless)" || return 1
-    RADIO_2G=""
-    RADIO_5G=""
-    RADIO_6G=""
-    DEVICES="$(printf '%s\n' "$WIRELESS" | \
-        sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p')" || return 1
-    for DEV in $DEVICES; do
-        BAND="$(uci -q get wireless.${DEV}.band)" || return 1
-        case "$BAND" in
-            2g) [ -z "$RADIO_2G" ] || return 1; RADIO_2G="$DEV" ;;
-            5g) [ -z "$RADIO_5G" ] || return 1; RADIO_5G="$DEV" ;;
-            6g) [ -z "$RADIO_6G" ] || return 1; RADIO_6G="$DEV" ;;
-            *) return 1 ;;
-        esac
-    done
-    [ -n "$RADIO_2G" ] && [ -n "$RADIO_5G" ] && [ -n "$RADIO_6G" ] || return 1
-    # Stable section IDs avoid anonymous wifi-iface index shifts during deletion.
-    IFACES="$(printf '%s\n' "$WIRELESS" | \
-        sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p')" || return 1
-}
-
+# Wireless is initialized by wifi-scripts on hardware discovery, which
+# may happen after this script has retired. Do not rewrite its sections.
 # Boot commits even when a defaults script fails. Keep our deltas private until
 # every required operation succeeds; -P still reads earlier defaults' deltas.
 WORK="$(mktemp -d /tmp/sbe1v1k-defaults.XXXXXX)" || exit 1
@@ -135,7 +114,7 @@ cleanup() {
     if [ -d "$WORK/previous" ] && [ ! -e "$NEXT" ] && [ -d /tmp/.uci ]; then
         STATUS=0
         set --
-        for PACKAGE in $PACKAGES; do
+        for PACKAGE in $SCOPE; do
             [ -f "$RETRY/$PACKAGE.sha256" ] || continue
             if uci commit "$PACKAGE"; then
                 set -- "$@" "$RETRY/$PACKAGE.sha256"
@@ -168,7 +147,6 @@ trap 'exit 1' HUP INT TERM
 STAGE="$WORK/delta"
 mkdir "$STAGE" || exit 1
 wuci() { uci -P "$STAGE" "$@" || exit 1; }
-PACKAGES='system network dhcp luci firewall'
 
 wuci -q set system.@system[0].zonename='Asia/Hong_Kong'
 wuci -q set system.@system[0].timezone='HKT-8'
@@ -185,46 +163,6 @@ wuci -q set luci.main.mediaurlbase='/luci-static/aurora'
 wuci -q set firewall.@defaults[0].flow_offloading='1'
 wuci -q set firewall.@defaults[0].flow_offloading_hw='1'
 
-set_radio() {
-    local radio="wireless.$1"
-    wuci -q set "$radio.disabled=$5"
-    wuci -q set "$radio.country=US"
-    wuci -q set "$radio.channel=$2"
-    wuci -q set "$radio.htmode=$3"
-    wuci -q set "$radio.txpower=$4"
-}
-
-set_ap() {
-    local iface="wireless.$1"
-    wuci set "$iface=wifi-iface"
-    wuci set "$iface.device=$2"
-    wuci set "$iface.mode=ap"
-    wuci set "$iface.network=lan"
-    wuci set "$iface.ssid=$3"
-    wuci set "$iface.encryption=$4"
-    wuci set "$iface.key=12345678"
-}
-
-if read_wireless; then
-    PACKAGES="$PACKAGES wireless"
-    # Radio, channel, mode, dBm, disabled. Leave 6 GHz off until enabled in LuCI.
-    set_radio "$RADIO_2G" 1 EHT20 23 0
-    set_radio "$RADIO_5G" 36 EHT160 25 0
-    set_radio "$RADIO_6G" 37 EHT320 25 1
-
-    for IFACE in $IFACES; do
-        wuci -q delete "wireless.$IFACE"
-    done
-    set_ap wifinet2g "$RADIO_2G" SBE1V1K psk2+ccmp
-    set_ap wifinet5g "$RADIO_5G" SBE1V1K psk2+ccmp
-    set_ap wifinet6g "$RADIO_6G" SBE1V1K-6G sae+ccmp
-else
-    # Publish the non-wireless presets and let boot retire this script. A later
-    # radio recovery cannot tell native defaults from operator-edited Wi-Fi.
-    echo 'SBE1V1K defaults: skipping Wi-Fi defaults (radio inventory incomplete or unreadable); configure Wi-Fi manually.' >&2
-fi
-
-
 # Prepare a complete replacement of boot's delta directory, including earlier
 # defaults. Publish it with renames only after all fallible writes/copies pass.
 # Boot runs these scripts sequentially; no long-lived service is needed.
@@ -235,7 +173,7 @@ for FILE in "$STAGE"/*; do
 done
 PENDING="$(mktemp -d /etc/.sbe1v1k-defaults.XXXXXX)" || exit 1
 mkdir "$PENDING/delta" || exit 1
-for PACKAGE in $PACKAGES; do
+for PACKAGE in $SCOPE; do
     [ -s "$NEXT/$PACKAGE" ] || continue
     # Reuse this boot's snapshot. On retry, earlier deltas may now be committed.
     if [ "$FRESH_ORIGIN" = 1 ]; then

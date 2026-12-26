@@ -781,22 +781,25 @@ function configureActiveLayout(data){
   profiles.firmware.target=firmwareLocked?"已锁定":large?"kernel + rootfs":"0:HLOS + rootfs";
   profiles.firmware.limit=firmwareLocked?"不可用":formatBytes(firmwareMax);
   profiles.uboot.target=firmwareLocked||!updateReady?"已锁定":large?"P27 · chainloader":"P40 · rsvd_2";
-  if(!busy&&data){
-    backupOnly=!!block;
-    for(var i=0;i<navButtons.length;i++)
-      navButtons[i].disabled=backupOnly&&navButtons[i].getAttribute("data-view")!=="backup";
-    if(backupOnly&&activeView!=="backup"){
-      clearSelection();
-      uploadButton.disabled=true;
-      return setView("backup");
-    }
-  }
+  // Remember new restrictions even while a lost prepare receipt is being checked.
+  if(data)backupOnly=!!block;
+  if(!busy&&data&&restoreNavigation())return;
   if(activeView==="backup")updateBackupSelection();
   else{
     document.getElementById("target-value").textContent=profiles[activeView].target;
     document.getElementById("limit-value").textContent=profiles[activeView].limit;
     validateFile();
   }
+}
+
+function restoreNavigation(){
+  for(var i=0;i<navButtons.length;i++)
+    navButtons[i].disabled=backupOnly&&navButtons[i].getAttribute("data-view")!=="backup";
+  if(!backupOnly||activeView==="backup")return false;
+  clearSelection();
+  uploadButton.disabled=true;
+  setView("backup");
+  return true;
 }
 
 function clearSelection(){
@@ -1183,7 +1186,7 @@ async function pollPreparation(data,epoch){
   stopPolling();
   pollOutcome=-2;
   busy=false;
-  for(var i=0;i<navButtons.length;i++)navButtons[i].disabled=false;
+  if(restoreNavigation())return;
   setView("firmware");
   if(canUpload())setState("已停止","idle","固件未上传，设备未写入。请核对文件后手动重试。");
 }

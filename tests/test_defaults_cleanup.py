@@ -113,7 +113,7 @@ case "$FAULT:$op:$key" in
   trap '' XFSZ
   ulimit -f 1 || exit 90
   exec /sbin/uci-real commit network;;
- show:show:wireless|read:get:wireless.radio5.band|ipaddr:add_list:network.lan.ipaddr=*|ssid:set:wireless.wifinet2g.ssid=*) return 1;;
+ ipaddr:add_list:network.lan.ipaddr=*|offload:set:firewall.@defaults\\[0\\].flow_offloading_hw=*) return 1;;
  unsynced-commit:commit:system)
   /sbin/uci-real commit system || return $?
   : > /commit-armed
@@ -131,16 +131,12 @@ run_uci "$@" || exit $?
 exec /sbin/uci-real "$@"
 ''')
             (root / 'sbin/uci').chmod(0o755)
-            for command in ('cp', 'cat', 'mv', 'sed'):
+            for command in ('cp', 'cat', 'mv'):
                 target = root / 'bin' / command
                 target.unlink()
                 target.write_text('#!/bin/sh\n' + {
                     'cp': '[ "$FAULT" != copy ] || exit 1\n',
                     'cat': '[ "$FAULT" != append ] || exit 1\n',
-                    'sed': '''case "$FAULT:$*" in
- ifaces:*wifi-iface*) echo "$FAULT" >> /fault-events; exit 1;;
-esac
-''',
                     'mv': RECORD_JOURNAL_RENAME + '''case "$FAULT:$1" in
  signal-before-publish-*:*/next)
   echo "$FAULT" >> /fault-events
@@ -218,14 +214,13 @@ esac
             wireless_before = (root / 'etc/config/wireless').read_bytes()
             (root / 'calls').write_text('')
             result = sh('. /boot-caller')
+            self.assertEqual((root / 'etc/config/wireless').read_bytes(), wireless_before)
             if not fault and not marker:
                 self.assertEqual((root / 'journal-order').read_text().splitlines()[:len(JOURNAL_ORDER)],
                                  JOURNAL_ORDER)
             fault_events = (root / 'fault-events').read_text().splitlines() if (root / 'fault-events').exists() else []
             if fault.startswith(('signal-before-publish-', 'signal-after-publish-')) or fault == 'nonzero-after-publish':
                 self.assertEqual(fault_events, [fault], 'the actual rename boundary must be reached')
-            if fault == 'ifaces':
-                self.assertEqual(fault_events, [fault], 'the iface inventory boundary must be reached')
             calls = (root / 'calls').read_text().splitlines()
             after = sh('uci export').stdout
             retained = script.exists()
@@ -253,12 +248,11 @@ esac
                 shutil.rmtree(root / 'tmp/.uci')
                 (root / 'tmp/.uci').mkdir()
                 if early_reboot == 'committed':
-                    iface = 'operator' if fault else 'wifinet2g'
-                    edit = sh(f"uci set network.lan.ipaddr='192.0.2.9' && uci commit network && "
-                              f"uci set wireless.{iface}.ssid='operator-after-boot' && uci commit wireless")
+                    edit = sh("uci set network.lan.ipaddr='192.0.2.9' && uci commit network && "
+                              "uci set wireless.operator.ssid='operator-after-boot' && uci commit wireless")
                     self.assertEqual(edit.returncode, 0, edit.stderr)
                 if early_reboot == 'live':
-                    edit = sh("uci set wireless.operator.ssid='operator-after-boot'")
+                    edit = sh("uci set system.main.hostname='operator-after-boot'")
                     self.assertEqual(edit.returncode, 0, edit.stderr)
                     self.assertIn('operator-after-boot', sh('uci changes').stdout)
                 saved = sh('uci export').stdout
@@ -267,7 +261,7 @@ esac
                 current = sh('uci export').stdout
                 if early_reboot == 'unchanged':
                     self.assertIn("list ipaddr '192.168.6.1/24'", current)
-                    self.assertIn("option ssid 'SBE1V1K'", current)
+                    self.assertIn("option ssid 'private'", current)
                     self.assertIn("option description 'earlier-default'", current)
                 elif early_reboot == 'incomplete':
                     self.assertEqual(current, saved)
@@ -293,7 +287,7 @@ esac
             if fault in ('commit-network', 'unsynced-commit', 'short-write'):
                 self.assertTrue(retained, calls)
                 self.assertIn('commit network', calls)
-                self.assertIn('commit wireless', calls, 'later commits must still be attempted')
+                self.assertIn('commit firewall', calls, 'later commits must still be attempted')
                 self.assertEqual(sorted(p.name for p in (root / 'etc/.sbe1v1k-defaults-retry').glob('*.sha256')),
                                  ['network.sha256'])
                 self.assertIn('network', result.stderr)
@@ -301,7 +295,7 @@ esac
                 self.assertIn("option hostname 'SBE1V1K'", (root / 'etc/config/system').read_text())
                 shutil.rmtree(root / 'tmp/.uci')
                 (root / 'tmp/.uci').mkdir()
-                self.assertEqual(sh("uci set wireless.wifinet2g.key='operator-password' && uci commit wireless && "
+                self.assertEqual(sh("uci set wireless.operator.key='operator-password' && uci commit wireless && "
                                     "uci set system.main.hostname='operator-hostname' && uci commit system").returncode, 0)
                 env['FAULT'] = ''
                 preserved = ['system', 'wireless']
@@ -344,8 +338,6 @@ esac
                                  retry + ['commit'] * (2 if interrupt_retirement else 1))
                 self.assertFalse((root / 'etc/.sbe1v1k-defaults-retry').exists())
                 self.assertFalse(script.exists())
-            if restore_radios or extra_band or fault == 'ifaces':
-                self.assertEqual((root / 'etc/config/wireless').read_bytes(), wireless_before)
             if operator_reboot:
                 wifi = (" && uci set wireless.operator.ssid='operator-after-boot'"
                         if restore_radios else '')
@@ -406,7 +398,7 @@ esac
             return result, before, after, calls, retained, pending
 
     def test_failed_required_write_is_not_committed_by_boot(self):
-        for fault in ('ipaddr', 'ssid', 'copy', 'append', 'publish', 'publish-missing-source'):
+        for fault in ('ipaddr', 'offload', 'copy', 'append', 'publish', 'publish-missing-source'):
             with self.subTest(fault=fault):
                 result, before, after, calls, retained, pending = self.run_boot(fault=fault)
                 if fault == 'publish-missing-source':
@@ -513,7 +505,7 @@ esac
         _, _, _, calls, retained, _ = self.run_boot()
         self.assertFalse(retained)
         writes = [c for c in calls if any(f' {op} ' in f' {c} ' for op in ('set', 'delete', 'add_list'))]
-        self.assertGreater(len(writes), 40)
+        self.assertEqual(len(writes), 12)
         for index in range(1, len(writes) + 1):
             with self.subTest(index=index, command=writes[index - 1]):
                 result, before, after, actual, retained, pending = self.run_boot(fault=f'write-{index}')
@@ -522,27 +514,12 @@ esac
                 self.assertEqual(pending, '')
                 self.assertEqual(sum(any(f' {op} ' in f' {c} ' for op in ('set', 'delete', 'add_list')) for c in actual), index)
 
-    def test_anonymous_interfaces_are_all_replaced(self):
-        result, _, after, calls, retained, _ = self.run_boot(anonymous=True)
-        self.assertFalse(retained, (result.stderr, calls))
-        self.assertNotIn('anonymous-', after)
-        self.assertEqual(after.count('config wifi-iface'), 3)
-
-    def test_device_name_and_ssids_by_band(self):
-        # Do not rely on the driver's radio enumeration order.
-        result, _, after, _, retained, pending = self.run_boot(bands=('6g', '2g', '5g'))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(retained or pending)
-        self.assertEqual([line.strip() for line in after.splitlines() if line.strip().startswith('option hostname ')],
-                         ["option hostname 'SBE1V1K'"])
-        ifaces = after.split('config wifi-iface ')[1:]
-        self.assertEqual(len(ifaces), 3)
-        for band, ssid in [('2', 'SBE1V1K'), ('5', 'SBE1V1K'), ('6', 'SBE1V1K-6G')]:
-            with self.subTest(band=band):
-                matches = [section.split('\nconfig ', 1)[0] for section in ifaces
-                           if f"option device 'radio{band}'" in section.split('\nconfig ', 1)[0]]
-                self.assertEqual(len(matches), 1)
-                self.assertTrue(f"option ssid '{ssid}'" in matches[0])
+    def test_main_never_rewrites_existing_wireless(self):
+        result, _, after, calls, retained, pending = self.run_boot(anonymous=True)
+        self.assertFalse(retained or pending, (result.stderr, calls))
+        self.assertIn("option ssid 'private'", after)
+        self.assertIn("option ssid 'anonymous-b'", after)
+        self.assertIn("list ipaddr '192.168.6.1/24'", after)
 
     def test_reapplying_complete_defaults_is_idempotent(self):
         self.run_boot(reapply=True)
@@ -553,10 +530,9 @@ esac
         self.assertFalse(retained, (result.stderr, calls))
         for expected in ("option hostname 'SBE1V1K'", "list ipaddr '192.168.6.1/24'",
                          "option description 'earlier-default'", "option flow_offloading_hw '1'",
-                         "option txpower '23'", "option txpower '25'", "option ssid 'SBE1V1K-6G'",
-                         "option encryption 'sae+ccmp'", "option htmode 'EHT320'"):
+                         "option ssid 'private'"):
             self.assertIn(expected, after)
-        self.assertNotIn("config wifi-iface 'operator'", after)
+        self.assertIn("config wifi-iface 'operator'", after)
         self.assertEqual(pending, '')
         for marker in ('sysupgrade.tgz', 'tmp/sysupgrade.tar'):
             with self.subTest(marker=marker):
@@ -565,18 +541,16 @@ esac
                 self.assertFalse(retained)
                 self.assertEqual(calls, ['commit'])
 
-    def test_incomplete_or_unreadable_radios_apply_only_nonwireless_defaults(self):
+    def test_wireless_discovery_is_independent_of_boot(self):
         def check(**options):
             result, _, after, calls, retained, pending = self.run_boot(**options)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(retained, (result.stderr, calls))
-            self.assertIn('skipping Wi-Fi defaults', result.stderr)
+            self.assertFalse(any('wireless' in c for c in calls), calls)
             for expected in ("option hostname 'SBE1V1K'", "list ipaddr '192.168.6.1/24'",
                              "option ra 'server'", "option lang 'zh-cn'",
                              "option flow_offloading_hw '1'", "option ssid 'private'"):
                 self.assertIn(expected, after)
-            self.assertFalse(any(f' {op} wireless.' in f' {c}' for c in calls
-                                 for op in ('set', 'delete', 'add_list')), calls)
             self.assertEqual(pending, '')
 
         for enabled in itertools.product((False, True), repeat=3):
@@ -585,23 +559,10 @@ esac
             bands = tuple(b for b, present in zip(('2g', '5g', '6g'), enabled) if present)
             with self.subTest(bands=bands):
                 check(bands=bands, operator_reboot=True, restore_radios=True)
-        for fault in ('show', 'read'):
-            with self.subTest(fault=fault):
-                check(fault=fault, operator_reboot=True, restore_radios=True)
+        check()
         for extra_band in ('5g', 'unknown'):
             with self.subTest(extra_band=extra_band):
                 check(extra_band=extra_band)
-
-    def test_iface_inventory_failure_leaves_wireless_defaults_untouched(self):
-        result, _, after, calls, retained, pending = self.run_boot(fault='ifaces', anonymous=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('skipping Wi-Fi defaults', result.stderr)
-        self.assertFalse(retained, calls)
-        self.assertIn("list ipaddr '192.168.6.1/24'", after)
-        self.assertIn("option ssid 'private'", after)
-        self.assertFalse(any(f' {op} wireless.' in f' {call}' for call in calls
-                             for op in ('set', 'delete', 'add_list')), calls)
-        self.assertEqual(pending, '')
 
 
 if __name__ == '__main__':

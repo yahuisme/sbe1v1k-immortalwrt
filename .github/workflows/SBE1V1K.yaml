@@ -151,6 +151,7 @@ jobs:
           cp $DK_PROFILE/config.diff .config
           echo "CONFIG_CCACHE_DIR=\"/ghcache\"" >> .config
           cp -r "$DK_PROFILE/files/" .
+          git -C feeds/luci apply /cache-scripts/luci-channel-analysis.patch
           bash /cache-scripts/packages.sh "$DK_OPENWRT"
           cp .custom-revisions.tsv /build-record/custom-revisions.tsv
           python3 /cache-scripts/drivers.py "$DK_USER/sbe1v1k-patches"

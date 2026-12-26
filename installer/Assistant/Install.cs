@@ -115,6 +115,7 @@ internal static partial class Recovery
             const int idleMinutes = 4;
             int lastDone = -1, lastPhase = -1;
             bool canRefuse = expected != 0 && !bootInstalled;
+            bool planSeen = false;
             // API 4: boot writes the paired FIT and APPSBLENV; firmware counts the whole upload.
             bool complete = expected == 3;
             bool boot = complete && reboot == 0;
@@ -129,7 +130,8 @@ internal static partial class Recovery
                 using var status = JsonDocument.Parse(await InstallRead(ct => Read(client, "/status", ct, install: true), wait.Token));
                 RequireUniqueFields(status.RootElement);
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
-                if (status.RootElement.GetProperty("update_sha256").GetString() != "")
+                if (status.RootElement.GetProperty("update_sha256").GetString() != "" ||
+                    status.RootElement.GetProperty("update_id").GetString() != "")
                     throw new InvalidDataException("检测到网页更新状态，停止助手操作。");
                 int phase = Field("phase");
                 int done = Field("done");
@@ -140,7 +142,7 @@ internal static partial class Recovery
                 if (phase == 1 || done != 0 || erased != 0 || written != 0)
                     canRefuse = false;
                 if (canRefuse && phase == -2 && Field("error") == 1 &&
-                    (totals == (0, reserved, 0) || complete && totals == (erase, bytes, progress)) &&
+                    (!planSeen && totals == (0, reserved, 0) || complete && totals == (erase, bytes, progress)) &&
                     Field("in_progress") == 0 && Field("prepared") == 0 && Field("ok") == 0 && Field("reboot") == 0)
                     throw new Refused();
                 // GPT/boot always sets its own totals before touching storage.
@@ -148,22 +150,38 @@ internal static partial class Recovery
                 if (complete && phase == -1 && Field("error") == 1 &&
                     Field("in_progress") == 0 && Field("prepared") == 0 && Field("ok") == 0 && Field("reboot") == 0 &&
                     done >= lastDone && erased >= 0 && written >= 0 && written <= bytes &&
-                    (!boot && totals == (0, reserved, 0) && erased == 0 && written == 0 ||
-                     totals == (erase, bytes, progress) && erased <= erase) && done == erased + written)
+                    (!boot && totals == (0, reserved, 0) && !planSeen && erased == 0 && written == 0 ||
+                     totals == (erase, bytes, progress) && erased <= erase && (written == 0 || erased == erase)) &&
+                    done == erased + written)
                     throw new WriteFailed(boot);
-                if (phase != lastPhase || done > lastDone)
-                {
-                    lastPhase = phase;
-                    lastDone = Math.Max(lastDone, done);
-                    wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));
-                }
                 if (Field("error") != 0 || phase < 0) throw new InvalidDataException("设备报告操作失败。");
                 if (phase == expected && Field("in_progress") == 0 && Field("reboot") == reboot &&
                     Field("prepared") == (expected == 4 ? 1 : 0) && Field("ok") == (complete ? 1 : 0) &&
                     totals == (erase, bytes, progress) && erased == erase &&
                     written == (complete ? bytes : 0) && done == progress) return;
-                if (expected == 0 || phase is not (0 or 1 or 2) || Field("reboot") != 0 || Field("ok") != 0)
+                // Only prepare and repartition have a delayed start. Phase 2 also
+                // covers RAM validation, before the firmware erase plan exists.
+                bool pending = phase == 0 && (expected == 4 || boot) && lastPhase <= 0 &&
+                    totals == (0, 0, 0) && erased == 0 && written == 0;
+                bool validating = phase == 2 && (expected == 5 || reboot == 1) && !planSeen &&
+                    totals == (0, reserved, 0) && erased == 0 && written == 0;
+                // Only the boot plan is served in phase 2 before erasing.
+                // After erase, the first phase 2 reply already counts a write.
+                bool writing = complete && totals == (erase, bytes, progress) &&
+                    (phase == 1 && erased >= 0 && erased <= erase && written == 0 ||
+                     phase == 2 && boot && lastPhase != 1 && erased == 0 && written == 0 ||
+                     phase == 2 && erased == erase && written > 0 && written <= bytes);
+                if ((boot && bootInstalled) || !(pending || validating || writing) ||
+                    done != erased + written || done < lastDone || Field("in_progress") != (phase == 0 ? 0 : 1) ||
+                    Field("prepared") != 0 || Field("reboot") != 0 || Field("ok") != 0)
                     throw new InvalidDataException("设备状态与本次操作不匹配。");
+                planSeen |= writing;
+                if (phase != lastPhase || done > lastDone)
+                {
+                    lastPhase = phase;
+                    lastDone = done;
+                    wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));
+                }
                 await Task.Delay(350, wait.Token);
             }
         }

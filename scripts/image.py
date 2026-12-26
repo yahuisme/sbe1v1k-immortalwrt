@@ -172,6 +172,10 @@ def collect(output):
         platform = Path('target/linux/qualcommbe/ipq95xx/base-files/lib/upgrade/platform.sh')
         if (root / 'lib/upgrade/platform.sh').read_bytes() != platform.read_bytes():
             raise ValueError('Incorrect SBE1V1K upgrade routing')
+        wifi = Path('package/network/config/wifi-scripts/files')
+        for rel in ('sbin/wifi', 'lib/wifi/mac80211.uc'):
+            if (root / rel).read_bytes() != (wifi / rel).read_bytes():
+                raise ValueError(f'Incorrect SBE1V1K wireless defaults: {rel}')
         source = Path('.external-packages/provenance.json')
         installed = external_packages.verify_root(root, source)
         check_packages(installed)

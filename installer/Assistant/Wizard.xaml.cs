@@ -390,6 +390,12 @@ public partial class Wizard : Window
     // Directory.Move has committed. A stop/close racing the worker cannot undo that result.
     Task Published(Link link, Recovery.Backup saved, bool backupOnly)
     {
+        // Stop still cancels the installation even if the backup is already safe.
+        if (active?.IsCancellationRequested == true)
+        {
+            firmware = null;
+            backupOnly = true;
+        }
         closeAfterStop = false;
         Stop.IsEnabled = true;
         current = link;

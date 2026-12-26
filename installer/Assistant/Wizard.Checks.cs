@@ -300,6 +300,21 @@ public partial class Wizard
         CheckSteps(4, true);
         if (InstallOptions.Visibility != Visibility.Collapsed || !Equals(Stop.Content, "完成"))
             throw new InvalidOperationException("No firmware but write available");
+        // Stop may reach the dispatcher after Directory.Move but before Published.
+        BeginSession(false);
+        firmware = sample;
+        using (var stop = active = new CancellationTokenSource())
+        {
+            if (!RequestStop() || !stop.IsCancellationRequested) throw new InvalidOperationException("Stop missed backup");
+            var hold = Published(valid, saved, false);
+            CheckSteps(4, true);
+            if (hold.IsCompleted || backup != saved || firmware != null || InstallOptions.Visibility != Visibility.Collapsed ||
+                ShowBackup.Visibility != Visibility.Visible || Stop.Visibility != Visibility.Visible || !Stop.IsEnabled ||
+                !Equals(Stop.Content, "完成") || !RequestStop() || !hold.IsCompletedSuccessfully)
+                throw new InvalidOperationException("Stopped installation must keep only the published backup");
+        }
+        active = null;
+        done = null;
         BeginSession(false);
         firmware = sample with { Pin = new string('a', 64), Info = sample.Info with { Layout = Images.Mark.Dual } };
         imageName = BootPins.FirmwareName;

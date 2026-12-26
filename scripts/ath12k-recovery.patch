@@ -1,6 +1,9 @@
-Subject: [PATCH] wifi-scripts: recover the failed ath12k radio by section
+Subject: [PATCH] wifi-scripts: initialize SBE1V1K Wi-Fi and recover failed radios
 
-Adapted from Yoonsik Park, OpenWrt #27684, commit
+Apply the board presets when the complete shared PHY first appears.
+Keep existing wireless configurations intact.
+
+Hotplug recovery adapted from Yoonsik Park, OpenWrt #27684, commit
 09460481f0a155b5241d2afdc9dc61905e5f8312. Require a successful
 PHY lookup and a non-empty hotplug name before requesting recovery.
 
@@ -11,10 +14,58 @@ PHY lookup and a non-empty hotplug name before requesting recovery.
  PKG_NAME:=wifi-scripts
  PKG_VERSION:=1.0
 -PKG_RELEASE:=7
-+PKG_RELEASE:=8
++PKG_RELEASE:=9
  PKG_LICENSE:=GPL-2.0
  
  PKG_MAINTAINER:=Felix Fietkau <nbd@nbd.name>
+@@ -20,7 +20,7 @@
+ define Package/wifi-scripts
+   SECTION:=utils
+   CATEGORY:=Base system
+-  DEPENDS:=+netifd +ucode +ucode-mod-nl80211 +ucode-mod-rtnl +ucode-mod-ubus +ucode-mod-uci +ucode-mod-digest
++  DEPENDS:=+flock +netifd +ucode +ucode-mod-nl80211 +ucode-mod-rtnl +ucode-mod-ubus +ucode-mod-uci +ucode-mod-digest
+   TITLE:=Wi-Fi configuration scripts
+   PKGARCH:=all
+ endef
+--- a/package/network/config/wifi-scripts/files/sbin/wifi
++++ b/package/network/config/wifi-scripts/files/sbin/wifi
+@@ -61,10 +61,33 @@
+ 	exit 1
+ }
+ 
++# Keep detection and first provisioning serial across boot and hotplug.
++# Boot replaces /tmp/.uci, so never put generated wireless deltas there.
++wifi_seed() (
++	flock -x 9 || exit 1
++	ucode /usr/share/hostap/wifi-detect.uc || exit 1
++	umask 077
++	[ -f /etc/config/wireless ] || touch /etc/config/wireless || exit 1
++	[ ! -s /etc/config/wireless ] && [ ! -s /tmp/.uci/wireless ] || exit 0
++	stage=$(mktemp -d /tmp/wifi-defaults.XXXXXX) || exit 1
++	trap 'rm -rf "$stage"' EXIT
++	ucode /lib/wifi/mac80211.uc > "$stage/batch" || exit 1
++	[ -s "$stage/batch" ] || exit 0
++	uci -t "$stage" -q batch < "$stage/batch" || exit 1
++	# Reject partial batches before committing; empty optional fields vanish.
++	sed -e '/^$/d' -e "/=''$/d" -e 's/^set //' "$stage/batch" > "$stage/expected" || exit 1
++	uci -t "$stage" -q show wireless > "$stage/actual" || exit 1
++	cmp -s "$stage/expected" "$stage/actual" || exit 1
++	[ ! -s /etc/config/wireless ] && [ ! -s /tmp/.uci/wireless ] || exit 0
++	uci -t "$stage" commit wireless || exit 1
++	[ -s /etc/config/wireless ] || exit 1
++	# retry only sees devices netifd already knows about. Before netifd
++	# starts, its normal first load will pick up the committed file.
++	ubus call network reload || :
++)
++
+ wifi_config() {
+-	ucode /usr/share/hostap/wifi-detect.uc
+-	[ ! -f /etc/config/wireless ] && touch /etc/config/wireless
+-	ucode /lib/wifi/mac80211.uc | uci -q batch
++	wifi_seed 9>/var/lock/sbe1v1k-wifi.lock || return 1
+ 
+ 	for driver in $DRIVERS; do (
+ 		if eval "type detect_$driver" 2>/dev/null >/dev/null; then
 --- a/package/network/config/wifi-scripts/files/etc/hotplug.d/ieee80211/11-ath12k-trigger
 +++ b/package/network/config/wifi-scripts/files/etc/hotplug.d/ieee80211/11-ath12k-trigger
 @@ -9,7 +9,7 @@
@@ -44,3 +95,87 @@ PHY lookup and a non-empty hotplug name before requesting recovery.
  	fi
  
  	json_select ..
+--- a/package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc
++++ b/package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env ucode
+-import { readfile } from "fs";
++import { readfile, stat } from "fs";
+ import * as uci from 'uci';
+ import { board_wlan } from 'wifi.utils';
+ 
+@@ -31,9 +31,35 @@
+ let provision_country = provision_country_get();
+ 
+ let idx = 0;
+-let commit;
+ 
+-let config = uci.cursor().get_all("wireless") ?? {};
++// SBE1V1K: boot and ieee80211 hotplug both run this generator. Never
++// seed a partial inventory, or replace UCI sections on rediscovery.
++let config = uci.cursor().get_all("wireless");
++if (config == null || length(config) || stat('/sysupgrade.tgz') || stat('/tmp/sysupgrade.tar'))
++	exit(0);
++
++const presets = {
++	'2G': { channel: 1, mode: 'EHT20', power: 23 },
++	'5G': { channel: 36, mode: 'EHT160', power: 25 },
++	'6G': { channel: 37, mode: 'EHT320', power: 25 }
++};
++let devices = filter(keys(wlan), (name) => length(wlan[name].info?.bands));
++if (length(devices) != 1)
++	exit(0);
++let target = wlan[devices[0]];
++let inventory = target.info.radios;
++if (!target.path || length(inventory) != 3)
++	exit(0);
++
++let seen = {}, indices = {};
++for (let radio in inventory) {
++	let bands = keys(radio.bands ?? {});
++	let band = bands[0];
++	if (length(bands) != 1 || !presets[band] || !target.info.bands[band] || seen[band] ||
++	    type(radio.index) != 'int' || radio.index < 0 || indices[radio.index])
++		exit(0);
++	seen[band] = indices[radio.index] = true;
++}
+ 
+ function radio_exists(path, macaddr, phy, radio) {
+ 	for (let name, s in config) {
+@@ -118,6 +144,17 @@
+ 		if (!country && band_name != '2g')
+ 			defaults = null;
+ 
++		let preset = presets[uc(band_name)];
++		let six = band_name == '6g';
++		country = 'US';
++		channel = preset.channel;
++		htmode = preset.mode;
++		defaults = {
++			ssid: six ? 'SBE1V1K-6G' : 'SBE1V1K',
++			encryption: six ? 'sae+ccmp' : 'psk2+ccmp',
++			key: '12345678'
++		};
++
+ 		if (length(info.radios) > 0)
+ 			id += `\nset ${s}.radio='${radio.index}'`;
+ 
+@@ -128,6 +165,8 @@
+ set ${s}.channel='${channel}'
+ set ${s}.htmode='${htmode}'
+ set ${s}.country='${country || ''}'
++set ${s}.txpower='${preset.power}'
++set ${s}.disabled='${six ? 1 : 0}'
+ set ${s}.num_global_macaddr='${num_global_macaddr || ''}'
+ 
+ set ${si}=wifi-iface
+@@ -141,9 +180,5 @@
+ 
+ `);
+ 		config[name] = {};
+-		commit = true;
+ 	}
+ }
+-
+-if (commit)
+-	print("commit wireless\n");

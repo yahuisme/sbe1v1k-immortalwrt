@@ -1,0 +1,19 @@
+--- a/modules/luci-mod-status/htdocs/luci-static/resources/view/status/channel_analysis.js
++++ b/modules/luci-mod-status/htdocs/luci-static/resources/view/status/channel_analysis.js
+@@ -444,11 +444,14 @@
+ 				[5] : { title: '5GHz', channels: [] },
+ 				[6] : { title: '6GHz', channels: [] },
+ 			};
+ 
+-			/* Split FrequencyList in Bands */
++			/* Indexed radios share a PHY-wide frequency list. */
++			const dev = wifiDevs[ifname].dev;
++			const configured = dev.get('band');
++			const indexed = dev.get('radio') != null && ['2g', '5g', '6g'].includes(configured);
+ 			wifiDevs[ifname].freq.forEach(function(freq) {
+-				if (bands[freq.band])
++				if (bands[freq.band] && (!indexed || configured === freq.band + 'g'))
+ 					bands[freq.band].channels.push(freq.channel);
+ 			});
+ 
+ 			for (let band in bands) {

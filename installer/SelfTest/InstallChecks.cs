@@ -198,7 +198,9 @@ internal static class InstallChecks
             ("failedBoot",3), ("badBootFailure",3), ("failedGpt",3),
             ("validation",2), ("migration",3), ("capacity",3), ("profile",3), ("staleLayout",3),
             ("map",3), ("noBoot",3), ("shortBoot",3), ("wrongBootTotal",3), ("staleBoot",3),
-            ("webBoot",3), ("commit",4), ("shortErase",4), ("wrongProgress",4),
+            ("webBoot",3), ("bootReset",3), ("lostPlan",3), ("commit",4), ("shortErase",4), ("wrongProgress",4),
+            ("unexpectedErase",1), ("webId",4), ("wrongPlan",4), ("progress",4),
+            ("bootPartialErase",3), ("bootPlanReset",3), ("emptyWrite",4),
             ("webWrite",4), ("lostStatus",4), ("transient",4), ("cancelRead",4), ("status400",4),
             ("earlyFailure",4), ("staleFailure",4), ("failedWrite",4), ("badFailureCount",4),
             ("busyFailure",4), ("rebootFailure",4), ("webFailure",4),
@@ -239,7 +241,7 @@ internal static class InstallChecks
             catch (Recovery.WriteFailed) { failed = true; }
             catch (OperationCanceledException) when (limit.IsCancellationRequested) { cancelled = true; }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
-            check(success == (initial || fault is "" or "transient") && fake.Posts == expected &&
+            check(success == (initial || fault is "" or "transient" or "progress") && fake.Posts == expected &&
                 failed == (fault is "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
                 refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot" or "refuseBootPlanned") &&
                 phases.Contains(Recovery.Phase.UploadAndWrite) == (keep && expected >= 2) &&
@@ -250,7 +252,7 @@ internal static class InstallChecks
             if (step == 4)
             {
                 bool acknowledged = fault != "commit";
-                int reads = !acknowledged ? 0 : fault is "lostStatus" or "transient" ? 3 : 1;
+                int reads = !acknowledged ? 0 : fault == "progress" ? 4 : fault is "lostStatus" or "transient" ? 3 : 1;
                 check(phases.Contains(keep ? Recovery.Phase.UploadAndWrite : Recovery.Phase.Upload) &&
                     phases.Contains(Recovery.Phase.AwaitWrite) == acknowledged &&
                     fake.FinalReads == reads, $"{large} {fault}: final write request acknowledgement");
@@ -273,7 +275,7 @@ internal static class InstallChecks
         public HashSet<string> Interrupted { get; } = new();
         public bool ArtInterrupted { get; private set; }
         readonly HashSet<(int, string)> identityReads = new();
-        int bootReads;
+        int bootReads, prepareReads, uploadReads;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             string path = req.RequestUri!.PathAndQuery;
@@ -361,11 +363,37 @@ internal static class InstallChecks
                 if (fault == "afterEraseLoss" && FinalReads == 2) throw new IOException("connection reset");
             }
             if (Step == 3) bootReads++;
+            if (Step == 1) prepareReads++;
+            if (Step == 2) uploadReads++;
+            // A contradictory intermediate reply must stop the operation even if the next looks valid.
+            static HttpResponseMessage Pending(int state, int bytes = 0, int units = 0, int cleared = 0, int writtenBytes = 0) =>
+                Text(System.Text.Json.JsonSerializer.Serialize(new {
+                    phase = state, in_progress = state == 0 ? 0 : 1, error = 0, ok = 0, reboot = 0,
+                    prepared = 0, done = cleared + writtenBytes, total = units == 0 ? 0 : units + bytes,
+                    erase_done = cleared, erase_total = units, write_done = writtenBytes,
+                    write_total = bytes, update_id = "", update_sha256 = "" }));
+            if (Step == 1 && prepareReads == 1 && fault == "unexpectedErase") return Pending(1);
+            if (Step == 3 && bootReads == 2 && fault == "bootReset") return Pending(0);
+            if (Step == 3 && bootReads == 1 && fault == "lostPlan") return Pending(2, BootPins.SecondSize + 262144, 1000);
+            if (Step == 4 && FinalReads == 1 && fault == "wrongPlan") return Pending(1, file.Length, 1000, 10);
+            if (Step == 4 && FinalReads == 1 && fault == "emptyWrite") return Pending(2, file.Length, 3000, 3000);
+            if (Step == 3 && bootReads == 1 && fault == "bootPartialErase") return Pending(2, BootPins.SecondSize + 262144, 1000, 10);
+            if (Step == 3 && bootReads <= 2 && fault == "bootPlanReset")
+                return Pending(bootReads, BootPins.SecondSize + 262144, 1000);
+            if (fault == "progress")
+            {
+                if (Step == 1 && prepareReads == 1 || Step == 3 && bootReads == 1) return Pending(0);
+                if (Step == 2 && uploadReads == 1) return Pending(2, file.Length);
+                if (Step == 3 && bootReads == 2) return Pending(2, BootPins.SecondSize + 262144, 1000);
+                if (FinalReads == 1) return Pending(2, keep ? file.Length : 0);
+                if (FinalReads == 2) return Pending(1, file.Length, 3000, 10);
+                if (FinalReads == 3) return Pending(2, file.Length, 3000, 3000, 512);
+            }
             int phase = Step switch { 0 => fault == "busy" ? 2 : 0, 1 => 4, 2 => 5, _ => 3 };
             phase = (Posts, fault) switch
             {
                 (1, "refusePrepare") or (2, "refuseUpload" or "badRefusal" or "missingError") or
-                    (3, "refuseBoot" or "refuseBootPlanned" or "badBootRefusal") or (4, "refuseCommit") => -2,
+                    (3, "refuseBoot" or "refuseBootPlanned" or "badBootRefusal" or "lostPlan") or (4, "refuseCommit") => -2,
                 (3, "lateRefusal") when bootReads == 2 => -2,
                 (2, "afterErase" or "afterEraseLoss") => FinalReads == 1 ? 1 : -2,
                 (2, "unsafeError" or "validation") => -1,
@@ -376,7 +404,7 @@ internal static class InstallChecks
             if (failed || bootFailure || (Step == 4 && fault is "earlyFailure" or "staleFailure")) phase = -1;
             // API 4 reports FIT + APPSBLENV for boot and the whole upload for firmware.
             int total = Step == 3 ? BootPins.SecondSize + 262144 : file.Length;
-            bool planned = phase == 3 || failed || bootFailure || (Step == 3 && fault is "refuseBootPlanned" or "badBootRefusal");
+            bool planned = phase is 1 or 3 || failed || bootFailure || (Step == 3 && fault is "refuseBootPlanned" or "badBootRefusal");
             if (Step == 0 || phase < 0 && Posts != 2 && !planned) total = 0;
             // Only the upload retains the prepared length; commit clears it.
             if (Step == 4 && fault == "staleFailure") total = keep ? 0 : file.Length;
@@ -398,7 +426,7 @@ internal static class InstallChecks
                 erase_total = Step == 3 && fault == "badBootRefusal" ? erase - 1 : erase,
                 error = phase < 0 && fault is not ("validation" or "missingError") ? 1 : 0,
                 in_progress = phase is 1 or 2 || failed && fault == "busyFailure" ? 1 : 0,
-                update_id = "",
+                update_id = Step == 4 && fault == "webId" ? "0123456789abcdef" : "",
                 update_sha256 = (Step == 0 && fault == "webIdle" || Step == 3 && fault == "webBoot" ||
                     Step == 4 && fault is "webWrite" or "webFailure") ? new string('a', 64) : "",
                 prepared = phase == 4 ? 1 : 0, ok = phase == 3 ? 1 : 0,
