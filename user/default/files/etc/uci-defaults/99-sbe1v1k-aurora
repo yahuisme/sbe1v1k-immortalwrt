@@ -13,6 +13,11 @@ retire_aurora() {
 }
 if [ -d "$RETRY" ]; then
     if [ ! -e /etc/config/aurora ]; then
+        # Keep the retry if the entry still exists or the directory is unreadable.
+        names="$(ls -1 /etc/config/)" || exit 1
+        nl='
+'
+        case "$nl$names$nl" in *"${nl}aurora$nl"*) exit 1 ;; esac
         retire_aurora
         exit $?
     fi

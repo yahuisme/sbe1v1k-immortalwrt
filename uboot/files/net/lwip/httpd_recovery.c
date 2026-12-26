@@ -1720,6 +1720,14 @@ recovery_mmc_update_erase_progress(struct recovery_status_led_ctrl *status_leds,
 	recovery_service_runtime(status_leds);
 }
 
+/* Even a failed first erase or zero-fill may have changed the medium. */
+static void recovery_mmc_begin_erase(void)
+{
+	if (update_fit)
+		boot_ready = false;
+	prog_phase = 1;
+}
+
 static int recovery_mmc_zero_part(const char *spec,
 				  struct recovery_status_led_ctrl *status_leds,
 				  struct blk_desc *desc,
@@ -1748,6 +1756,8 @@ static int recovery_mmc_zero_part(const char *spec,
 		if (todo > chunk_blocks)
 			todo = chunk_blocks;
 
+		if (!cleared)
+			recovery_mmc_begin_erase();
 		if (blk_dwrite(desc, blk, todo, chunk_buf) != todo) {
 			printf("eMMC zero-fill failed at partition '%s' block "
 			       LBAF "\n", spec, blk);
@@ -1827,6 +1837,8 @@ static int recovery_mmc_erase_resolved(
 			return -EINVAL;
 		}
 
+		if (!erased)
+			recovery_mmc_begin_erase();
 		if (blk_derase(desc, blk, todo) != todo) {
 			printf("eMMC erase failed at partition '%s' block " LBAF
 			       " count " LBAF "\n", name, blk, todo);
@@ -3145,7 +3157,6 @@ recovery_install_chainloader_fit(const struct recovery_sbe1v1k_layout_desc *layo
 	/* Reuse the aligned readback buffer. No allocation after erasing the loader. */
 	memcpy(readback, fit, fit_size);
 	memset(readback + fit_size, 0, read_size - fit_size);
-	prog_phase = 1;
 	ret = recovery_mmc_erase_resolved(layout->uboot_part, status_leds, desc, &part, 0);
 	if (ret)
 		goto out;
@@ -3469,7 +3480,7 @@ static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layou
 		     layout->rootarg) >= sizeof(bootargs))
 		return -ENOSPC;
 	if (snprintf(boot_chainloader, sizeof(boot_chainloader),
-		     "mmc dev 0 0; mmc read 0x44000000 0x%llx 0x2000; bootm 0x44000000",
+		     "if mmc dev 0 0; then if mmc read 0x44000000 0x%llx 0x2000; then bootm 0x44000000; fi; fi",
 		     (unsigned long long)layout->uboot_start) >=
 	    sizeof(boot_chainloader))
 		return -ENOSPC;
@@ -3487,9 +3498,19 @@ static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layou
 		goto out;
 
 	if (action == ENV_CHECK_BOOT) {
-		ret = recovery_verify_env_updates(env_buf + RECOVERY_ENV_CRC_SIZE,
-						  env_bytes - RECOVERY_ENV_CRC_SIZE,
-						  updates, update_count);
+		const u8 *data = env_buf + RECOVERY_ENV_CRC_SIZE;
+		size_t size = env_bytes - RECOVERY_ENV_CRC_SIZE;
+		const char *installed = recovery_env_find_value(data, size, "boot_chainloader");
+
+		/* Only an installed profile may match the exact previous command. */
+		if (installed && strcmp(installed, boot_chainloader) &&
+		    snprintf(boot_chainloader, sizeof(boot_chainloader),
+			     "mmc dev 0 0; mmc read 0x44000000 0x%llx 0x2000; bootm 0x44000000",
+			     (unsigned long long)layout->uboot_start) >= sizeof(boot_chainloader)) {
+			ret = -ENOSPC;
+			goto out;
+		}
+		ret = recovery_verify_env_updates(data, size, updates, update_count);
 		goto out;
 	}
 	if (action == ENV_PREFLIGHT_BOOT) {
@@ -4693,7 +4714,6 @@ static int recovery_update_boot(struct recovery_status_led_ctrl *status_leds)
 	    !recovery_is_web_update(update_fit))
 		return -EBADMSG;
 
-	boot_ready = false;
 	prog_erase_total = RECOVERY_MMC_ERASE_PROGRESS_STEPS;
 	prog_write_total = recv_total;
 	prog_total = prog_erase_total + prog_write_total;
@@ -4707,8 +4727,10 @@ static int flash_image(struct recovery_status_led_ctrl *status_leds)
 	if (update_fit) {
 		ret = recovery_update_boot(status_leds);
 		recovery_free_update();
-		/* Phase zero proves no erase was attempted. */
+		/* Before any erase, retry a failed installed-FIT probe without the upload buffer. */
 		if (ret && !prog_phase) {
+			if (!web_update_ready)
+				boot_ready = recovery_boot_ready();
 			prog_phase = -2;
 			return ret;
 		}

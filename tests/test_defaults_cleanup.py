@@ -310,6 +310,17 @@ esac
                 elif edit_failed_package:
                     self.assertEqual(sh("uci set network.lan.ipaddr='192.0.2.1' && uci commit network").returncode, 0)
                     preserved.append('network')
+                elif fault == 'commit-network' and not interrupt_retirement:
+                    config = root / 'etc/config/network'
+                    original = config.rename(root / 'network.saved')
+                    config.symlink_to('network')  # ELOOP, not ENOENT
+                    sh('. /boot-caller')
+                    self.assertTrue(script.exists())
+                    self.assertTrue((root / 'etc/.sbe1v1k-defaults-retry/network.sha256').exists())
+                    original.replace(config)
+                    sh('sha256sum() { return 1; }; . /boot-caller')
+                    self.assertTrue(script.exists())
+                    self.assertTrue((root / 'etc/.sbe1v1k-defaults-retry/network.sha256').exists())
                 saved = {name: (root / 'etc/config' / name).read_bytes() for name in preserved}
                 (root / 'calls').write_text('')
                 env['INTERRUPT_RETIREMENT'] = str(int(interrupt_retirement))

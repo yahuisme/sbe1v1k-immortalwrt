@@ -188,6 +188,16 @@ exec /sbin/uci-real "$@"
                 saved = config.read_bytes()
                 if edit_after_failure == 'deleted':
                     config.unlink()
+                elif not edit_after_failure and not interrupt_retirement:
+                    original = config.rename(root / 'aurora.saved')
+                    config.symlink_to('aurora')  # ELOOP, not ENOENT
+                    sh('. /boot-caller')
+                    self.assertTrue((scripts / AURORA).exists())
+                    self.assertTrue((root / 'etc/.sbe1v1k-aurora-retry/sha256').exists())
+                    original.replace(config)
+                    sh('sha256sum() { return 1; }; . /boot-caller')
+                    self.assertTrue((scripts / AURORA).exists())
+                    self.assertTrue((root / 'etc/.sbe1v1k-aurora-retry/sha256').exists())
                 if interrupt_retirement:
                     env['INTERRUPT_RETIREMENT'] = '1'
                     sh('. /boot-caller || :')

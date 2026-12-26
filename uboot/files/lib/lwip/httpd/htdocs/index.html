@@ -668,7 +668,7 @@ var state=document.getElementById("state");
 var statusMessage=document.getElementById("status-message");
 var partitions=[];
 var partitionsLoaded=false;
-var partitionLayout="";
+var partitionLayout="",partitionMismatch=false;
 
 
 function formatBytes(bytes){
@@ -792,10 +792,11 @@ function configureActiveLayout(data){
     data.rootarg===(large?"PARTLABEL=rootfs":"/dev/mmcblk0p27")&&
     data.uboot_part===(large?"0#chainloader":"0#rsvd_2")&&
     Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
+  if(valid&&partitionsLoaded&&partitionLayout!==data.layout)partitionMismatch=true;
   lockReason=!data?"无法读取设备信息，请停止操作。":
     !valid?(data.layout==="factory"||data.layout==="unknown"?"未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。":"设备布局不受支持，请停止操作。"):
     data.firmware_locked!==0?"设备写入锁未解除，请停止操作。":
-    (!partitionsLoaded||partitionLayout!==data.layout)?"无法核实设备分区表，请停止操作。":"";
+    (!partitionsLoaded||partitionMismatch)?"无法核实设备分区表，请停止操作。":"";
   firmwareLocked=!!lockReason;
   firmwareMax=firmwareLocked?0:Math.min(data.firmware_max,129*MiB);
   if(!changed&&!busy&&lockReason===previousReason&&firmwareMax===previousMax&&(firmwareLocked||activeLayout===data.layout))return;
@@ -1016,6 +1017,7 @@ async function loadPartitions(){
       partitionSelect.appendChild(option);
     }
     partitionLayout=matchesRows(mainlineRows)?"mainline":matchesRows(largeRows)?"large":"";
+    if(!partitionLayout)partitionMismatch=true;
     partitionsLoaded=true;
     partitionSelect.disabled=busy||!partitions.length;
     if(activeView==="backup")updateBackupSelection();
@@ -1340,7 +1342,7 @@ async function refreshAbout(){
   readingAbout=epoch;
   var data=null;
   try{
-    // Retry missing reads, never a write or a mismatched partition map.
+    // Refresh backups on reconnect, never clear a confirmed write lock.
     if(!partitionsLoaded)await loadPartitions();
     data=await readJSON("/about");
   }catch(error){}
@@ -1351,8 +1353,7 @@ async function refreshAbout(){
     document.getElementById("footer-version").textContent=data.u_boot;
   }else{
     data=null;
-    // A lost connection invalidates a verified map, never a known mismatch.
-    if(partitionsLoaded&&partitionLayout)invalidatePartitions();
+    if(partitionsLoaded)invalidatePartitions();
   }
   configureActiveLayout(data);
 }

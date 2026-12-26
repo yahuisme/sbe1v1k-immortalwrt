@@ -195,6 +195,18 @@ function checkNativeLayouts() {
     last = update.indexOf(gate);
   }
   const install = src.split('recovery_install_chainloader_fit(')[1].split('\n}')[0];
+  assert.doesNotMatch(update + install, /boot_ready = false|prog_phase = 1;/, 'preflight must remain retryable');
+  const begin = src.split('static void recovery_mmc_begin_erase(')[1].split('\n}')[0];
+  assert.match(begin, /if \(update_fit\)\s*boot_ready = false;\s*prog_phase = 1;/);
+  for (const [fn, op] of [['recovery_mmc_zero_part', 'blk_dwrite'], ['recovery_mmc_erase_resolved', 'blk_derase']]) {
+    const erase = src.split(`static int ${fn}(`)[1].split('\n}')[0];
+    assert.match(erase, new RegExp(`recovery_mmc_begin_erase\\(\\);\\s*if \\(${op}\\(`));
+  }
+  const flash = src.split('static int flash_image(')[1].split('\n}')[0];
+  assert.match(flash, /recovery_free_update\(\);[\s\S]*if \(ret && !prog_phase\)/);
+  const refused = flash.split('if (ret && !prog_phase) {')[1].split('}')[0];
+  assert.match(refused, /if \(!web_update_ready\)\s*boot_ready = recovery_boot_ready\(\);\s*prog_phase = -2;\s*return ret;/);
+  assert.match(flash, /if \(!ret\) \{\s*boot_ready = recovery_boot_ready\(\);[\s\S]*prog_phase = ret \? -1 : 3;/);
   for (const gate of ['part.start != layout->uboot_start', 'part.size != layout->uboot_size', 'memalign('])
     assert.ok(install.includes(gate) && install.indexOf(gate) < install.indexOf('recovery_mmc_erase_resolved('));
   assert.match(install, /blk_dwrite[\s\S]*blk_dread[\s\S]*memcmp\(readback, fit, fit_size\)[\s\S]*recovery_validate_chainloader_fit\(readback/);
@@ -345,6 +357,16 @@ async function checkUpdate() {
     const button = await select(p); button.emit('click');
     assert.ok(button.disabled && !p.posts.length && !p.get('confirm-update').open);
   }
+  const conflict = await page(ready, largeRows(), '#backup');
+  conflict.info.u_boot = '';
+  await conflict.timers[1000]();
+  Object.assign(conflict.info, largeInfo, {u_boot: about.u_boot});
+  await conflict.timers[1000]();
+  conflict.context.setView('uboot');
+  const blocked = await select(conflict);
+  blocked.emit('click');
+  assert.ok(blocked.disabled && !conflict.get('confirm-update').open && !conflict.posts.length,
+    'known GPT conflicts with /about: keep update locked across reconnect');
   const early = await page(ready, partitions(), '#uboot');
   early.visible('update-digest').value = digest;
   early.get('update-digest').emit('input');
@@ -360,14 +382,17 @@ async function checkUpdate() {
   p.get('confirm-write').emit('click'); assert.equal(p.posts.length, 0);
   p.context.setView('firmware'); assert.equal(p.get('file-input').accept, '.bin');
   assert.equal(p.context.selectedFile, null);
-  for (const fault of ['reject', 'late', 'missing']) {
+  for (const fault of ['reject', 'late', 'missing', 'erase']) {
     const q = await page(ready, partitions(), '#uboot');
     (await select(q)).emit('click'); q.get('confirm-write').emit('click');
     if (fault === 'late') await q.advance(91000);
     if (fault === 'missing') q.posts[0].responseText = 'other';
-    Object.assign(q.status, {phase: -2, error: 1, update_sha256: digest});
+    Object.assign(q.status, {phase: fault === 'erase' ? -1 : -2, error: 1, update_sha256: digest});
     q.posts[0].emit('load'); await flush();
-    assert.match(q.get('view-title').textContent, fault === 'reject' ? /未写入/ : /未确认/);
+    if (fault === 'erase') {
+      assert.match(q.visible('status-message').textContent, /写入失败.*勿刷新/);
+      q.get('confirm-write').emit('click');
+    } else assert.match(q.get('view-title').textContent, fault === 'reject' ? /未写入/ : /未确认/);
     assert.equal(q.posts.length, 1);
   }
 }
@@ -631,9 +656,21 @@ async function main() {
     assert.equal(flash.disabled, true, 'changed map after reconnect');
     assert.deepEqual(r.reads.slice(before), ['/partitions', '/about']);
     assert.match(r.get('device-layout').textContent, /分区表/);
+    r.context.setView('backup');
+    const picker = r.visible('partition-select'), download = r.visible('backup-button');
+    picker.value = 'partition-40'; picker.emit('change');
+    assert.equal(download.disabled, false, 'mismatch allows read-only backup');
     await disconnect();
+    assert.ok(picker.disabled && download.disabled, 'drop stale backup after mismatch');
+    assert.equal(r.context.selectedPartition(), null);
+    const retry = r.reads.length;
     device.find(row => row.name === 'rsvd_2').start--;
     await r.timers[1000]();
+    assert.deepEqual(r.reads.slice(retry), ['/partitions', '/about']);
+    assert.equal(picker.disabled, false);
+    picker.value = 'boot0'; picker.emit('change');
+    assert.equal(download.disabled, false);
+    r.context.setView('firmware');
     assert.equal(flash.disabled, true, 'confirmed mismatch must stay locked');
     flash.emit('click');
     assert.equal(r.posts.length, 0);

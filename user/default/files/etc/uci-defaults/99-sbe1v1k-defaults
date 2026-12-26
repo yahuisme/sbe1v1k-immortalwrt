@@ -23,6 +23,11 @@ clear_receipts() {
 }
 config_hash() {
     if [ ! -e "/etc/config/$1" ]; then
+        # A failed lookup is not proof of deletion. Check the directory too.
+        names="$(ls -1 /etc/config/)" || return 1
+        nl='
+'
+        case "$nl$names$nl" in *"$nl$1$nl"*) return 1 ;; esac
         echo absent
     else
         sha256sum < "/etc/config/$1"

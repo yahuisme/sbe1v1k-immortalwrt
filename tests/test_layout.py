@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -26,6 +27,32 @@ class LayoutTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     apply(script)
                 self.assertEqual(script.read_text(), source)
+
+    def test_stock_chainloader_boot(self):
+        src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        profile = src.split('static int recovery_profile_env(', 1)[1].split('\n}', 1)[0]
+        template = re.search(r'snprintf\(boot_chainloader, sizeof\(boot_chainloader\),\s*"([^"]+)"', profile)[1]
+        stub = 'mmc() { echo "mmc $*"; [[ $1 != "$fault" ]]; }\nbootm() { echo "bootm $*"; }\n'
+        for start in (5201954, 110626):
+            command = template.replace('%llx', f'{start:x}')
+            steps = ['mmc dev 0 0', f'mmc read 0x44000000 0x{start:x} 0x2000', 'bootm 0x44000000']
+            for fault, count in [('', 3), ('dev', 1), ('read', 2)]:
+                with self.subTest(start=start, fault=fault):
+                    log = subprocess.check_output(['bash', '-c', stub + command], text=True, env={'fault': fault})
+                    self.assertEqual(log.splitlines(), steps[:count])
+
+    def test_stock_chainloader_compatibility(self):
+        src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        profile = src.split('static int recovery_profile_env(', 1)[1].split('\n}', 1)[0]
+        check, write = profile.split('if (action == ENV_CHECK_BOOT) {')[1].split('if (action == ENV_PREFLIGHT_BOOT)')
+        legacy = '"mmc dev 0 0; mmc read 0x44000000 0x%llx 0x2000; bootm 0x44000000"'
+        self.assertEqual(profile.count(legacy), 1)
+        self.assertIn('installed && strcmp(installed, boot_chainloader)', check)
+        self.assertLess(check.index(legacy), check.index('recovery_verify_env_updates('))
+        self.assertIn('layout->uboot_start', check)
+        self.assertLess(write.index('blk_dread('), write.index('recovery_verify_env_updates('))
+        verify = src.split('static int recovery_verify_env_updates(', 1)[1].split('\n}', 1)[0]
+        self.assertIn('if (strcmp(value, updates[i].value))', verify)
 
     def test_chainloader_boot(self):
         # Exercise the shipped commands with only U-Boot primitives replaced.
