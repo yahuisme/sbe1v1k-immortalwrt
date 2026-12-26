@@ -188,7 +188,8 @@ function checkNativeLayouts() {
   const routes = [...src.matchAll(/"(\/(?:upload|action)\b[^"\s?]*)"/g)].map(m => m[1]);
   assert.deepEqual([...new Set(routes)].sort(), ['/action/commit', '/action/prepare/firmware', '/action/repartition', '/upload/firmware', '/upload/uboot']);
   assert.ok(!/backup\/all\.tar|restore_prepare_request|qwrt_button|prepare_auth|TARGET_UBOOT/.test(src));
-  assert.ok(src.includes('"qwrt"'), 'recognize and block unsupported layouts');
+  const envCheck = src.split('static int recovery_profile_env(')[1].split('\n}')[0];
+  assert.match(envCheck, /marker && \(active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY \|\|\s*strcmp\(marker, source\)\)\) \{\s*ret = -EPERM;\s*goto out;/, 'reject all mismatched markers, including qwrt, before installation');
   const update = src.split('static int recovery_update_boot(')[1].split('\n}')[0];
   assert.doesNotMatch(update, /write_sbe1v1k_gpt|profile_env|ENV_WRITE_BOOT|change_sbe1v1k_profile/);
   const gates = ['recovery_verify_sbe1v1k_gpt(layout, true)', 'recovery_boot_ready()',

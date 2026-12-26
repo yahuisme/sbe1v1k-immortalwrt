@@ -196,6 +196,11 @@ const string profileJson = """{"sbe_api":4,"backup_active":0,"u_boot":"U-Boot te
 Check(!Recovery.CheckProfile(profileJson).Paired, "older recovery is backup only");
 string about = profileJson[..^1] + ",\"boot_ready\":1,\"boot_sha256\":\"" + BootPins.SecondSha + "\"}";
 Check(Recovery.CheckProfile(about) == new Recovery.Device(false, true, true), "paired mainline");
+string locked = profileJson.Replace("locked\":0", "locked\":1")[..^1] +
+    ",\"boot_ready\":0,\"boot_sha256\":\"\",\"install_block\":\"gpt\"}";
+Check(Recovery.CheckProfile(locked) == new Recovery.Device(false, false, false, Block: "gpt"), "read-only geometry");
+Reject(() => Recovery.CheckProfile(locked, 1024), "read-only firmware");
+Reject(() => Recovery.CheckProfile(locked.Replace("locked\":1", "locked\":0")), "inconsistent lock");
 Reject(() => Recovery.CheckProfile("{\"firmware_locked\":1," + about[1..]), "ambiguous device lock");
 Check(!Recovery.CheckProfile(about.Replace("sbe_api\":4", "sbe_api\":3")).Paired, "API 3 backup only");
 Check(Recovery.CheckProfile(InstallChecks.Large(about), 1024 << 20).Paired, "large device capacity");
@@ -332,6 +337,15 @@ try
         Reject(() => Layout.Parse(table, factory: missingSlot ? "tail" : "gap"), "changed factory variant");
         Reject(() => Recovery.CheckProfile(profile.Replace("locked\":1", "locked\":0")), "unlocked factory");
         Check(!Recovery.CheckProfile(profile.Replace(BootPins.SecondSha, "wrong")).Paired, "unpaired factory backup only");
+        if (variant == "tail")
+        {
+            string blockedProfile = profile.Replace(BootPins.SecondSha, "")[..^1] + ",\"install_block\":\"env_crc\"}";
+            var readOnly = new FakeDevice(blockedProfile, table, routes, names, "");
+            using var backupClient = new HttpClient(readOnly) { BaseAddress = new Uri(Recovery.Home) };
+            var snapshot = await Recovery.SaveCritical(backupClient, sandbox.FullName, _ => { }, CancellationToken.None);
+            Check(snapshot.Device == new Recovery.Device(false, false, false, "tail", "env_crc"), "OEM backup without write permission");
+            Directory.Delete(snapshot.Folder, true);
+        }
         var fake = new FakeDevice(profile, table,
             [.. routes.Take(missingSlot ? 29 : 30), $"/backup/partition-{slot}.bin"],
             [.. names.Take(missingSlot ? 27 : 28), $"p{slot}-rsvd_2.img"], "");

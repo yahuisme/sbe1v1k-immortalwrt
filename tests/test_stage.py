@@ -397,10 +397,17 @@ class PublishTests(unittest.TestCase):
     def test_unmarked_secondary_loader(self):
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         detect = source.split('static int recovery_detect_sbe1v1k_layout(void)', 1)[1].split('\n}', 1)[0]
+        # On the stock 43-partition unit p26 is present, p43 ends at 15269887.
+        # The upstream geometry probe must not depend on APPSBLENV or raw GPT policy.
+        self.assertNotIn('read_sbe1v1k_layout_marker', detect)
         for layout in ('large', 'mainline'):
-            check = f'ret == -ENOENT || marker == RECOVERY_SBE1V1K_LAYOUT_{layout.upper()}'
-            self.assertLess(detect.index('LAYOUT_QWRT'), detect.index(check))
-            self.assertLess(detect.index(check), detect.index(f'recovery_verify_sbe1v1k_gpt(&sbe1v1k_layout_{layout}, false)'))
+            self.assertIn(f'recovery_verify_sbe1v1k_gpt(&sbe1v1k_layout_{layout}, false)', detect)
+        verify = source.rsplit('static int recovery_verify_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
+        self.assertLess(verify.index('if (require_hlos_1)'), verify.index('recovery_check_sbe1v1k_map('))
+        self.assertIn('recovery_check_sbe1v1k_prefix(', verify)
+        env = source.split('static int recovery_profile_env(', 1)[1].split('\n}', 1)[0]
+        self.assertLess(env.index('recovery_verify_appsblenv_crc('), env.index('ENV_PREFLIGHT_BOOT'))
+        self.assertIn('strcmp(marker, source)', env)
         ready = source.split('static bool recovery_boot_ready(void)\n{', 1)[1].split('\n}', 1)[0]
         self.assertIn('ENV_CHECK_BOOT', ready)
         self.assertIn('recovery_validate_chainloader_fit(', ready)
@@ -522,7 +529,12 @@ class PublishTests(unittest.TestCase):
             self.assertLess(flash.index(lookup), flash.index('recovery_mmc_erase_resolved('))
             self.assertIn(f'recovery_mmc_erase_resolved(layout->{part}_part,', flash)
         self.assertNotIn('"recovery_part_', source)
-        self.assertRegex(source, r'marker == RECOVERY_SBE1V1K_LAYOUT_QWRT\)\s+return -EPERM;')
+        # A QWRT/conflicting marker may be backed up but must never authorize writes.
+        self.assertIn('strcmp(marker, source)', source)
+        self.assertIn('install_block[0] || !layout', source)
+        self.assertIn('install_block = "gpt"', source)
+        self.assertIn('header->alternate_lba = cpu_to_le64(desc->lba - 1)', source)
+        self.assertIn('header->num_partition_entries = cpu_to_le32(128)', source)
         for layout in ('mainline', 'large'):
             self.assertIn(f'"?format=tar&profile={layout}&board=askey_sbe1v1k"', source)
         self.assertIn('recovery_stream.total_expected != content_len', source)
@@ -546,7 +558,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('memcmp(', write)
         post = body('httpd_post_begin')
         self.assertLess(post.index('prog_phase == -1'), post.index('post_ok = 0'))
-        self.assertIn('!layout || prog_phase == -1', body('recovery_open_about'))
+        self.assertIn('!layout || install_block[0] || prog_phase == -1', body('recovery_open_about'))
 
     def test_delayed_flash_reserves_storage(self):
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()

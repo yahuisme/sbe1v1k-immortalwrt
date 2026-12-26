@@ -22,7 +22,7 @@ internal static partial class Recovery
         html.Contains("id=\"firmware-actions\"", StringComparison.Ordinal) &&
         html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
 
-    internal sealed record Device(bool Large, bool Ready, bool Paired, string Factory = "");
+    internal sealed record Device(bool Large, bool Ready, bool Paired, string Factory = "", string Block = "");
 
     // GetProperty otherwise accepts the last occurrence of a conflicting field.
     internal static void RequireUniqueFields(JsonElement data)
@@ -40,7 +40,12 @@ internal static partial class Recovery
         string? layout = data.GetProperty("layout").GetString();
         bool large = layout == "large";
         string? factory = data.TryGetProperty("factory_source", out var variant) ? variant.GetString() : "";
-        if (layout == "unknown") throw new InvalidDataException("未识别到受支持的分区布局或启动设置。");
+        if (layout == "unknown") throw new InvalidDataException("未识别到受支持的分区布局。");
+        string block = data.TryGetProperty("install_block", out var reason) ? reason.GetString() ?? "invalid" : "";
+        bool blocked = block != "";
+        if (blocked && (bytes != 0 || data.GetProperty("sbe_api").GetInt32() != 4 ||
+            data.GetProperty("boot_ready").GetInt32() != 0 || data.GetProperty("boot_sha256").GetString() != ""))
+            throw new InvalidDataException("写入锁与引导状态不符。");
         if (layout == "factory")
         {
             // Locked to direct flashing. Only the paired full-install path can migrate it.
@@ -50,7 +55,7 @@ internal static partial class Recovery
                 data.GetProperty("kernel_pad").GetInt64() != 0 || data.GetProperty("rootarg").GetString() != "" ||
                 data.GetProperty("uboot_part").GetString() != "" || string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()))
                 throw new InvalidDataException("原厂布局未通过迁移检查。");
-            return new(false, false, data.GetProperty("boot_sha256").GetString() == BootPins.SecondSha, factory);
+            return new(false, false, data.GetProperty("boot_sha256").GetString() == BootPins.SecondSha, factory, block);
         }
         if (factory != "") throw new InvalidDataException("布局与迁移状态冲突。");
         // Backup-only also works with earlier project recovery pages. Never write to those.
@@ -60,12 +65,12 @@ internal static partial class Recovery
             data.GetProperty("kernel_pad").GetInt64() != ((large ? 32L : 7L) << 20) ||
             data.GetProperty("rootarg").GetString() != (large ? "PARTLABEL=rootfs" : "/dev/mmcblk0p27") ||
             data.GetProperty("uboot_part").GetString() != (large ? "0#chainloader" : "0#rsvd_2") ||
-            data.GetProperty("firmware_locked").GetInt32() != 0)
+            data.GetProperty("firmware_locked").GetInt32() != (blocked ? 1 : 0))
             throw new InvalidDataException("恢复环境、容量或分区布局不符，停止安装。");
         int ready = data.TryGetProperty("boot_ready", out var state) ? state.GetInt32() : -1;
         bool paired = ready is 0 or 1 && data.TryGetProperty("sbe_api", out var api) && api.GetInt32() == 4 &&
             data.TryGetProperty("boot_sha256", out var pin) && pin.GetString() == BootPins.SecondSha;
-        return new(large, paired && ready == 1, paired);
+        return new(large, paired && ready == 1, paired, Block: block);
     }
 
     static HttpClient Client(Link link) => new(new SocketsHttpHandler
