@@ -148,6 +148,11 @@ public partial class Wizard
         ReturnToSetup(valid, "已停止。", false, true);
         if (Connection.Visibility != Visibility.Visible || Next.IsEnabled || !retryBackup)
             throw new InvalidOperationException("Cancelled backup lost the recovery page");
+        ListAdapters([invalid, valid, pending]);
+        Adapters.SelectedItem = pending;
+        if (Confirmed.IsEnabled || Next.IsEnabled || NetworkHint.Text.Contains("通电后"))
+            throw new InvalidOperationException("Recovery retry needs a live link");
+        Adapters.SelectedItem = valid;
         Confirmed.IsChecked = true;
         ContinueSetup(Next, new RoutedEventArgs());
         if (Start.Visibility == Visibility.Visible || Resume.Visibility != Visibility.Visible || !Resume.IsEnabled)

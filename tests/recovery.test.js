@@ -730,9 +730,15 @@ async function main() {
   upload.upload.emit('progress', {lengthComputable: true, loaded: 1, total: 2});
   await missed.advance(20000);
   Object.assign(missed.status, {prepared: 0, in_progress: 1, phase: 2, erase_total: 3, erase_done: 3, done: 20});
-  upload.emit('load');
+  missed.timers[500](); // Device reports a write before the last XHR events.
   await flush();
   assert.match(missed.visible('status-message').textContent, /写入/);
+  upload.upload.emit('progress', {lengthComputable: true, loaded: 2, total: 3});
+  assert.equal(missed.get('state').textContent, '写入中', 'late progress must not replace device state');
+  assert.equal(missed.get('upload-percent').textContent, '100%');
+  upload.emit('load');
+  assert.equal(missed.get('state').textContent, '写入中');
+  await flush();
   // A final /status can be lost when the device reboots, even after HTTP 200.
   let late;
   missed.context.fetch = () => new Promise(resolve => { late = resolve; });

@@ -225,6 +225,16 @@ class BuildCache(unittest.TestCase):
                 self.assertEqual((root / 'go-build/object').read_bytes(), b'compiled')
                 self.assertEqual((root / 'stats').read_bytes(), b'stats')
 
+    def test_bad_compiler_directory_falls_back_to_cold_build(self):
+        root = self.root / 'compiler'
+        (root / 'ccache').mkdir(parents=True)
+        (root / 'go-build').write_bytes(b'not a directory')
+        cache.pack(root, self.out, 'ccache', '')
+        with contextlib.redirect_stdout(io.StringIO()) as result:
+            cache_recovery.restore('ccache', root, self.out, '', 'cc-test', 'success')
+        self.assertIn('hit=false', result.getvalue())
+        self.assertEqual(list(root.iterdir()), [])
+
     def test_toolchain_input_lock(self):
         config = self.root / '.config'
         config.write_bytes(b'CONFIG_TARGET=y\n')

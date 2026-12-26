@@ -64,6 +64,11 @@ def restore(kind, root, archive, expected, restored, outcome):
                 if candidate.is_symlink() or not candidate.is_file():
                     raise ValueError('missing/linked cache archive')
                 extract_rolling(candidate, root)
+                if kind == 'ccache':
+                    # Legacy archives store the ccache tree directly at root.
+                    for path in (root / 'ccache', root / 'go-build'):
+                        if path.is_symlink() or (path.exists() and not path.is_dir()):
+                            raise ValueError(f'invalid compiler cache directory: {path.name}')
             hit = True
     except (ValueError, EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error,
             subprocess.CalledProcessError) as exc:

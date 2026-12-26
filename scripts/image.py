@@ -1,4 +1,5 @@
 """Gate the actual sysupgrade, not just its filename or build directory."""
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 
 TARGET = 'qualcommbe/ipq95xx'
 PROFILE = 'askey_sbe1v1k'
@@ -107,9 +109,32 @@ def check_fit(data):
     configs = fit.path_offset('/configurations')
     default = fit.subnode_offset(configs, fit.getprop(configs, 'default').as_str())
     images = fit.path_offset('/images')
+
+    def children(parent):
+        node = fit.first_subnode(parent, quiet=(libfdt.NOTFOUND,))
+        while node >= 0:
+            yield node
+            node = fit.next_subnode(node, quiet=(libfdt.NOTFOUND,))
+
+    # Web U-Boot verifies all images, not just the default kernel and DTB.
+    for image in children(images):
+        payload = fit.getprop(image, 'data')
+        hashes = [n for n in children(image) if fit.get_name(n).startswith('hash')]
+        if not payload or not hashes:
+            raise ValueError(f'Missing FIT hash or data: {fit.get_name(image)}')
+        for node in hashes:
+            algo = fit.getprop(node, 'algo').as_str()
+            if algo == 'crc32':
+                actual = zlib.crc32(payload).to_bytes(4, 'big')
+            elif algo in ('sha1', 'sha256'):
+                actual = hashlib.new(algo, payload).digest()
+            else:
+                raise ValueError(f'Unsupported FIT hash: {algo}')
+            if actual != fit.getprop(node, 'value'):
+                raise ValueError(f'FIT hash mismatch: {fit.get_name(image)} ({algo})')
+
     kernel = fit.subnode_offset(images, fit.getprop(default, 'kernel').as_str())
-    if (not fit.getprop(kernel, 'data') or
-            [fit.getprop(kernel, key).as_str() for key in ('type', 'os', 'arch')] != ['kernel', 'linux', 'arm64']):
+    if [fit.getprop(kernel, key).as_str() for key in ('type', 'os', 'arch')] != ['kernel', 'linux', 'arm64']:
         raise ValueError('Default FIT kernel must be ARM64 Linux')
     fdt = fit.subnode_offset(images, fit.getprop(default, 'fdt').as_str())
     blob = fit.getprop(fdt, 'data')

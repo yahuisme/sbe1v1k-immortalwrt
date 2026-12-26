@@ -1,5 +1,7 @@
 """FIT semantics require the builder's python3-libfdt, not the Actions host."""
+import hashlib
 import unittest
+import zlib
 
 import libfdt
 from scripts.image import check_fit
@@ -30,12 +32,23 @@ class Fit(unittest.TestCase):
                         fit.property_string('arch', arch)
                         fit.property_string('type', 'kernel')
                         fit.property_string('os', 'linux')
-                        fit.property('data', b'kernel')
+                        fit.property('data', b'kernel-data')
+                        with fit.add_node('hash-1'):
+                            fit.property_string('algo', 'crc32')
+                            fit.property_u32('value', zlib.crc32(b'kernel-data'))
                     with fit.add_node('d'):
                         fit.property('data', bytes(dtb))
+                        with fit.add_node('hash-1'):
+                            fit.property_string('algo', 'sha1')
+                            fit.property('value', hashlib.sha1(dtb).digest())
             return fit.as_fdt().as_bytearray()
 
         check_fit(sample())
+        for payload in (b'kernel-data', b'qcom,ipq9570'):
+            damaged = sample()
+            damaged[damaged.index(payload) + 1] ^= 1
+            with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, 'FIT hash'):
+                check_fit(damaged)
         for bad in (sample(arch='arm'), sample(board='askey,sbe1v1k-other'), sample(default='other')):
             with self.assertRaises((ValueError, libfdt.FdtException)):
                 check_fit(bad)

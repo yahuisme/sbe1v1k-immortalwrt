@@ -137,7 +137,7 @@ public partial class Wizard : Window
             return;
         }
         if (links.Length == 1) { Adapters.SelectedIndex = 0; return; }
-        var eligible = links.Where(link => inspectNetwork(link, true) is (null, false)).Take(2).ToArray();
+        var eligible = links.Where(link => inspectNetwork(link, !retryBackup) is (null, false)).Take(2).ToArray();
         if (eligible.Length == 1) Adapters.SelectedItem = eligible[0];
     }
 
@@ -159,9 +159,9 @@ public partial class Wizard : Window
         catch (Exception ex) { return (ex.Message, false); }
     }
 
-    bool CheckNetwork(Link link, bool allowDown = true)
+    bool CheckNetwork(Link link)
     {
-        var (error, pending) = inspectNetwork(link, allowDown);
+        var (error, pending) = inspectNetwork(link, !retryBackup);
         NetworkResult(error, pending);
         return error == null;
     }
@@ -223,13 +223,13 @@ public partial class Wizard : Window
         PrepTitle.Text = BackupMode ? "备份准备" : "安装准备";
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
         BootHint.Text = retryBackup ? "保持供电和连接，仅备份。"
-            : BackupMode ? "按提示通电；已在恢复页请保持供电。" : "路由器保持断电，等待通电提示。";
+            : BackupMode ? "按提示通电；已在恢复页则保持供电。" : "路由器断电，等提示再通电。";
         if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
     }
 
     void UpdateFolderHint() => FolderHint.Text = FullBackup.IsChecked == true
-        ? "本地非同步目录 · NTFS 或 exFAT · 至少 9 GiB"
-        : "本地非同步目录 · 至少 256 MiB";
+        ? "含系统和用户数据 · NTFS 或 exFAT · 至少 9 GiB"
+        : "不含完整系统和用户数据 · 至少 256 MiB";
 
     void ScopeChanged(object sender, RoutedEventArgs e)
     {
@@ -398,7 +398,7 @@ public partial class Wizard : Window
     void ReturnToSetup(Link link, string message, bool retry, bool atPage)
     {
         SetRetry(atPage);
-        bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected, allowDown: !atPage) && selected.SameAdapter(link);
+        bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected) && selected.SameAdapter(link);
         if (retry && valid && Connected)
         {
             ChooseDestination();
