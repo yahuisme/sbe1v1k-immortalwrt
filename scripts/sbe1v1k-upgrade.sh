@@ -34,8 +34,8 @@ sbe1v1k_image() {
 $dir/CONTROL
 $dir/kernel
 $dir/root" ] || return 1
-	# Keep the final newline significant; never source untrusted CONTROL.
-	control="$(tar -xOf "$1" "$dir/CONTROL" && printf .)" || return 1
+	# Bound the read, reject NULs before ash drops them and keep the final newline.
+	control="$(set -o pipefail; tar -xOf "$1" "$dir/CONTROL" | head -c 64 | tr '\000' '?' && printf .)" || return 1
 	case "$control" in
 		"BOARD=askey_sbe1v1k
 ."|"BOARD=askey_sbe1v1k

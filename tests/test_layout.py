@@ -245,6 +245,7 @@ echo 'Upgrade completed'
             check((25, 27, 29), marker='SBE1V1K_LAYOUT=mainline')
             check(marker='')
             for marker in ('SBE1V1K_LAYOUT=large', 'SBE1V1K_LAYOUT=qwrt',
+                           'SBE1V1K_LAY\0OUT=mainline', 'SBE1V1K_LAYOUTS=mainline,large\0',
                            'SBE1V1K_LAYOUTS=mainline,large\nSBE1V1K_LAYOUT=mainline'):
                 with self.subTest(marker=marker):
                     check(marker=marker)

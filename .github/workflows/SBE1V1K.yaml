@@ -35,6 +35,7 @@ jobs:
     name: Firmware
     runs-on: ubuntu-24.04-arm
     env:
+      BUILDER_IMAGE: sbe1v1k-builder:local
       GH_TOKEN: ${{ github.token }}
     steps:
     - name: Check out repository
@@ -62,10 +63,19 @@ jobs:
         path: dlarchive
         key: '${{ env.DL_PREFIX }}${{ github.run_id }}.${{ github.run_attempt }}'
         restore-keys: "${{ !inputs.cold_downloads && env.DL_PREFIX || '' }}"
-    - name: Extract compiler cache
-      id: cc_restore
+    - name: Build container image and extract rolling caches
+      id: dl_restore
       run: |
-        python3 scripts/cache_recovery.py restore ccache compiler ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' >> "$GITHUB_OUTPUT"
+        # The Docker context contains neither cache. Join all workers before mounting either tree.
+        docker build --platform linux/arm64 -t "$BUILDER_IMAGE" docker &
+        image_pid=$!
+        python3 scripts/cache_recovery.py restore ccache compiler ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' &
+        cc_pid=$!
+        status=0
+        python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT" || status=$?
+        wait "$cc_pid" || status=$?
+        wait "$image_pid" || status=$?
+        [ "$status" = 0 ] || exit "$status"
         # Previous archives contain the ccache tree directly. Keep its warm objects.
         if [ ! -d compiler/ccache ]; then
           mv compiler old-ccache
@@ -74,9 +84,6 @@ jobs:
         fi
         mkdir -p compiler/go-build
         for dir in compiler/ccache compiler/go-build; do test ! -L "$dir"; done
-    - name: Extract download cache
-      id: dl_restore
-      run: mkdir -p dlcache && python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT"
     - name: Prepare build environment
       id: environment
       env:
@@ -89,9 +96,7 @@ jobs:
         sudo python3 scripts/dlcache.py prepare dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${RESTORED_DL_KEY:-}" >> "$GITHUB_OUTPUT"
         [ -f "user/default/config.diff" ] || { echo "::error::config.diff not found"; exit 1; }
 
-        IMAGE=sbe1v1k-builder:local
-        docker build --platform linux/arm64 -t "$IMAGE" docker
-        IMAGE_ID=$(docker image inspect --format "{{.Id}}" "$IMAGE")
+        IMAGE_ID=$(docker image inspect --format "{{.Id}}" "$BUILDER_IMAGE")
         [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
         echo "IMAGE_ID=$IMAGE_ID" >> "$GITHUB_ENV"
         docker run -d --name DK -v "$PWD/build-record:/build-record" -v "$PWD/user:$DK_USER:ro" -v "$PWD/openwrt_bin:$DK_BIN" -v "$PWD/compiler:/compiler" -v "$PWD/compiler/ccache:/ghcache" -v "$PWD/scripts:/cache-scripts:ro" -v "$PWD/docker:/builder-context:ro" -v "$PWD/tcarchive:/tcarchive" -v "$PWD/ccarchive:/ccarchive" -v "$PWD/dlarchive:/dlarchive" -v "$PWD/dlcache:/dlcache" "$IMAGE_ID" sleep infinity

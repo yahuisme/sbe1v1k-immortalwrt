@@ -21,7 +21,42 @@ class BuildCache(unittest.TestCase):
         self.root = Path(tmp.name)
         self.out = self.root / 'archive'
         job = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())['jobs']['firmware']
+        self.builder = job['env']['BUILDER_IMAGE']
         self.steps = {s['name']: s.get('run', '') for s in job['steps']}
+
+    def test_rolling_extraction_joins_both_workers_and_only_exports_download(self):
+        block = self.steps['Build container image and extract rolling caches']
+        self.assertIn('docker build', block)
+        # Docker and both extractors must overlap. No wall-clock assumptions.
+        stub = """
+        docker() {
+            [ "$*" = 'build --platform linux/arm64 -t sbe1v1k-builder:local docker' ] || return 99
+            read -r < builder
+            touch image
+            [ "$FAIL" != image ] || return 17
+        }
+        python3() {
+            mkdir -p "$4"
+            touch "$3"
+            if [ "$3" = ccache ]; then read -r < sync; else echo ready > builder; echo ready > sync; fi
+            echo "matched-key=$3"
+            [ "$FAIL" != "$3" ] || return 17
+        }
+        """
+        for fail in ('', 'ccache', 'dl', 'image'):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                os.mkfifo(base / 'sync')
+                os.mkfifo(base / 'builder')
+                output = base / 'output'
+                result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=base,
+                                        env=dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output),
+                                                 BUILDER_IMAGE=self.builder),
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 17 if fail else 0, result.stderr)
+                self.assertTrue(all((base / kind).exists() for kind in ('ccache', 'dl', 'image')))
+                if not fail:
+                    self.assertEqual(output.read_text(), 'matched-key=dl\n')
 
     def test_native_rust_wrappers_round_trip(self):
         root = self.root / 'rust-tree'
