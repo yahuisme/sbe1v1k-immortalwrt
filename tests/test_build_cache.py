@@ -292,12 +292,17 @@ class BuildCache(unittest.TestCase):
         binary.parent.mkdir(parents=True)
         binary.write_bytes(b'fixture')
         binary.chmod(0o755)
+        stamp = 1_700_000_000_123_456_789
+        os.utime(binary, ns=(stamp, stamp))
         binary.with_name('alias').symlink_to('ccache')
         for side in ('build_dir', 'staging_dir'):
             (root / side / 'toolchain-test').mkdir()
         (root / 'build_dir/host/toolchain').symlink_to('../toolchain-test')
         for restored, expected in [('tc', True), ('other', False)]:
             cache.pack(root, self.out, 'toolchain', 'tc')
+            with toolchain_archive.headers(self.out / 'toolchain.tar.zst') as tf:
+                for entry in tf:
+                    self.assertTrue({'atime', 'ctime'}.isdisjoint(entry.pax_headers))
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 cache_recovery.restore('toolchain', root, self.out, 'tc', restored, 'success')
@@ -305,6 +310,7 @@ class BuildCache(unittest.TestCase):
             self.assertEqual(binary.exists(), expected)
             if expected:
                 self.assertEqual(binary.read_bytes(), b'fixture')
+                self.assertEqual(binary.stat().st_mtime_ns, stamp)
             else:
                 self.assertIn('poisoned=true', output.getvalue())
 
