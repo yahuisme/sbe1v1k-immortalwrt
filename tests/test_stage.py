@@ -746,7 +746,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('.file-name.selected{color:var(--ink);font-weight:640;white-space:normal;overflow-wrap:break-word;word-break:normal;', page)
         self.assertIn('@media(max-width:620px)', page)
         mobile = page.split('@media(max-width:620px)')[1].split('@media')[0]
-        self.assertIn('.workspace{padding:16px 20px 24px}', mobile)
+        self.assertIn('.workspace{padding:16px}', mobile)
         self.assertIn('.file-picker{grid-template-columns:minmax(0,1fr)}', mobile)
         self.assertIn('#choose-button{min-height:44px;', mobile)
 

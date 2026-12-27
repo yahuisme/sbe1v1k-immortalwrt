@@ -49,7 +49,7 @@ public partial class Wizard
             "QWRT 可能擦除 CDT，导致无法启动。\n本次解锁：10 秒内短按 Reset 5 次。",
             "QWRT may erase CDT and prevent booting.\nSession unlock: press Reset 5 times within 10 seconds.");
         if (profile == "expanded") return new UiText(
-            "请确认固件支持大分区布局，升级时写入 p28 0:HLOS 和 p27 rootfs，否则勿写入。",
+            "仅刷支持大分区的固件：升级须写入 p28 0:HLOS 和 p27 rootfs。",
             "Only flash firmware that supports Expanded and upgrades p28 0:HLOS and p27 rootfs.");
         if (info.Layout is not (Images.Mark.Unspecified or Images.Mark.Spectrum)) return "";
         UiText target = ProfileName(profile) + (profile == "large"
@@ -78,15 +78,15 @@ public partial class Wizard
         if (profile == "expanded")
         {
             impact += saved.Device.ChangesGeometry(profile)
-                ? new UiText("第 25 分区改名为 stock_hlos，保留原内容，但不保证可恢复系统。",
+                ? new UiText("第 25 分区改名为 stock_hlos，保留内容，不保证可恢复。",
                     " Renames partition 25 to stock_hlos and keeps its contents. Recovery is not guaranteed.")
-                : new UiText("保留第 25 分区 stock_hlos 的内容，但不保证可恢复系统。",
+                : new UiText("保留第 25 分区 stock_hlos，不保证可恢复。",
                     " Keeps partition 25 (stock_hlos). Recovery is not guaranteed.");
-            impact += new UiText("\n内核 32 MiB，根文件系统 512 MiB，固件包上限 545 MiB（含封装）。\np29 系统可写空间 1 GiB；独立的 p42 user_data（4.70 GiB）需手动挂载。",
-                "\nKernel: 32 MiB. Rootfs: 512 MiB. Package limit: 545 MiB including overhead.\np29: 1 GiB writable overlay. Mount the separate p42 user_data (4.70 GiB) manually.");
+            impact += new UiText("\n内核 32 MiB · 根分区 512 MiB · 整包 ≤ 545 MiB\np29 可写 1 GiB · p42 user_data（4.70 GiB）需手动挂载",
+                "\nKernel 32 MiB · Rootfs 512 MiB · Full package ≤ 545 MiB\np29: 1 GiB overlay · Mount p42 user_data (4.70 GiB) manually.");
         }
         else if (saved.Device.Profile == "expanded")
-            impact += new UiText("将覆盖第 25 分区 stock_hlos 的原内容。", " Overwrites the contents of partition 25 (stock_hlos).");
+            impact += new UiText("覆盖第 25 分区 stock_hlos。", " Overwrites the contents of partition 25 (stock_hlos).");
         else if (!keep && (saved.Device.Large || saved.Device.Factory != ""))
             impact += new UiText("覆盖第 25 分区的旧内核，不恢复原厂系统和数据。", " Overwrites the old kernel on partition 25. Does not restore the stock system or data.");
         Caption(Impact, impact);

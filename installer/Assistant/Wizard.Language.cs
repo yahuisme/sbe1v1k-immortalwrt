@@ -39,7 +39,7 @@ public partial class Wizard
         Register(IpLabel, "PC IPv4");
         Register(MaskLabel, "Subnet mask");
         Register(CopyHint, "Click to copy");
-        Register(SetupHint, ". Set manually, leave gateway and DNS blank, then save and refresh.");
+        Register(SetupHint, " · Set IP manually. Leave gateway and DNS blank. Save and refresh.");
         Register(ConfirmLabel, "IP set manually and connected directly to LAN1");
         Register(Next, "Continue");
         Register(Back, "〈 Back");
@@ -48,7 +48,7 @@ public partial class Wizard
         Register(FullBackup, "All partitions (slower)");
         Register(Pick, "Choose Folder");
         Register(EmptyPath, "Backup folder");
-        Register(FolderNote, "Use an unsynced local folder. Keep backups private and device-specific.");
+        Register(FolderNote, "Local, unsynced folder. Private backup for this device only.");
         Register(BackupOnly, "Backup Only");
         Register(Start, "Boot & Back Up");
         Register(ChooseImage, "Choose Other Firmware…");
@@ -63,11 +63,11 @@ public partial class Wizard
         Register(Stop, "Stop");
         Register(CompleteTitle, "Complete");
         Register(CompleteHint, "Firmware written. Keep power and Ethernet connected.");
-        Register(RebootHint, "Click Finish once you see the router reboot automatically.");
+        Register(RebootHint, "Click Finish after you see the automatic reboot.");
         Register(LoginTitle, "First login");
-        Register(RestoreTip, "After exiting, manually set the adapter to obtain IP and DNS automatically.");
+        Register(RestoreTip, "After exit, manually set IP and DNS to automatic.");
         Register(LoginTip, "See the firmware release notes for the address and login details.");
-        Register(PasswordTip, "Verify the model and version. Set an admin password and change the Wi-Fi password.");
+        Register(PasswordTip, "Check model and version. Set admin and Wi-Fi passwords.");
         Register(FinishInstall, "Finish");
         SetLanguage(UseEnglish);
     }

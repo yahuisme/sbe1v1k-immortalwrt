@@ -258,7 +258,7 @@ public partial class Wizard : Window
         Caption(PrepTitle, BackupMode ? new UiText("备份准备", "Backup Preparation") : new UiText("安装准备", "Preparation"));
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
         Caption(BootHint, retryBackup ? new UiText("保持供电和连接。", "Keep power and Ethernet connected.")
-            : BackupMode ? new UiText("按提示通电。已在恢复页请保持供电。", "Power on when prompted. If already in recovery, keep power connected.") : new UiText("路由器断电，提示后通电。", "Leave the router off until prompted."));
+            : BackupMode ? new UiText("按提示通电。已在恢复页请保持供电。", "Power on when prompted. If already in recovery, keep power connected.") : new UiText("提示前保持路由器断电。", "Leave the router off until prompted."));
         if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
     }
 
@@ -464,7 +464,7 @@ public partial class Wizard : Window
         if (retry && valid && Connected)
         {
             ChooseDestination();
-            if (atPage && Resume.IsEnabled) message += new UiText(" 确认仍在恢复页且未写入，再点「重新备份」。", " Confirm the device is still in recovery and nothing was written before clicking Retry Backup.");
+            if (atPage && Resume.IsEnabled) message += new UiText(" 仍在恢复页且未写入，才可重新备份。", " Retry only in recovery, before any write.");
         }
         else
         {
@@ -482,7 +482,7 @@ public partial class Wizard : Window
             (resume ? !backupOnly : retryBackup)) return;
         if (Adapters.SelectedItem is not Link link || !Connected || Output.Text.Length == 0)
         {
-            Notify(new UiText("请确认接线、网卡和备份目录。", "Check the cable, adapter and backup folder."));
+            Notify(new UiText("请检查接线、网卡和备份目录。", "Check the cable, adapter and backup folder."));
             return;
         }
         string target = Output.Text;

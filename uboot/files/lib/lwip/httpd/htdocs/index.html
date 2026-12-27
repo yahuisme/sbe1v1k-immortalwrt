@@ -266,8 +266,8 @@ button{touch-action:manipulation}
   color:var(--amber);
   font-weight:800;
 }
-.warning strong{display:block;color:var(--warn-head);font-size:12px}
-.warning p{margin:3px 0 0;color:var(--warn-body);font-size:14px}
+.warning strong{display:block;color:var(--warn-head);font-size:14px}
+.warning p{margin:4px 0 0;color:var(--warn-body);font-size:13px}
 .actions{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:22px}
 #backup-button{margin-left:auto}
 .action-note{margin:0;color:var(--muted);font-size:12px}
@@ -330,30 +330,32 @@ button{touch-action:manipulation}
 @media(max-width:780px){
   .app{grid-template-columns:1fr}
   .sidebar{min-height:0;padding:16px 14px;border-right:0;border-bottom:1px solid var(--line)}
-  .brand{padding:0 3px 13px}
+  .brand{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 3px 8px}
   .nav{grid-template-columns:1fr 1.55fr 1fr;gap:4px;padding-top:12px}
   .nav-button{justify-content:center;padding:0 7px;font-size:12px;text-align:center}
   .nav-mark{display:none}
   :lang(en) .nav{grid-template-columns:1fr 1.3fr 1fr}
-  .main{padding:20px 13px 28px}
+  .main{padding:16px 12px 24px}
 }
 @media(max-width:620px){
   .topbar{gap:8px;min-height:0;margin-bottom:13px}
   .endpoint{display:none}
-  .surface-head{padding:20px;gap:10px;flex-wrap:wrap}
+  .topbar-title{font-size:15px}
+  .surface-head{padding:16px;gap:8px}
+  .state{min-width:0;max-width:40%;text-align:center}
   .surface-head h1{font-size:23px}
   .facts{grid-template-columns:1fr}
-  .fact{display:flex;justify-content:space-between;gap:12px;padding:8px 20px;border-top:1px solid var(--line);border-left:0}
+  .fact{display:flex;justify-content:space-between;gap:12px;padding:6px 16px;border-top:1px solid var(--line);border-left:0}
   .fact-label{flex:none;margin:0}
   .fact-value{text-align:right;min-width:0;overflow-wrap:anywhere}
   .fact:first-child{border-top:0}
-  .workspace{padding:16px 20px 24px}
+  .workspace{padding:16px}
   .file-picker{grid-template-columns:minmax(0,1fr)}
   #choose-button{min-height:44px;border-right:0;border-bottom:1px solid var(--line)}
-  .warning{margin-top:16px}
+  .warning{margin-top:16px;grid-template-columns:20px minmax(0,1fr);gap:8px;padding:12px}
+  .warning-mark{width:20px;height:20px}
   .file-size{display:none}
-  .file-name{padding-block:8px}
-  :lang(en) .file-name{padding-inline:10px}
+  .file-name{padding:8px 12px;font-size:14px}
   .actions{align-items:stretch;flex-direction:column;gap:8px;margin-top:16px}
   .primary-button{width:100%}
   .progress-section{padding:0 19px 24px}
@@ -406,7 +408,7 @@ button{touch-action:manipulation}
         <header class="surface-head">
           <div>
             <h1 id="view-title" tabindex="-1" data-en="Flash Firmware">刷入固件</h1>
-            <p id="view-copy" data-en="Compatible bootloader required. Otherwise, use the Flash Assistant.">兼容引导可直接恢复，否则请用刷机助手。</p>
+            <p id="view-copy" data-en="Requires a compatible bootloader. Otherwise use Flash Assistant.">兼容引导可直接恢复，否则用刷机助手。</p>
           </div>
           <span class="state" id="state" data-tone="idle" data-en="Idle">待操作</span>
         </header>
@@ -486,7 +488,7 @@ button{touch-action:manipulation}
           </div>
         </section>
       </section>
-      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261227-r2</footer>
+      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261227-r3</footer>
     </div>
   </main>
 </div>
@@ -551,14 +553,14 @@ var uploadStarted=false;
 var profiles={
   firmware:{
     title:["刷入固件","Flash Firmware"],
-    copy:["兼容引导可直接恢复，否则请用刷机助手。","Compatible bootloader required. Otherwise, use the Flash Assistant."],
+    copy:["兼容引导可直接恢复，否则用刷机助手。","Requires a compatible bootloader. Otherwise use Flash Assistant."],
     target:["待核对","Pending"],
     methodLabel:["方式","Method"],
     method:["先校验，再擦写","Verify before flashing"],
     limitLabel:["固件上限","Firmware limit"],
     limit:["待核对","Pending"],
-    help:["仅限当前布局的 sysupgrade 固件。","Choose a sysupgrade image for this layout."],
-    warning:["擦除内核、rootfs 和 rootfs_data，不可回滚。勿断电、拔线或重启。CRC32 不验证来源，请使用可信固件。","Erases kernel, rootfs and rootfs_data. No rollback. Keep power and Ethernet connected. Do not reboot. CRC32 does not verify origin. Use trusted firmware."],
+    help:["选择匹配当前布局的 sysupgrade 固件。","Choose a sysupgrade image for this layout."],
+    warning:["擦除内核、rootfs 和 rootfs_data，不可回滚。勿断电、拔线或重启。CRC32 不验证来源，仅用可信固件。","Erases kernel, rootfs and rootfs_data. No rollback. Keep power and Ethernet connected; do not reboot. CRC32 cannot verify origin. Use trusted firmware."],
     action:["上传并刷入固件","Upload and Flash Firmware"]
   },
   uboot:{
@@ -925,13 +927,11 @@ function updateSha256(bytes){
 }
 
 function inspectUpdate(bytes){
-  var header=new DataView(bytes);
+  var header=new DataView(bytes),text=tarText(new Uint8Array(bytes,0,Math.min(4096,bytes.byteLength)));
   if(bytes.byteLength<40||header.getUint32(0)!==0xd00dfeed||header.getUint32(4)!==bytes.byteLength||
-     !tarText(new Uint8Array(bytes,0,Math.min(4096,bytes.byteLength))).includes("yahuisme,sbe1v1k-web-uboot-v1\0"))
+     !text.includes("yahuisme,sbe1v1k-web-uboot-v1\0"))
     throw new FileError("不是本项目支持的 Web U-Boot 更新文件。","Unsupported Web U-Boot update file.");
-  if(activeLayout==="expanded"&&!tarText(new Uint8Array(bytes,0,Math.min(4096,bytes.byteLength))).includes("expanded-v1\0"))
-    throw new FileError("此引导不支持新大分区。","This bootloader does not support Expanded.");
-  return updateSha256(bytes);
+  return {expanded:text.includes("expanded-v1\0"),digest:updateSha256(bytes)};
 }
 
 async function inspectSelectedFile(file){
@@ -951,8 +951,8 @@ async function inspectSelectedFile(file){
     var snapshot=new Blob([bytes]);
     snapshot.name=file.name;
     selectedFile=snapshot;
-    if(updateMode)updateDigest=inspectUpdate(bytes);
-    else firmwareInfo=inspectSysupgrade(bytes);
+    firmwareInfo=updateMode?inspectUpdate(bytes):inspectSysupgrade(bytes);
+    if(updateMode)updateDigest=firmwareInfo.digest;
     if(epoch!==fileInspection)return;
     selectedFileFormat=updateMode?"itb":"tar";
   }catch(error){
@@ -975,7 +975,8 @@ function fileError(){
   var locked=writeLock();
   if(locked)return locked;
   if(selectedFileFormat!==(updateMode?"itb":"tar"))return selectedFileFormat==="pending"?"":selectedFileFormat;
-  if(updateMode)return "";
+  if(updateMode)return activeLayout==="expanded"&&!firmwareInfo.expanded?
+    ["此引导不支持新大分区。","This bootloader does not support Expanded."]:"";
   var pin=firmwareInfo.layout;
   if((pin&&pin!=="unknown"&&pin!==(activeLayout==="expanded"?"mainline":activeLayout))||
      (firmwareInfo.spectrum?pin==="unknown"&&activeLayout==="large":activeLayout==="qwrt"))
@@ -1038,8 +1039,8 @@ function validateFile(){
       show(fileHelp,error);
       fileHelp.classList.add("error");
     }else{
-      show(fileHelp,updateMode?["已识别引导文件，写入前自动校验。","Boot file recognized. The device will check it before writing."]:
-        firmwareInfo.crc?["已识别 SBE1V1K 固件 · CRC32 通过","SBE1V1K firmware recognized. CRC32 passed."]:
+      show(fileHelp,updateMode?["已识别引导文件 · 写入前校验","Boot file recognized. The device will check it before writing."]:
+        firmwareInfo.crc?["已识别 SBE1V1K 固件 · CRC32 通过","SBE1V1K · CRC32 verified"]:
         ["固件无 fwtool 校验信息，仅检查结构。","No fwtool checksum. Structure checked only."]);
       fileHelp.classList.add("ok");
     }
@@ -1217,11 +1218,11 @@ function updateServerProgress(data){
   setProgress("erase",erase,erase===100?"complete":phase===1?"active":"");
   setProgress("write",write,phase===2?"active":"");
   if(phase===1){
-    setState(["擦除中","Erasing"],"working",["正在擦除目标分区，勿断电。","Erasing target partitions. Keep power on."]);
+    setState(["擦除中","Erasing"],"working",["正在擦除目标分区。","Erasing target partitions."]);
   }else{
     setState(["写入中","Writing"],"working",
       data.write_total&&data.write_done===data.write_total?
-      ["等待 eMMC 回读校验，勿断电。","Waiting for eMMC readback verification. Keep power on."]:["正在写入 eMMC，勿断电。","Writing to eMMC. Keep power on."]);
+      ["等待 eMMC 回读校验。","Waiting for eMMC readback verification."]:["正在写入 eMMC。","Writing to eMMC."]);
   }
 }
 
@@ -1406,7 +1407,7 @@ function sendUpload(){
     }
     setProgress("upload",100,"complete");
     waitForResult();
-    if(!writeSeen)setState(["等待结果","Waiting"],"working",["上传完成，等待设备确认写入结果。","Upload complete. Waiting for the device to confirm the write."]);
+    if(!writeSeen)setState(["等待结果","Waiting"],"working",["上传完成，等待写入结果。","Uploaded. Waiting for the write result."]);
     pollStatus(pollEpoch);
   });
   xhr.addEventListener("error",function(){

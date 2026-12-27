@@ -474,6 +474,15 @@ async function checkUpdate() {
   old[capability] = 0;
   const expanded = await page({...ready, ...expandedInfo}, expandedRows(), '#uboot');
   assert.ok((await select(expanded, old)).disabled && !expanded.posts.length);
+  // An update selected before device detection must follow the live layout.
+  const detecting = await page({...ready, ...expandedInfo, u_boot: ''}, expandedRows(), '#uboot');
+  const update = await select(detecting, old);
+  detecting.info.u_boot = about.u_boot;
+  await detecting.timers[1000]();
+  assert.equal(detecting.context.activeLayout, 'expanded');
+  update.emit('click'); detecting.get('confirm-write').emit('click');
+  assert.ok(update.disabled && !detecting.posts.length, 'old FIT became eligible on Expanded');
+  assert.equal((await select(detecting)).disabled, false);
   const lost = await page(ready, partitions(), '#uboot');
   assert.equal((await select(lost, old)).disabled, false);
   for (const size of [0, 55, 56, 63, 64, 65, 4 * MiB]) {

@@ -167,7 +167,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261227-r2" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261227-r3" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -306,7 +306,7 @@
         </StackPanel>
        </Grid>
        <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap"
-                  AutomationProperties.LiveSetting="Polite"><Run x:Name="CopyHint" Text="点击数字复制"/><Run x:Name="SetupHint">。手动设置，网关和 DNS 留空，保存后点「刷新」。</Run></TextBlock>
+                  AutomationProperties.LiveSetting="Polite"><Run x:Name="CopyHint" Text="点击数字复制"/><Run x:Name="SetupHint"> · 手动设置，网关和 DNS 留空，保存后刷新。</Run></TextBlock>
       </StackPanel>
      </Border>
      <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
@@ -339,7 +339,7 @@
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock x:Name="FolderNote" Style="{StaticResource Note}">选本地非同步目录。备份仅限本机，勿公开。</TextBlock>
+     <TextBlock x:Name="FolderNote" Style="{StaticResource Note}">本地非同步目录 · 备份仅限本机，勿公开。</TextBlock>
      <CheckBox x:Name="BackupOnly" Margin="0,16,0,0" HorizontalAlignment="Center">仅备份，不刷入固件</CheckBox>
      <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0"/>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
@@ -389,15 +389,15 @@
             StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M26,48 L42,64 71,33"/>
      </Grid>
      <TextBlock x:Name="CompleteTitle" Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive">刷机完成</TextBlock>
-     <TextBlock Style="{StaticResource Note}" FontSize="16"><Run x:Name="CompleteHint">固件写入完成，勿断电、拔线。</Run><LineBreak/><Run x:Name="RebootHint">看到自动重启后点「完成」。</Run></TextBlock>
+     <TextBlock Style="{StaticResource Note}" FontSize="16"><Run x:Name="CompleteHint">固件写入完成，勿断电、拔线。</Run><LineBreak/><Run x:Name="RebootHint">看到自动重启后再点「完成」。</Run></TextBlock>
      <Expander x:Name="LoginDetails" IsExpanded="False" Margin="0,16,0,0" HorizontalAlignment="Center">
       <Expander.Header>
        <TextBlock x:Name="LoginTitle" Foreground="{StaticResource Muted}">首次登录</TextBlock>
       </Expander.Header>
       <StackPanel Margin="0,8,0,0">
-       <TextBlock x:Name="RestoreTip" TextWrapping="Wrap">退出后，手动将网卡设为自动获取 IP 和 DNS。</TextBlock>
+       <TextBlock x:Name="RestoreTip" TextWrapping="Wrap">退出后手动设为自动获取 IP 和 DNS。</TextBlock>
        <TextBlock x:Name="LoginTip" TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号以固件发布说明为准。</TextBlock>
-       <TextBlock x:Name="PasswordTip" TextWrapping="Wrap" Margin="0,4,0,0">核对型号和版本，设置管理员密码，修改 Wi-Fi 密码。</TextBlock>
+       <TextBlock x:Name="PasswordTip" TextWrapping="Wrap" Margin="0,4,0,0">核对型号与版本，设置管理和 Wi-Fi 密码。</TextBlock>
       </StackPanel>
      </Expander>
      <Button x:Name="FinishInstall" Click="Finish" Style="{StaticResource Primary}">完成</Button>
