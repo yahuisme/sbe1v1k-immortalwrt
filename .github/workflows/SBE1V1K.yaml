@@ -485,10 +485,10 @@ jobs:
 
         - 上游源码：[ImmortalWrt master](https://github.com/immortalwrt/immortalwrt/tree/master) · [${revision}](https://github.com/immortalwrt/immortalwrt/commit/${core})
         - 构建时间：${build_time} · [构建详情](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})
-        - [首次免拆安装](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#first)：先下载并校验固件和 Windows x64 离线助手。首装可选默认（mainline）或大分区（expanded），共用同一份固件。
-        - [日常升级](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#upgrade)：在 LuCI 上传校验后的 \`squashfs-sysupgrade.bin\`。
-        - [网页恢复](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#recovery)：沿用当前布局，清空系统和配置。
-        - [更新 Web U-Boot](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#web-uboot)：仅适用于已安装本项目 Web U-Boot 且网页支持单独更新的设备。校验后上传 \`SBE1V1K-Web-U-Boot.itb\`，不改变分区布局和系统。
+        - [首次免拆安装](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#first)：使用同版 Windows x64 刷机助手和固件。默认（mainline）和大分区（expanded）共用一份固件。安装会清空系统和配置。
+        - [日常升级](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#upgrade)：在 LuCI 上传 \`*-squashfs-sysupgrade.bin\`，校验通过后升级。
+        - [网页恢复](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#recovery)：须已安装本项目 Web U-Boot。保留布局，清空系统和配置。
+        - [更新 Web U-Boot](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#web-uboot)：仅在恢复中心支持单独更新时使用 \`SBE1V1K-Web-U-Boot.itb\`，不改变分区布局和系统。
 
         [English guide](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.en.md#first) · [预装应用](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#预装应用) · [默认设置](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#默认设置)
         EOF

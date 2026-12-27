@@ -6,27 +6,24 @@ Firmware for the Spectrum / Askey SBE1V1K, built from the [official ImmortalWrt 
 
 ## Downloads
 
-[Latest release](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [Install or reinstall](sbe1v1k-first-flash.en.md#first) · [Upgrade](sbe1v1k-first-flash.en.md#upgrade) · [Web recovery](sbe1v1k-first-flash.en.md#recovery) · [Update Web U-Boot](sbe1v1k-first-flash.en.md#web-uboot)
-
-SBE1V1K Assistant detects firmware from the same release. You can also select a compatible OpenWrt or ImmortalWrt image. Upgrades and web recovery need only the firmware. [Check layout and file compatibility](sbe1v1k-first-flash.en.md#files) first.
+[Latest release](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [Choose files for your device](sbe1v1k-first-flash.en.md#files)
 
 | File | Use |
 | --- | --- |
-| `*-squashfs-sysupgrade.bin` | Install, upgrade or recover. Do not unpack. |
-| `SBE1V1K-Assistant-win-x64.zip` | Offline assistant for Windows x64. Extract the entire ZIP and run `SBE1V1K 刷机助手.exe`. |
-| `SBE1V1K-Web-U-Boot.itb` | Update an existing compatible Web U-Boot through its web interface without reinstalling the system. |
-| `SHA256SUMS` | Optional SHA-256 checksums for all three files. |
+| `*-squashfs-sysupgrade.bin` | [Install or reinstall](sbe1v1k-first-flash.en.md#first), [upgrade](sbe1v1k-first-flash.en.md#upgrade) or [recover](sbe1v1k-first-flash.en.md#recovery). Do not unpack. |
+| `SBE1V1K-Assistant-win-x64.zip` | Install, reinstall or [back up only](sbe1v1k-first-flash.en.md#backup). On Windows x64, extract the entire ZIP and run `SBE1V1K 刷机助手.exe`. |
+| `SBE1V1K-Web-U-Boot.itb` | [Update an installed Web U-Boot](sbe1v1k-first-flash.en.md#web-uboot) without changing the system or settings. |
+| `SHA256SUMS` | Verify the SHA-256 checksums of these files. |
 
-**Installation, reinstallation and web recovery erase the system and settings.** Web recovery and standalone bootloader updates each require an installed version of Web U-Boot that supports the operation.
+**Installation, reinstallation and web recovery erase the system and settings.** Install or reinstall with the Assistant and firmware from the same release. Upgrades and web recovery need only the firmware. Web recovery requires this project's installed Web U-Boot.
 
 ## Features
 
+- Install without opening the case if the original low-level bootloader is intact. The Assistant backs up and verifies partitions before installation and can [switch layouts](sbe1v1k-first-flash.en.md#layout).
+- One image supports Mainline (`mainline`, default) and Expanded (`expanded`), with 512 MiB and 1 GiB of writable space respectively. [Other firmware](sbe1v1k-first-flash.en.md#compatibility)
 - Switch between Simplified Chinese and English offline in the upper right of the Assistant or Web U-Boot.
-- With the original low-level bootloader intact, you don't need to restore the stock OS. The Assistant backs up and verifies critical partitions by default, or all partitions on request, before installation.
-- If the Assistant detects a compatible bootloader, it defaults to **Reinstall System Only**. **Full Install** also updates Web U-Boot.
-- One image supports Mainline (`mainline`, default) and Expanded (`expanded`), with 512 MiB and 1 GiB of writable system space respectively. Use the Assistant to [switch layouts](sbe1v1k-first-flash.en.md#layout). Web U-Boot and the Assistant also recognize QWRT for compatible third-party firmware.
-- Software and hardware flow offloading are enabled by default. Results depend on the driver and traffic type.
-- Includes Simplified Chinese translations for LuCI and the Aurora theme. The Storage section on the overview page shows the eMMC model, capacity, estimated wear and pre-EOL status.
+- Software and hardware flow offloading are on by default. Results depend on the driver and traffic.
+- LuCI includes Simplified Chinese and the Aurora theme. The overview shows the eMMC model, capacity, estimated wear and pre-EOL status.
 
 ## Included apps
 
@@ -51,7 +48,7 @@ These apply after a fresh install or an upgrade without keeping settings. Set an
 - Hostname: `SBE1V1K`
 - LAN IPv6: router advertisements enabled, DHCPv6 server disabled
 
-When all three bands are first detected and the wireless configuration is empty, the system applies these settings by band without renumbering radios. Upgrades that keep settings preserve your Wi-Fi configuration. Set the country code (default `US`) to comply with local regulations. Power levels are configured values, not measurements.
+These presets apply when all three bands are detected and Wi-Fi is unconfigured. Keeping settings preserves Wi-Fi configuration. Adjust the country code (default `US`) to local regulations. Power levels are settings, not measurements.
 
 | Setting | 2.4 GHz | 5 GHz | 6 GHz |
 | --- | --- | --- | --- |

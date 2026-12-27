@@ -4,27 +4,28 @@
 
 ## 自动构建
 
-助手和 Web U-Boot 共用页脚版本号 `YYYYMMDD-rN`。任一工具有改动时同步更新，按香港日期从 `r1` 起，当天后续更新递增。仅重新构建不改号。
+[GitHub Actions](https://github.com/yahuisme/sbe1v1k-immortalwrt/blob/main/.github/workflows/SBE1V1K.yaml) 并行构建固件和引导。引导通过校验后才构建助手。
 
-[构建工作流](https://github.com/yahuisme/sbe1v1k-immortalwrt/blob/main/.github/workflows/SBE1V1K.yaml)并行构建固件和引导。引导校验通过后构建 Windows 助手，发布时再与同版固件配对。
+1. **引导**：在 Ubuntu 24.04 上生成前置启动器和 Web U-Boot，校验两份文件。
+2. **助手**：用 .NET 8 编译 [Windows x64 应用](https://github.com/yahuisme/sbe1v1k-immortalwrt/tree/main/installer/Assistant)，内置两份引导文件的长度和 SHA-256。自检通过后打包。
+3. **发布**：将已校验固件的 SHA-256 写入助手 ZIP 的 `boot/firmware.sha256`。从 ZIP 原样提取 `boot/sbe1v1k-chainloader.itb`，以 `SBE1V1K-Web-U-Boot.itb` 发布。`SHA256SUMS` 覆盖这三项下载。
 
-1. **Web U-Boot**：在 Ubuntu 24.04 上构建并校验前置启动器和带中文恢复页的 Web U-Boot。
-2. **刷机助手**：用 .NET 8 直接编译 [C# / WPF 源码](https://github.com/yahuisme/sbe1v1k-immortalwrt/tree/main/installer/Assistant)，生成 Windows x64 应用，内置两份引导文件的长度和 SHA-256，通过自检后打包。
-3. **发布**：将同版固件的 SHA-256 写入助手 ZIP 的 `boot/firmware.sha256`。从已校验的 ZIP 中原样提取 `boot/sbe1v1k-chainloader.itb`，以 `SBE1V1K-Web-U-Boot.itb` 发布。`SHA256SUMS` 覆盖固件、助手和独立引导文件。
+两款工具共用页脚版本 `YYYYMMDD-rN`。任一工具有改动时同步更新，按香港日期从 `r1` 起递增。仅重新构建不改号。
 
 ## 单独重建引导
 
-此命令只构建引导文件，不生成 Windows 助手或系统固件。
-
-在 Ubuntu 24.04 x86_64 上安装下方依赖，进入仓库的 `uboot/` 或助手解压后的 `licenses/`。确认 `../new-bundle` 不存在后执行：
+只生成引导文件，不生成助手或系统固件。在 Ubuntu 24.04 x86_64 上安装下方依赖，进入仓库的 `uboot/` 或助手包的 `licenses/`。输出目录 `../new-bundle` 必须不存在。
 
 ```sh
 bash build.sh ../new-bundle
 ```
 
-成功后，`../new-bundle/boot/` 包含两份引导文件，`../new-bundle/licenses/` 包含源码、定制文件、脚本和许可。
+构建成功后，检查 `../new-bundle/`：
 
-已安装依赖且目录中有随包源码 `http-uboot-source.tar.gz` 时可离线重建。缺少源码包时，脚本会下载并校验固定版本。
+- `boot/`：`rtq7300t_boot_auto_upgrade_fw.img` 和 `sbe1v1k-chainloader.itb`。
+- `licenses/`：上游源码、定制文件、构建脚本和许可。
+
+离线重建需预装依赖，并将 `http-uboot-source.tar.gz` 放在 `build.sh` 旁。缺少源码包时脚本会下载并校验固定版本。
 
 <details>
 <summary>安装构建依赖</summary>
@@ -42,7 +43,7 @@ sudo apt-get install -y --no-install-recommends \
 
 ## 技术参考与致谢
 
-感谢 aosudh（繁星若尘）分享[《三台 SBE1V1K 刷机全记录》](https://aosudh.github.io/posts/sbe1v1k-openwrt-qwrt-guide)。文中使用 Windows 和 Tftpd64 引导原厂设备，再从内存启动 Web U-Boot，为本项目的免拆安装流程提供了实机参考。刷机助手内置 DHCP 和 TFTP 服务，无需安装 Tftpd64。
+感谢 aosudh（繁星若尘）分享[《三台 SBE1V1K 刷机全记录》](https://aosudh.github.io/posts/sbe1v1k-openwrt-qwrt-guide)。文中的原厂网络引导流程为免拆安装提供了实机参考。助手内置 DHCP 和 TFTP 服务，无需安装 Tftpd64。
 
 ## 源码与许可
 
