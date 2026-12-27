@@ -17,13 +17,16 @@ internal static partial class Recovery
         Plan.SystemOnly => source.Large,
         Plan.Mainline => false,
         Plan.Large => true,
-        _ => throw new InvalidDataException("未知安装方式。")
+        _ => throw new UiText("未知安装方式。",
+            "Unknown installation mode.").Invalid()
     };
 
     internal enum Phase { Check, Prepare, Upload, UploadAndWrite, Repartition, Confirm, AwaitWrite }
-    internal sealed class Refused() : Exception("设备拒绝了本次操作，未写入。") { }
-    internal sealed class WriteFailed(bool boot = false) : Exception(boot
-        ? "设备报告分区表或引导写入失败，未提交固件。" : "设备报告固件写入失败，未安排自动重启。") { }
+    internal sealed class Refused() : UiException(new UiText("设备拒绝了本次操作，未写入。",
+        "The device rejected the request. Nothing was written.")) { }
+    internal sealed class WriteFailed(bool boot = false) : UiException(boot
+        ? new UiText("设备报告分区表或引导写入失败，未提交固件。", "Partition table or bootloader write failed. Firmware not submitted.")
+        : new UiText("设备报告固件写入失败，未安排自动重启。", "Firmware write failed. No automatic reboot scheduled.")) { }
 
     static bool TransientRead(Exception ex) => ex switch
     {
@@ -75,7 +78,8 @@ internal static partial class Recovery
         bool keep = plan == Plan.SystemOnly;
         bool large = TargetLarge(plan, source);
         if (!source.Paired || (keep && (!source.Ready || source.Factory != "")) || (!large && !saved.CanMainline))
-            throw new InvalidDataException("当前引导或分区布局不支持此操作。");
+            throw new UiText("当前引导或分区布局不支持此操作。",
+                "The current bootloader or layout does not support this operation.").Invalid();
         string target = large ? "large" : "mainline";
         string suffix = "?format=tar&profile=" + target + "&board=askey_sbe1v1k";
         async Task Identify(bool migrated)
@@ -84,19 +88,23 @@ internal static partial class Recovery
             int required = migrated || (source.Factory == "" && source.Large == large) ? image.Length : 0;
             var device = CheckProfile(await InstallRead(ct => Read(client, "/about", ct, install: true), token), required);
             if (device != (migrated ? new Device(large, true, true) : source))
-                throw new InvalidDataException("引导或布局与预期不符。");
+                throw new UiText("引导或布局与预期不符。",
+                    "Unexpected bootloader or partition layout.").Invalid();
             string json = await InstallRead(ct => Read(client, "/partitions", ct, install: true), token);
             var live = Layout.Parse(json, large: device.Large, factory: device.Factory);
             string Expected(string name) => saved.Manifest.Single(row => row.FileName == name).Digest;
-            if (!large && !live.CanMainline) throw new InvalidDataException("容量不足，无法使用默认布局。");
+            if (!large && !live.CanMainline) throw new UiText("容量不足，无法使用默认布局。",
+                "Not enough storage for the mainline layout.").Invalid();
             if (source.Factory == device.Factory && source.Large == device.Large && !string.Equals(Expected("partitions.json"),
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("当前分区表与备份不符。");
+                throw new UiText("当前分区表与备份不符。",
+                    "The partition table no longer matches the backup.").Invalid();
             // Compare the device's calibration partition without logging its contents.
             var art = live.Images.Single(p => p.Route == "/backup/partition-20.bin");
             string artDigest = await InstallRead(ct => Download(client, Stream.Null, art, new byte[131072], ct, install: true), token);
             if (artDigest != Expected(art.FileName))
-                throw new InvalidDataException("设备校准数据与本次备份不符。");
+                throw new UiText("设备校准数据与本次备份不符。",
+                    "Device calibration data does not match this backup.").Invalid();
         }
 
         async Task Post(string path, HttpContent body)
@@ -105,7 +113,8 @@ internal static partial class Recovery
             request.Headers.ConnectionClose = true;
             using var response = await client.SendAsync(request, token);
             if (response.StatusCode != HttpStatusCode.OK || await response.Content.ReadAsStringAsync(token) != "OK")
-                throw new InvalidDataException("设备未确认本次请求。");
+                throw new UiText("设备未确认本次请求。",
+                    "The device did not acknowledge the request.").Invalid();
         }
 
         bool bootInstalled = false;
@@ -132,7 +141,8 @@ internal static partial class Recovery
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
                 if (status.RootElement.GetProperty("update_sha256").GetString() != "" ||
                     status.RootElement.GetProperty("update_id").GetString() != "")
-                    throw new InvalidDataException("检测到网页更新状态，停止助手操作。");
+                    throw new UiText("检测到网页更新状态，停止助手操作。",
+                        "Web update detected. Assistant stopped.").Invalid();
                 int phase = Field("phase");
                 int done = Field("done");
                 int erased = Field("erase_done"), written = Field("write_done");
@@ -154,7 +164,8 @@ internal static partial class Recovery
                      totals == (erase, bytes, progress) && erased <= erase && (written == 0 || erased == erase)) &&
                     done == erased + written)
                     throw new WriteFailed(boot);
-                if (Field("error") != 0 || phase < 0) throw new InvalidDataException("设备报告操作失败。");
+                if (Field("error") != 0 || phase < 0) throw new UiText("设备报告操作失败。",
+                    "The device reported a failure.").Invalid();
                 if (phase == expected && Field("in_progress") == 0 && Field("reboot") == reboot &&
                     Field("prepared") == (expected == 4 ? 1 : 0) && Field("ok") == (complete ? 1 : 0) &&
                     totals == (erase, bytes, progress) && erased == erase &&
@@ -174,7 +185,8 @@ internal static partial class Recovery
                 if ((boot && bootInstalled) || !(pending || validating || writing) ||
                     done != erased + written || done < lastDone || Field("in_progress") != (phase == 0 ? 0 : 1) ||
                     Field("prepared") != 0 || Field("reboot") != 0 || Field("ok") != 0)
-                    throw new InvalidDataException("设备状态与本次操作不匹配。");
+                    throw new UiText("设备状态与本次操作不匹配。",
+                        "Device status does not match this operation.").Invalid();
                 planSeen |= writing;
                 if (phase != lastPhase || done > lastDone)
                 {

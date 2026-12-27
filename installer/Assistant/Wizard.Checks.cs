@@ -6,7 +6,7 @@ namespace Assistant;
 public partial class Wizard
 {
     // Simulate the Windows snapshot, not the result of address validation.
-    internal static (string? Error, bool Pending) CheckSnapshot(Link link, bool allowDown)
+    internal static (UiText? Error, bool Pending) CheckSnapshot(Link link, bool allowDown)
     {
         var address = new Link.IPv4(Link.Boot, 16, DuplicateAddressDetectionState.Preferred,
             PrefixOrigin.Manual, SuffixOrigin.Manual);
@@ -17,7 +17,7 @@ public partial class Wizard
             return (null, Link.CheckAddress(link.Index == 3 ? OperationalStatus.Down : OperationalStatus.Up,
                 allowDown, true, [address]));
         }
-        catch (System.IO.IOException ex) { return (ex.Message, false); }
+        catch (System.IO.IOException ex) { return (UiText.Error(ex), false); }
     }
 
     // Exercise the published window without opening a socket or a folder picker.
@@ -53,6 +53,7 @@ public partial class Wizard
                     throw new InvalidOperationException("Wrong step indicator");
         }
 
+        SetLanguage(false);
         LayoutPage();
         CheckSteps(1);
         if (Repository.NavigateUri != new Uri("https://github.com/yahuisme/sbe1v1k-immortalwrt") ||
@@ -84,9 +85,36 @@ public partial class Wizard
         if (Adapters.SelectedIndex != 0 || Next.IsEnabled || Confirmed.IsEnabled)
             throw new InvalidOperationException("Disconnected adapter replaced the selection");
         Adapters.SelectedIndex = 1;
-        if (Next.IsEnabled || !Confirmed.IsEnabled || !NetworkHint.Text.Contains("通电后") ||
+        if (Next.IsEnabled || !Confirmed.IsEnabled || !NetworkHint.Text.Contains("已检测到有线网卡") ||
+            !NetworkHint.Text.Contains("通电后") ||
             ManualAddress.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Pending address bypassed confirmation or lost cue");
+        LayoutPage();
+        string? copied = null;
+        copyText = text => copied = text;
+        try
+        {
+            void ClickValue(System.Windows.Controls.Button button, string expected)
+            {
+                copied = null;
+                button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                if (!button.IsEnabled || button.ActualWidth <= 0 || copied != expected ||
+                    CopyHint.Text != "已复制" || Confirmed.IsChecked == true || Next.IsEnabled)
+                    throw new InvalidOperationException("Network value copy failed or changed confirmation");
+            }
+            ClickValue(CopyIp, "172.16.252.252");
+            ClickValue(CopyMask, "255.255.0.0");
+            English.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            LayoutPage();
+            if (CopyHint.Text != "Copied" || !NetworkHint.Text.Contains("power-on") || Next.IsEnabled ||
+                !Equals(Next.Content, "Continue") || !Equals(CopyLink.Header, "Copy Repository Link"))
+                throw new InvalidOperationException("Language switch changed pending network setup");
+            Chinese.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            copyText = _ => throw new System.Runtime.InteropServices.ExternalException();
+            CopyIp.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            if (!CopyHint.Text.Contains("复制失败")) throw new InvalidOperationException("Clipboard error hidden");
+        }
+        finally { copyText = Clipboard.SetText; }
         Confirmed.IsChecked = true;
         if (!Next.IsEnabled) throw new InvalidOperationException("Missing next action");
         var renamed = pending with { Label = "LAN1" };
@@ -235,7 +263,7 @@ public partial class Wizard
         if (!Notice.Text.Contains("若仍按住 Reset，请松手")) throw new InvalidOperationException("Missing release on failure");
         BeginSession(true);
         PageReady(true);
-        if (StopMessage("已停止。") != "已停止。") throw new InvalidOperationException("Unexpected Reset cue");
+        if (StopMessage("已停止。").Zh != "已停止。") throw new InvalidOperationException("Unexpected Reset cue");
         BeginSession(false);
         Prompt(Tftp.Cue.Ready);
         PageReady(false);
@@ -274,7 +302,7 @@ public partial class Wizard
                 throw new InvalidOperationException("Wrong mainline target or reverse warning");
             firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Large } };
             UpdateImpact();
-            if (Write.IsEnabled || !FirmwareHint.Text.Contains("不符")) throw new InvalidOperationException("Wrong target enabled");
+            if (Write.IsEnabled || !FirmwareHint.Text.Contains("不匹配")) throw new InvalidOperationException("Wrong target enabled");
             Expanded.IsChecked = true;
             if (!Write.IsEnabled || FirmwareHint.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Stale refusal");
             firmware = sample;
@@ -333,6 +361,19 @@ public partial class Wizard
         Expanded.IsChecked = true;
         if (!Impact.Text.Contains("27")) throw new InvalidOperationException("Missing destructive warning");
         CheckSteps(4);
+        var selected = firmware;
+        string folder = Output.Text;
+        Log(new UiText("保留记录", "Keep this entry"));
+        SetLanguage(true);
+        LayoutPage();
+        if (!ReferenceEquals(firmware, selected) || Output.Text != folder || !CheckedFile.Text.Contains(imageName) ||
+            !LogBox.Text.Contains("Keep this entry") || !Impact.Text.Contains("partition 27 onward") ||
+            Selection != Recovery.Plan.Large || !Write.IsEnabled || !Equals(Write.Content, "Full Install") ||
+            Write.ActualWidth <= 0 || Write.ActualWidth > Viewport.ActualWidth || automatic.IsCompleted)
+            throw new InvalidOperationException("Language switch changed installation options");
+        SetLanguage(false);
+        if (!LogBox.Text.Contains("保留记录") || !Impact.Text.Contains("重建"))
+            throw new InvalidOperationException("Could not restore original activity log and warning");
         // Drive the same async UI boundary as InstallNow. No device calls or modal prompts.
         Recovery.Phase[] full = [Recovery.Phase.Check, Recovery.Phase.Prepare, Recovery.Phase.Upload,
             Recovery.Phase.Repartition, Recovery.Phase.Confirm, Recovery.Phase.AwaitWrite];

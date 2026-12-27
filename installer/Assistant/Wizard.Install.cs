@@ -7,46 +7,47 @@ public partial class Wizard
     Recovery.Plan Selection => KeepBoot.IsChecked == true ? Recovery.Plan.SystemOnly
         : Expanded.IsChecked == true ? Recovery.Plan.Large : Recovery.Plan.Mainline;
 
-    static string Compatibility(Images.Contents info, bool large)
+    static UiText Compatibility(Images.Contents info, bool large)
     {
-        if (!info.Accepts(large)) return "固件布局声明或容量与目标分区不符，请更换固件。";
+        if (!info.Accepts(large)) return new UiText("布局或大小不匹配，请更换固件。", "Wrong layout or size. Choose different firmware.");
         if (info.Layout != Images.Mark.Unspecified) return "";
-        string target = large ? "大分区（升级写入 kernel）" : "默认布局（升级写入 0:HLOS）";
-        return $"固件未声明布局。请向发布者确认支持{target}，未确认前请勿写入。";
+        UiText target = large ? new UiText("大分区（升级写入 kernel）", "Large (upgrades write to kernel)") : new UiText("默认布局（升级写入 0:HLOS）", "Mainline (upgrades write to 0:HLOS)");
+        return new UiText($"固件未声明布局。请向发布者确认支持{target.Zh}，否则勿写入。",
+            $"No layout specified. Do not flash unless the publisher confirms support for {target.En}.");
     }
 
     void UpdateImpact()
     {
         bool keep = Selection == Recovery.Plan.SystemOnly;
-        Write.Content = keep ? "重装系统" : "完整安装";
+        Caption(Write, keep ? new UiText("重装系统", "Reinstall System") : new UiText("完整安装", "Full Install"));
         if (backup is not { } saved || firmware is not { } package) return;
         bool large = Recovery.TargetLarge(Selection, saved.Device);
         Write.IsEnabled = package.Info.Accepts(large);
-        string warning = Compatibility(package.Info, large);
-        FirmwareHint.Text = warning;
-        FirmwareHint.Visibility = warning.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        Impact.Text = keep ? "保留 Web U-Boot、启动设置和分区表。" :
-            (saved.Device.Factory is "gap" or "compact" ? "复制第 25 分区到空闲区，补建第 26 分区。" : "") +
-            (saved.Device.Factory == "" && large == saved.Device.Large ? "保留分区表。" : "重建分区表，第 27 分区起的数据将丢失。") +
-            $"更新 Web U-Boot（第 {(large ? 27 : 40)} 分区）和启动设置。" +
-            ((saved.Device.Large || saved.Device.Factory != "") && !large ? "覆盖第 25 分区的旧内核，不恢复原厂系统和数据。" : "");
+        UiText warning = Compatibility(package.Info, large);
+        Caption(FirmwareHint, warning);
+        FirmwareHint.Visibility = warning.Zh.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        Caption(Impact, keep ? new UiText("保留 Web U-Boot、启动设置和分区表。", "Keeps Web U-Boot, boot settings and the partition table.") :
+            (saved.Device.Factory is "gap" or "compact" ? new UiText("复制第 25 分区到空闲区，补建第 26 分区。", "Copies partition 25 to free space to recreate partition 26. ") : "") +
+            (saved.Device.Factory == "" && large == saved.Device.Large ? new UiText("保留分区表。", "Keeps the partition table. ") : new UiText("重建分区表，第 27 分区起的数据将丢失。", "Rebuilds the partition table. All data from partition 27 onward will be lost. ")) +
+            new UiText($"更新 Web U-Boot（第 {(large ? 27 : 40)} 分区）和启动设置。", $"Updates Web U-Boot (partition {(large ? 27 : 40)}) and boot settings. ") +
+            ((saved.Device.Large || saved.Device.Factory != "") && !large ? new UiText("覆盖第 25 分区的旧内核，不恢复原厂系统和数据。", "Overwrites the old kernel on partition 25. Does not restore the stock system or data.") : ""));
     }
 
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>
     {
         attempted |= phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition;
         writeRequestConfirmed |= phase == Recovery.Phase.AwaitWrite;
-        string text = phase switch
+        UiText text = phase switch
         {
-            Recovery.Phase.Check => "正在复核安装条件",
-            Recovery.Phase.Repartition => "正在安装 Web U-Boot",
-            Recovery.Phase.Confirm => "正在核对分区与写入权限",
-            Recovery.Phase.Prepare => "正在准备接收固件",
-            Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite => "正在上传固件",
-            Recovery.Phase.AwaitWrite => "正在确认写入结果",
+            Recovery.Phase.Check => new UiText("正在复核安装条件", "Checking installation requirements"),
+            Recovery.Phase.Repartition => new UiText("正在安装 Web U-Boot", "Installing Web U-Boot"),
+            Recovery.Phase.Confirm => new UiText("正在核对分区与写入权限", "Checking partitions and write access"),
+            Recovery.Phase.Prepare => new UiText("准备接收固件", "Preparing to receive firmware"),
+            Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite => new UiText("正在上传固件", "Uploading firmware"),
+            Recovery.Phase.AwaitWrite => new UiText("正在确认写入结果", "Checking write result"),
             _ => throw new InvalidOperationException()
         };
-        Present(Press, text, "勿断电、拔线、重启或退出助手。");
+        Present(Press, text, new UiText("勿断电、拔线、重启或退出助手。", "Do not disconnect power or Ethernet, reboot or exit."));
         Log(text);
     });
 
@@ -58,14 +59,14 @@ public partial class Wizard
         var plan = Selection;
         bool large = Recovery.TargetLarge(plan, saved.Device);
         if (!package.Info.Accepts(large)) return;
-        string warning = Compatibility(package.Info, large);
-        string action = plan == Recovery.Plan.SystemOnly ? "仅重装系统" : "完整安装";
+        UiText warning = Compatibility(package.Info, large);
+        string action = plan == Recovery.Plan.SystemOnly ? T("仅重装系统", "Reinstall System") : T("完整安装", "Full Install");
         if (MessageBox.Show(this,
-            $"SBE1V1K · {(large ? "大分区" : "默认布局")}\n{imageName}\n\n" +
-            $"{InstallHint.Text}备份不能保证整机还原。\n{Impact.Text}\n\n" +
-            (package.Pin == null ? "来源未验证，请核对发布者提供的 SHA-256。\n" : "") +
-            (warning.Length == 0 ? "" : warning + "\n") +
-            $"底层引导已更换或不明时，请选「否」。\n\n确认{action}？", "确认写入", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+             $"SBE1V1K · {(large ? T("大分区", "Large") : T("默认布局", "Mainline"))}\n{imageName}\n\n" +
+            InstallHint.Text + T("备份不保证整机还原。", " A backup cannot guarantee full recovery.") + $"\n{Impact.Text}\n\n" +
+            (package.Pin == null ? T("来源未验证，请核对发布者的 SHA-256。\n", "Source unverified. Check the publisher’s SHA-256.\n") : "") +
+            (warning.Zh.Length == 0 ? "" : warning.Get(english) + "\n") +
+            T($"底层引导已更换或不明，请选「否」。\n\n确认{action}？", $"Select No if the low-level bootloader was replaced or its origin is unknown.\n\nProceed with {action}?"), T("确认写入", "Confirm Flash"), MessageBoxButton.YesNo, MessageBoxImage.Warning,
             MessageBoxResult.No) != MessageBoxResult.Yes) return;
         await RunInstall(() => Task.Run(() => Recovery.Install(link, saved, package, plan, ReportInstall)));
     }
@@ -85,22 +86,22 @@ public partial class Wizard
         }
         catch (Exception ex)
         {
-            Log(ex.Message);
+            Log(UiText.Error(ex));
             bool refused = ex is Recovery.Refused;
             writeFailed = ex is Recovery.WriteFailed;
             if (refused) attempted = writeRequestConfirmed = false;
             if (writeFailed)
-                Present("M48,25 V54 M48,68 V70", "设备报告写入失败",
-                    "保持供电和连接，勿改网、重启或重复提交。\n请保留窗口、备份和运行记录，联系维护者。");
-            else Present("M48,25 V54 M48,68 V70", attempted ? "写入结果未确认" : refused ? "设备已拒绝，未写入" : "尚未发起写入",
-                (attempted ? "保持供电和连接，勿改网、重启或重复提交。"
-                           : "可退出助手。请核对网卡、设备、备份和固件。") +
-                (writeRequestConfirmed ? "\n设备已确认最终写入请求，亲眼看到设备自动重启才可退出核对版本。"
-                    : attempted ? "\n未确认最终写入请求，请保留窗口。" : "") +
-                "\n详见「运行记录」。");
+                Present("M48,25 V54 M48,68 V70", new UiText("设备报告写入失败", "Device reports a write failure"),
+                    new UiText("保持供电和连接，勿改网、重启或重复提交。\n保留窗口、备份和运行记录，联系维护者。", "Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.\nKeep this window, your backup and the activity log. Contact the maintainer."));
+            else Present("M48,25 V54 M48,68 V70", attempted ? new UiText("写入结果未确认", "Write result unconfirmed") : refused ? new UiText("设备已拒绝，未写入", "Request refused. Nothing written.") : new UiText("尚未发起写入", "Write not started"),
+                (attempted ? new UiText("保持供电和连接，勿改网、重启或重复提交。", "Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.")
+                           : new UiText("可退出助手。请核对网卡、设备、备份和固件。", "You can exit. Check the adapter, device, backup and firmware.")) +
+                (writeRequestConfirmed ? new UiText("\n设备已确认最终写入请求。亲眼看到自动重启后再退出核对版本。", "\nFinal write request acknowledged. Wait until you see an automatic reboot, then exit and verify the version.")
+                    : attempted ? new UiText("\n未确认最终写入请求，请保留窗口。", "\nFinal write request unconfirmed. Keep this window open.") : "") +
+                new UiText("\n查看「运行记录」。", "\nSee Activity Log."));
             Symbol.Stroke = System.Windows.Media.Brushes.Firebrick;
             Halo.Fill = System.Windows.Media.Brushes.MistyRose;
-            Stop.Content = attempted ? "退出说明" : "退出助手";
+            Caption(Stop, attempted ? new UiText("退出说明", "Exit Instructions") : new UiText("退出助手", "Exit Assistant"));
             Stop.IsEnabled = true;
             Stop.Visibility = Visibility.Visible;
             return;
@@ -115,20 +116,21 @@ public partial class Wizard
         completed = true;
         Records.IsExpanded = false;
         Navigate(Success);
-        Log("固件写入完成。等待设备自动重启，登录后核对系统版本。");
+        Log(new UiText("固件写入完成。等待设备自动重启，登录后核对系统版本。", "Firmware written. Wait for an automatic reboot, then sign in and verify the system version."));
     }
 
     bool ConfirmReboot()
     {
         if (writeFailed || !writeRequestConfirmed)
         {
-            string reason = writeFailed ? "设备报告写入失败。" : "未确认最终写入请求。";
-            return MessageBox.Show(this, reason + "请保留窗口、备份和运行记录。\n保持供电和连接，勿改网、重启或重复提交。\n\n仍要退出？",
-                "保留现场", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+            string reason = writeFailed ? T("设备报告写入失败。", "Device reports a write failure. ") : T("未确认最终写入请求。", "Final write request unconfirmed. ");
+            return MessageBox.Show(this, reason + T("保留窗口、备份和运行记录。\n保持供电和连接，勿改网、重启或重复提交。\n\n仍要退出？", "Keep this window, your backup and the activity log.\nKeep power and Ethernet connected. Do not change network settings, reboot or resubmit.\n\nExit anyway?"),
+                T("保留现场", "Keep the Session Open"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
         }
         return MessageBox.Show(this,
-            (completed ? "设备已报告写入完成。" : "写入结果未确认，退出不代表成功。") +
-            "\n设备确认最终写入请求后，是否已亲眼看到设备自动重启？\n未看到请选「否」继续等待。\n选「是」退出后，请手动将有线网卡改为自动获取 IP 和 DNS。",
-            "确认自动重启", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+            (completed ? T("请确认看到设备已自动重启。", "Confirm that you saw the router reboot automatically.") :
+                T("写入结果未确认，退出不代表成功。\n设备确认最终写入请求后，亲眼看到设备自动重启了吗？", "Write result unconfirmed. Exiting does not mean success.\nDid you see the router reboot automatically after it acknowledged the final write request?")) +
+            T("\n退出后，手动将有线网卡设为自动获取 IP 和 DNS。", "\nAfter exiting, manually set Ethernet to obtain IP and DNS automatically."),
+            T("确认自动重启", "Confirm Automatic Reboot"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 }

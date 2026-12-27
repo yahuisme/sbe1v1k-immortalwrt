@@ -22,15 +22,16 @@ public partial class Wizard : Window
     Images.Package? firmware;
     string imageName = "";
 
-    readonly Func<Link, bool, (string? Error, bool Pending)> inspectNetwork;
+    readonly Func<Link, bool, (UiText? Error, bool Pending)> inspectNetwork;
     NetworkInterface[]? refreshing;
 
     public Wizard() : this(null) { }
 
-    internal Wizard(Func<Link, bool, (string? Error, bool Pending)>? check)
+    internal Wizard(Func<Link, bool, (UiText? Error, bool Pending)>? check)
     {
         inspectNetwork = check ?? Inspect;
         InitializeComponent();
+        InitializeLanguage();
         KeepBoot.Checked += (_, _) => UpdateImpact();
         Standard.Checked += (_, _) => UpdateImpact();
         Expanded.Checked += (_, _) => UpdateImpact();
@@ -45,33 +46,46 @@ public partial class Wizard : Window
         if (check == null) Refresh(this, new RoutedEventArgs());
     }
 
-    void Log(string text) => Dispatcher.Invoke(() =>
+    void Log(UiText text) => Dispatcher.Invoke(() =>
     {
-        LogBox.AppendText($"{DateTime.Now:HH:mm:ss}  {text}\n");
+        var line = $"{DateTime.Now:HH:mm:ss}  " + text + "\n";
+        history.Add(line);
+        LogBox.AppendText(line.Get(english));
         LogBox.ScrollToEnd();
     });
 
-    void Notify(string message)
+    void Notify(UiText message)
     {
-        Notice.Text = message;
-        Notice.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (message.Length == 0) return;
+        Caption(Notice, message);
+        Notice.Visibility = message.Zh.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (message.Zh.Length == 0) return;
         Log(message);
         Viewport.ScrollToEnd();
     }
 
-    sealed record Stage(int Number, string Label, bool Current, bool Complete)
+    sealed record Stage(int Number, string Label, bool Current, bool Complete, bool InEnglish = false)
     {
-        public string Description => $"第 {Number} 步，{Label}，{(Current ? "当前步骤" : Complete ? "已完成" : "待进行")}";
+        public string Description => InEnglish
+            ? $"Step {Number}, {Label}, {(Current ? "current" : Complete ? "complete" : "pending")}"
+            : $"第 {Number} 步，{Label}，{(Current ? "当前步骤" : Complete ? "已完成" : "待进行")}";
     }
 
     void Step(int number, bool backupOnly = false)
     {
-        string[] labels = backupOnly ? ["连接设备", "备份准备", "备份分区", "备份完成"]
-            : ["连接设备", "安装准备", "引导与备份", "刷入固件", "刷机完成"];
-        Steps.ItemsSource = labels.Select((label, i) =>
-            new Stage(i + 1, label, i + 1 == number, i + 1 < number)).ToArray();
+        stepNumber = number;
+        backupRoute = backupOnly;
         Repository.IsEnabled = Author.IsEnabled = number < 3;
+        RenderSteps();
+    }
+
+    void RenderSteps()
+    {
+        string[] labels = backupRoute ? ["连接设备", "备份准备", "备份分区", "备份完成"]
+            : ["连接设备", "安装准备", "引导与备份", "刷入固件", "刷机完成"];
+        if (english) labels = backupRoute ? ["Connect Device", "Preparation", "Back Up", "Backup Complete"]
+            : ["Connect Device", "Preparation", "Boot & Back Up", "Flash Firmware", "Complete"];
+        Steps.ItemsSource = labels.Select((label, i) =>
+            new Stage(i + 1, label, i + 1 == stepNumber, i + 1 < stepNumber, english)).ToArray();
     }
 
     void OpenLink(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
@@ -80,7 +94,27 @@ public partial class Wizard : Window
         if (active != null || sender is not System.Windows.Documents.Hyperlink { IsEnabled: true } link ||
             e.Uri != link.NavigateUri) return;
         try { Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true }); }
-        catch (Exception) { MessageBox.Show(this, "请恢复联网后再访问：" + e.Uri.AbsoluteUri, "未能打开链接"); }
+        catch (Exception) { MessageBox.Show(this, T("请恢复联网后再访问：", "Reconnect to the Internet to open: ") + e.Uri.AbsoluteUri, T("未能打开链接", "Cannot Open Link")); }
+    }
+
+    Action<string> copyText = Clipboard.SetText;
+    int copySequence;
+
+    async void CopyNetworkValue(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button { Content: string value }) return;
+        int sequence = ++copySequence;
+        try
+        {
+            copyText(value);
+            Caption(CopyHint, new UiText("已复制", "Copied"));
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            Caption(CopyHint, new UiText("复制失败，请重试", "Copy failed. Try again"));
+        }
+        await Task.Delay(2000);
+        if (sequence == copySequence) Caption(CopyHint, new UiText("点击数字复制", "Click to copy"));
     }
 
     void CopyRepository(object sender, RoutedEventArgs e)
@@ -88,7 +122,7 @@ public partial class Wizard : Window
         try { Clipboard.SetText(Repository.NavigateUri.AbsoluteUri); }
         catch (System.Runtime.InteropServices.ExternalException)
         {
-            MessageBox.Show(this, "剪贴板不可用，请稍后重试。", "未能复制仓库链接");
+            MessageBox.Show(this, T("剪贴板不可用，请稍后重试。", "Clipboard unavailable. Try again later."), T("未能复制仓库链接", "Cannot Copy Repository Link"));
         }
     }
 
@@ -113,13 +147,13 @@ public partial class Wizard : Window
         {
             refreshing = NetworkInterface.GetAllNetworkInterfaces();
             ListAdapters(Link.List(refreshing).ToArray());
-            if (Adapters.Items.Count == 0) Notify("未找到有线网卡，请接入后刷新。");
+            if (Adapters.Items.Count == 0) Notify(new UiText("未找到有线网卡，请接入后刷新。", "Connect an Ethernet adapter, then click Refresh."));
         }
         catch (Exception ex)
         {
             Adapters.ItemsSource = null;
             Confirmed.IsChecked = false;
-            Notify(ex.Message);
+            Notify(UiText.Error(ex));
         }
         finally { refreshing = null; }
     }
@@ -133,7 +167,7 @@ public partial class Wizard : Window
         if (previous != null)
         {
             Adapters.SelectedItem = links.SingleOrDefault(previous.SameAdapter);
-            if (Adapters.SelectedItem == null && links.Length != 0) Notify("原网卡已变化，请重新选择。");
+            if (Adapters.SelectedItem == null && links.Length != 0) Notify(new UiText("原网卡已变化，请重新选择。", "The adapter has changed. Select it again."));
             return;
         }
         if (links.Length == 1) { Adapters.SelectedIndex = 0; return; }
@@ -153,10 +187,10 @@ public partial class Wizard : Window
         }
     }
 
-    (string? Error, bool Pending) Inspect(Link link, bool allowDown)
+    (UiText? Error, bool Pending) Inspect(Link link, bool allowDown)
     {
         try { return (null, link.Check(allowDown, refreshing)); }
-        catch (Exception ex) { return (ex.Message, false); }
+        catch (Exception ex) { return (UiText.Error(ex), false); }
     }
 
     bool CheckNetwork(Link link)
@@ -166,13 +200,13 @@ public partial class Wizard : Window
         return error == null;
     }
 
-    void NetworkResult(string? error, bool pending = false)
+    void NetworkResult(UiText? error, bool pending = false)
     {
         if (error != null) Confirmed.IsChecked = false;
         Confirmed.IsEnabled = error == null;
         ManualAddress.Visibility = error == null && !pending ? Visibility.Collapsed : Visibility.Visible;
-        NetworkHint.Text = error != null ? error :
-            pending ? "未连接，可继续。通电后自动核对 IPv4。" : "网卡配置正常";
+        Caption(NetworkHint, error != null ? error :
+            pending ? new UiText("已检测到有线网卡，通电后自动检查 IP。", "Ethernet detected. IP check starts at power-on.") : new UiText("网卡配置正常", "Adapter settings verified"));
         NetworkHint.Foreground = error != null ? Brushes.Firebrick : pending ? Brushes.DarkSlateGray : Brushes.DarkGreen;
         NetworkHint.Visibility = Visibility.Visible;
     }
@@ -210,7 +244,7 @@ public partial class Wizard : Window
         retryBackup = retry;
         BackupOnly.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
         Resume.Style = (Style)FindResource(retry ? "Primary" : "Plain");
-        Resume.Content = retry ? "重新备份" : "仅备份（已在恢复页）";
+        Caption(Resume, retry ? new UiText("重新备份", "Retry Backup") : new UiText("仅备份（已在恢复页）", "Back Up Only (Already in Recovery)"));
         UpdatePreparation();
     }
 
@@ -220,16 +254,16 @@ public partial class Wizard : Window
     {
         ChooseImage.Visibility = !BackupMode && Images.AdjacentFirmware(AppContext.BaseDirectory) != null
             ? Visibility.Visible : Visibility.Collapsed;
-        PrepTitle.Text = BackupMode ? "备份准备" : "安装准备";
+        Caption(PrepTitle, BackupMode ? new UiText("备份准备", "Backup Preparation") : new UiText("安装准备", "Preparation"));
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
-        BootHint.Text = retryBackup ? "仅备份，保持供电和连接。"
-            : BackupMode ? "按提示通电。已在恢复页请保持供电。" : "路由器保持断电，等候提示。";
+        Caption(BootHint, retryBackup ? new UiText("仅备份，保持供电和连接。", "Backup only. Keep power and Ethernet connected.")
+            : BackupMode ? new UiText("按提示通电。已在恢复页请保持供电。", "Power on when prompted. If already in recovery, keep power connected.") : new UiText("路由器先断电，等提示再通电。", "Leave the router off until prompted."));
         if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
     }
 
-    void UpdateFolderHint() => FolderHint.Text = FullBackup.IsChecked == true
-        ? "含系统和用户数据 · NTFS 或 exFAT · 至少 9 GiB"
-        : "不含完整系统和用户数据 · 至少 256 MiB";
+    void UpdateFolderHint() => Caption(FolderHint, FullBackup.IsChecked == true
+        ? new UiText("含系统和用户数据 · NTFS 或 exFAT · 至少 9 GiB", "Includes system and user data · NTFS or exFAT · 9 GiB minimum")
+        : new UiText("不含完整系统和用户数据 · 至少 256 MiB", "Excludes the full system and user data · 256 MiB minimum"));
 
     void ScopeChanged(object sender, RoutedEventArgs e)
     {
@@ -239,7 +273,7 @@ public partial class Wizard : Window
 
     void PickBackup(object sender, RoutedEventArgs e)
     {
-        var picker = new OpenFolderDialog { Title = "选择本机备份目录" };
+        var picker = new OpenFolderDialog { Title = T("选择本机备份目录", "Choose a local backup folder") };
         if (picker.ShowDialog(this) == true) SelectFolder(picker.FolderName);
     }
 
@@ -254,7 +288,7 @@ public partial class Wizard : Window
         catch (Exception ex)
         {
             SetFolder("");
-            Notify("目录不可用，请重新选择：" + ex.Message);
+            Notify(new UiText("目录不可用，请重新选择：", "Folder unavailable. Choose another: ") + UiText.Error(ex));
         }
     }
 
@@ -272,15 +306,15 @@ public partial class Wizard : Window
     const string Press = "M48,26 V70 M31,53 L48,70 65,53";
     const string Check = "M26,48 L42,64 71,33";
 
-    void Present(string icon, string title, string hint)
+    void Present(string icon, UiText title, UiText hint)
     {
         Viewport.ScrollToTop();
         Symbol.RenderTransform = Transform.Identity;
         Symbol.Stroke = (Brush)FindResource("Accent");
         Halo.Fill = Brushes.AliceBlue;
         Symbol.Data = Geometry.Parse(icon);
-        Status.Text = title;
-        Cue.Text = hint;
+        Caption(Status, title);
+        Caption(Cue, hint);
     }
 
     void Gesture(bool hold)
@@ -305,27 +339,27 @@ public partial class Wizard : Window
         if (!resetPrompted)
         {
             resetPrompted = true;
-            Present("M48,23 V56 M34,42 L48,56 62,42 M32,65 H64", "按住 Reset，接通电源", "等绿色提示再松手。");
+            Present("M48,23 V56 M34,42 L48,56 62,42 M32,65 H64", new UiText("按住 Reset，接通电源", "Hold Reset and power on"), new UiText("等绿色提示再松手。", "Wait for the green prompt to release Reset."));
             Gesture(true);
         }
-        if (step != Tftp.Cue.Ready) Status.Text = "保持按住 Reset";
-        ProgressLabel.Text = step switch
+        if (step != Tftp.Cue.Ready) Caption(Status, new UiText("保持按住 Reset", "Keep holding Reset"));
+        Caption(ProgressLabel, step switch
         {
-            Tftp.Cue.Ready => "等待设备…",
-            Tftp.Cue.FirstImage => "传送引导文件 · 1 / 2",
-            _ => "传送引导文件 · 2 / 2"
-        };
+            Tftp.Cue.Ready => new UiText("等待设备…", "Waiting for device…"),
+            Tftp.Cue.FirstImage => new UiText("传送引导文件 · 1 / 2", "Sending boot file · 1 / 2"),
+            _ => new UiText("传送引导文件 · 2 / 2", "Sending boot file · 2 / 2")
+        });
     });
 
     void WaitingForPage(bool linked) => Dispatcher.Invoke(() =>
     {
-        ProgressLabel.Text = linked ? "正在识别恢复页…" : "等待 LAN1 链路恢复…";
+        Caption(ProgressLabel, linked ? new UiText("正在识别恢复页…", "Checking recovery page…") : new UiText("等待 LAN1 链路接通…", "Waiting for LAN1…"));
     });
 
     void PageReady(bool resume) => Dispatcher.Invoke(() =>
     {
-        ProgressLabel.Text = "";
-        Present(resume ? BackupIcon : Release, resume ? "正在备份" : "松开 Reset", "保持供电和连接。");
+        Caption(ProgressLabel, "");
+        Present(resume ? BackupIcon : Release, resume ? new UiText("正在备份", "Backing up") : new UiText("松开 Reset", "Release Reset"), new UiText("保持供电和连接。", "Keep power and Ethernet connected."));
         if (!resume)
         {
             Gesture(false);
@@ -340,7 +374,7 @@ public partial class Wizard : Window
         Activity.IsIndeterminate = verifying;
         Activity.Maximum = total;
         Activity.Value = count;
-        ProgressLabel.Text = verifying ? "正在核验备份…" : $"已备份 {count} / {total} 个分区";
+        Caption(ProgressLabel, verifying ? new UiText("正在核验备份…", "Verifying backup…") : new UiText($"已备份 {count} / {total} 个分区", $"Partitions backed up: {count} / {total}"));
     });
 
     void BeginSession(bool resume)
@@ -354,13 +388,13 @@ public partial class Wizard : Window
         Records.IsExpanded = false;
         Navigate(Session);
         Stop.Visibility = Visibility.Visible;
-        Stop.Content = "停止";
+        Caption(Stop, new UiText("停止", "Stop"));
         Stop.IsEnabled = true;
         Activity.Visibility = Visibility.Visible;
         Activity.IsIndeterminate = true;
-        ProgressLabel.Text = "";
-        if (resume) Present(BackupIcon, "正在准备备份", "保持网线连接。");
-        else Present(Power, "正在准备引导", "路由器暂勿通电。");
+        Caption(ProgressLabel, "");
+        if (resume) Present(BackupIcon, new UiText("正在准备备份", "Preparing backup"), new UiText("保持网线连接。", "Keep Ethernet connected."));
+        else Present(Power, new UiText("正在准备引导", "Preparing to boot"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
     }
 
     void Verified(Recovery.Backup saved, bool backupOnly)
@@ -370,34 +404,34 @@ public partial class Wizard : Window
         bool blocked = saved.Device.Block != "" || !backupOnly && (!saved.Device.Paired || firmware == null);
         backupOnly |= blocked;
         Step(4, backupOnly);
-        string layout = saved.Device.Factory != "" ? "原厂布局" : saved.Device.Large ? "大分区" : "默认布局";
-        string hint = blocked ? (saved.Device.Block switch
+        UiText layout = saved.Device.Factory != "" ? new UiText("原厂布局", "Stock layout") : saved.Device.Large ? new UiText("大分区", "Large layout") : new UiText("默认布局", "Mainline layout");
+        UiText hint = blocked ? (saved.Device.Block switch
             {
-                "gpt" => "分区表未通过写入校验。",
-                "env_crc" => "启动环境 CRC 校验失败。",
-                "env" => "无法读取或更新启动环境。",
-                "profile" => "启动设置与分区布局不符。",
-                _ => saved.Device.Paired ? "缺少已校验的固件。" : "恢复环境与助手不匹配。"
-            }) + "仅可备份，请勿刷写。"
-            : backupOnly ? "未刷入固件。退出后请手动恢复网卡原设置。"
-            : $"{layout} · {(saved.Device.Ready ? "已识别 Web U-Boot" : "需安装 Web U-Boot")}";
-        if (blocked) Log($"{layout}：{hint}");
-        Present(Check, backupOnly ? "备份完成" : "备份已完成", hint);
+                "gpt" => new UiText("分区表未通过写入校验。", "Partition table failed preflight checks. "),
+                "env_crc" => new UiText("启动环境 CRC 校验失败。", "Boot environment CRC check failed. "),
+                "env" => new UiText("无法读取或更新启动环境。", "Cannot read or update the boot environment. "),
+                "profile" => new UiText("启动设置与分区布局不符。", "Boot settings do not match the partition layout. "),
+                _ => saved.Device.Paired ? new UiText("缺少已校验的固件。", "No verified firmware. ") : new UiText("恢复环境与助手不匹配。", "Recovery environment does not match the assistant. ")
+            }) + new UiText("仅可备份，请勿刷写。", "Backup only. Do not flash.")
+            : backupOnly ? new UiText("未刷入固件。退出后手动恢复网卡原设置。", "No firmware written. After exiting, restore the original adapter settings manually.")
+            : layout + " · " + (saved.Device.Ready ? new UiText("已识别 Web U-Boot", "Web U-Boot detected") : new UiText("需安装 Web U-Boot", "Web U-Boot required"));
+        if (blocked) Log(layout + new UiText("：", ": ") + hint);
+        Present(Check, backupOnly ? new UiText("备份完成", "Backup Complete") : new UiText("备份已完成", "Backup Complete"), hint);
         Activity.IsIndeterminate = false;
         Activity.Visibility = Visibility.Collapsed;
-        ProgressLabel.Text = "";
+        Caption(ProgressLabel, "");
         ShowBackup.Visibility = Visibility.Visible;
         InstallOptions.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
         if (!backupOnly)
         {
-            CheckedFile.Text = (firmware!.Pin == null ? "手选 · CRC32 通过\n" : "同版 · SHA-256 通过\n") + imageName;
+            Caption(CheckedFile, (firmware!.Pin == null ? new UiText("手选 · CRC32 通过\n", "Manually selected · CRC32 verified\n") : new UiText("同版 · SHA-256 通过\n", "Same release · SHA-256 verified\n")) + imageName);
             KeepBoot.Visibility = saved.Device.Ready ? Visibility.Visible : Visibility.Collapsed;
             Standard.Visibility = saved.CanMainline ? Visibility.Visible : Visibility.Collapsed;
             (saved.Device.Ready ? KeepBoot : saved.Device.Large ? Expanded : Standard).IsChecked = true;
             UpdateImpact();
         }
         Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;
-        if (backupOnly) Stop.Content = "完成";
+        if (backupOnly) Caption(Stop, new UiText("完成", "Finish"));
     }
 
     // Directory.Move has committed. A stop/close racing the worker cannot undo that result.
@@ -414,29 +448,30 @@ public partial class Wizard : Window
         current = link;
         done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Verified(saved, backupOnly);
-        Log($"已核对 {saved.Manifest.Count(row => row.FileName.EndsWith(".img"))} 个分区的长度和 SHA-256。");
+        int count = saved.Manifest.Count(row => row.FileName.EndsWith(".img"));
+        Log(new UiText($"已核对 {count} 个分区的长度和 SHA-256。", $"Verified size and SHA-256 for {count} partitions."));
         return done.Task;
     }
 
     // A backup error can replace the green cue before Windows paints it.
-    string StopMessage(string message) => resetPrompted && message.Length != 0
-        ? "若仍按住 Reset，请松手。" + message : message;
+    UiText StopMessage(UiText message) => resetPrompted && message.Zh.Length != 0
+        ? new UiText("若仍按住 Reset，请松手。", "Release Reset if still holding it. ") + message : message;
 
-    void ReturnToSetup(Link link, string message, bool retry, bool atPage)
+    void ReturnToSetup(Link link, UiText message, bool retry, bool atPage)
     {
         SetRetry(atPage);
         bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected) && selected.SameAdapter(link);
         if (retry && valid && Connected)
         {
             ChooseDestination();
-            if (atPage && Resume.IsEnabled) message += " 确认仍在恢复页且未写入后，点「重新备份」。";
+            if (atPage && Resume.IsEnabled) message += new UiText(" 确认仍在恢复页且未写入，再点「重新备份」。", " Confirm the device is still in recovery and nothing was written before clicking Retry Backup.");
         }
         else
         {
             Confirmed.IsChecked = false;
             Navigate(Connection);
         }
-        if (message.Length != 0) Notify(message);
+        if (message.Zh.Length != 0) Notify(message);
     }
 
     async void Run(object sender, RoutedEventArgs e)
@@ -447,7 +482,7 @@ public partial class Wizard : Window
             (resume ? !backupOnly : retryBackup)) return;
         if (Adapters.SelectedItem is not Link link || !Connected || Output.Text.Length == 0)
         {
-            Notify("请确认接线、网卡和备份目录。");
+            Notify(new UiText("请确认接线、网卡和备份目录。", "Check the cable, adapter and backup folder."));
             return;
         }
         string target = Output.Text;
@@ -455,7 +490,7 @@ public partial class Wizard : Window
         using var cts = active = new CancellationTokenSource();
         var token = cts.Token;
         BeginSession(resume);
-        string message = "";
+        UiText message = "";
         bool checkingFolder = true, atPage = resume, retry = false;
         try
         {
@@ -470,13 +505,13 @@ public partial class Wizard : Window
                     bool automatic = path != null;
                     if (!automatic)
                     {
-                        var picker = new OpenFileDialog { Filter = "所有文件|*.*", AddExtension = false,
-                            Title = "选择 SBE1V1K sysupgrade 固件（校验后自动引导并备份）" };
+                        var picker = new OpenFileDialog { Filter = T("所有文件|*.*", "All files|*.*"), AddExtension = false,
+                            Title = T("选择 SBE1V1K sysupgrade 固件（校验后自动引导并备份）", "Choose SBE1V1K sysupgrade firmware (boot and backup start after verification)") };
                         if (picker.ShowDialog(this) != true) { retry = true; return; }
                         path = picker.FileName;
                     }
                     imageName = Path.GetFileName(path!);
-                    Present(Power, "正在校验固件", "路由器暂勿通电。");
+                    Present(Power, new UiText("正在校验固件", "Verifying firmware"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
                     try
                     {
                         firmware = await Task.Run(() => automatic
@@ -486,16 +521,16 @@ public partial class Wizard : Window
                     catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
                     {
                         token.ThrowIfCancellationRequested();
-                        Log(ex.Message);
-                        if (MessageBox.Show(this, ex.Message + "\n请核对来源。手动选择其他固件？", "固件校验未通过",
+                        Log(UiText.Error(ex));
+                        if (MessageBox.Show(this, UiText.Error(ex).Get(english) + T("\n请核对来源。改选其他固件？", "\nCheck the source. Choose different firmware?"), T("固件校验未通过", "Firmware Verification Failed"),
                             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                         { retry = true; return; }
                         path = null;
                     }
                 }
                 token.ThrowIfCancellationRequested();
-                Log((firmware.Pin == null ? "固件结构与 CRC32 通过：" : "同版固件校验通过：") + imageName);
-                Present(Power, "正在准备引导", "路由器暂勿通电。");
+                Log((firmware.Pin == null ? new UiText("固件结构与 CRC32 通过：", "Firmware structure and CRC32 verified: ") : new UiText("同版固件校验通过：", "Same-release firmware verified: ")) + imageName);
+                Present(Power, new UiText("正在准备引导", "Preparing to boot"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
             }
             var saved = await Task.Run(async () =>
             {
@@ -503,10 +538,10 @@ public partial class Wizard : Window
                 {
                     var (first, second) = Images.Load(AppContext.BaseDirectory);
                     token.ThrowIfCancellationRequested();
-                    Log("引导文件已核验。正在检查网卡…");
+                    Log(new UiText("引导文件已核验。正在检查网卡…", "Boot files verified. Checking adapter…"));
                     link.Check(allowDown: true);
                     await Tftp.BootAsync(link, first, second, Log, Prompt, token);
-                    Log("已停止 DHCP / TFTP。等待 LAN1 恢复链路…");
+                    Log(new UiText("已停止 DHCP / TFTP。等待 LAN1 恢复链路…", "DHCP / TFTP stopped. Waiting for the LAN1 recovery link…"));
                     WaitingForPage(false);
                     await link.WaitReady(token);
                 }
@@ -523,22 +558,22 @@ public partial class Wizard : Window
         catch (Recovery.Incompatible ex)
         {
             atPage = false;
-            if (ex.InnerException != null) Log(ex.InnerException.Message);
-            message = "已停止：" + ex.Message + " 请勿刷写或重试。";
+            if (ex.InnerException != null) Log(UiText.Error(ex.InnerException));
+            message = new UiText("已停止：", "Stopped: ") + UiText.Error(ex) + new UiText(" 请勿刷写或重试。", " Do not flash or retry.");
         }
         catch (OperationCanceledException)
         {
             retry = !cts.IsCancellationRequested && atPage;
             message = cts.IsCancellationRequested
-                ? atPage ? "备份已停止。保持供电和连接，可重新备份。" : "已停止。"
-                : "操作超时。请检查 LAN1、设备和防火墙入站规则。";
+                ? atPage ? new UiText("备份已停止。保持供电和连接。", "Backup stopped. Keep power and Ethernet connected.") : new UiText("已停止。", "Stopped.")
+                : new UiText("超时，请检查 LAN1、设备和防火墙入站规则。", "Timed out. Check LAN1, the device and inbound firewall rules.");
         }
         catch (Exception ex)
         {
             if (checkingFolder) SetFolder("");
             retry = checkingFolder || (atPage && ex is IOException or InvalidDataException
                 or UnauthorizedAccessException or System.Net.Http.HttpRequestException);
-            message = (checkingFolder ? "目录不可用，请重新选择：" : "未完成：") + ex.Message;
+            message = (checkingFolder ? new UiText("目录不可用，请重新选择：", "Folder unavailable. Choose another: ") : new UiText("未完成：", "Incomplete: ")) + UiText.Error(ex);
         }
         finally
         {
@@ -552,7 +587,7 @@ public partial class Wizard : Window
             message = StopMessage(message);
             if (closeAfterStop)
             {
-                if (message.Length != 0) MessageBox.Show(this, message + "\n未写入可手动恢复原网络设置。状态不明请保持连接，勿改网。", "结束助手");
+                if (message.Zh.Length != 0) MessageBox.Show(this, message.Get(english) + T("\n未写入可手动恢复原网络设置。状态不明请保持连接，勿改网。", "\nIf nothing was written, restore your network settings manually. If unsure, stay connected and do not change them."), T("结束助手", "Exit Assistant"));
                 Close();
             }
             else ReturnToSetup(link, message, retry, atPage);
@@ -564,10 +599,10 @@ public partial class Wizard : Window
         if (done == null || done.Task.IsCompleted || backup == null) return;
         try
         {
-            if (!Directory.Exists(backup.Folder)) throw new IOException("找不到备份文件夹。请先核对备份，不要刷写。");
+            if (!Directory.Exists(backup.Folder)) throw new UiText("找不到备份文件夹，请核对备份，勿刷写。", "Backup folder missing. Verify your backup. Do not flash.").Io();
             Process.Start(new ProcessStartInfo(backup.Folder) { UseShellExecute = true });
         }
-        catch (Exception ex) { Notify(ex.Message); }
+        catch (Exception ex) { Notify(UiText.Error(ex)); }
     }
 
     bool RequestStop()
@@ -578,7 +613,7 @@ public partial class Wizard : Window
         if (done != null) done.TrySetResult(true);
         else
         {
-            Stop.Content = "正在停止…";
+            Caption(Stop, new UiText("正在停止…", "Stopping…"));
             active?.Cancel();
         }
         return true;

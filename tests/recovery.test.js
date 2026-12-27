@@ -87,7 +87,7 @@ class Element {
     this.classList = {add() {}, remove() {}, toggle() {}};
     this.value = '';
   }
-  setAttribute() {}
+  setAttribute(name, value) { this[name] = String(value); }
   appendChild() {}
   focus() {}
   showModal() { this.open = true; }
@@ -98,12 +98,15 @@ class Element {
   emit(key, event = {}) { return this.events[key].call(this, event); }
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
-async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
+async function page(overrides = {}, rows = partitions(), hash = '#firmware', navigator = {language: 'zh-CN'}) {
   // Track hidden ancestors in the actual page, not just the message's own flag.
-  const elements = new Map(), nav = [], stack = [];
-  for (const [tag, name] of html.split('<body>')[1].split('<script>')[0].matchAll(/<\/?(\w+)[^>]*>/g)) {
+  const elements = new Map(), nav = [], stack = [], nodes = [];
+  for (const [, tag, name, text] of html.split('<body>')[1].split('<script>')[0].matchAll(/(<\/?(\w+)[^>]*>)([^<]*)/g)) {
     if (tag.startsWith('</')) { stack.pop(); continue; }
     const el = new Element();
+    nodes.push(el);
+    el.textContent = text.trim();
+    for (const [, attr, value] of tag.matchAll(/ ([\w-]+)="([^"]*)"/g)) el.setAttribute(attr, value);
     el.parent = stack.at(-1);
     el.hidden = /\shidden\b/.test(tag);
     const id = tag.match(/\sid="([^"]+)"/)?.[1];
@@ -148,7 +151,8 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
     for (const [fn, due] of deadlines) if (due <= now) { deadlines.delete(fn); fn(); }
     await flush();
   }
-  const context = vm.createContext({Blob, AbortController, document: {getElementById: get, querySelectorAll: () => nav,
+  const context = vm.createContext({Blob, AbortController, navigator, document: {documentElement: {}, getElementById: get,
+    querySelectorAll: selector => selector === '.nav-button' ? nav : nodes.filter(el => el.getAttribute(selector.slice(1, -1)) !== undefined),
     querySelector: selector => selector === '.file-picker' ? new Element() :
       nav.find(el => selector === `[data-view="${el['data-view']}"]`), createElement: () => new Element()},
     location: {hash, replace(value) { this.hash = value; }}, window: Object.assign(new Element(), {crypto: require('node:crypto').webcrypto}), XMLHttpRequest: XHR,
@@ -167,7 +171,7 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware') {
     await get('file-input').emit('change');
     await flush();
   }
-  return {get, prepared, finished, visible, nav, advance, info, posts, reads, select, status, timers, context};
+  return {get, nodes, deadlines, prepared, finished, visible, nav, advance, info, posts, reads, select, status, timers, context};
 }
 
 const largeInfo = {layout: 'large', kernel_pad: 32 * MiB, firmware_max: 1024 * MiB,
@@ -422,6 +426,14 @@ async function checkUpdate() {
     doc.createElement = create;
     assert.deepEqual(urls, [`/backup/partition-${state.layout === 'large' ? 27 : 40}.bin`]);
     assert.ok(save.disabled && selected.disabled);
+    const snapshot = p.context.selectedFile;
+    p.get('lang-en').emit('click');
+    assert.equal(p.get('view-title').textContent, 'Update Web U-Boot');
+    assert.match(p.visible('status-message').textContent, /download/);
+    assert.ok(save.disabled && selected.disabled && p.context.backupPending);
+    assert.equal(p.context.selectedFile, snapshot);
+    assert.equal(p.get('update-digest').value, digest);
+    p.get('lang-zh').emit('click');
     p.info.backup_active = 1;
     await p.advance(1100); await p.timers[1000]();
     selected.emit('click'); p.get('confirm-write').emit('click');
@@ -434,7 +446,10 @@ async function checkUpdate() {
     assert.equal(p.get('file-input').accept, '.itb');
     button.emit('click');
     assert.ok(p.get('confirm-update').open);
-    p.visible('confirm-risk');
+    p.visible('dialog-en').emit('click');
+    assert.match(p.visible('confirm-risk').textContent, /rollback/);
+    assert.match(p.get('confirm-target').textContent, /P(27|40).*system/);
+    p.get('dialog-zh').emit('click');
     assert.equal(p.posts.length, 0);
     p.get('confirm-update').close();
     assert.equal(p.posts.length, 0);
@@ -600,7 +615,88 @@ async function checkPreparation() {
   locked(offline);
 }
 
+async function checkLanguages() {
+  for (const [navigator, expected] of [
+    [{language: 'ZH-hant-TW'}, 'zh-CN'], [{language: 'zh'}, 'zh-CN'],
+    [{language: 'fr', languages: ['fr', 'zh']}, 'en'], [{languages: ['zh-HK']}, 'zh-CN'], [{}, 'en']
+  ]) {
+    const p = await page({}, partitions(), '#firmware', navigator);
+    assert.equal(p.context.document.documentElement.lang, expected);
+    assert.equal(p.visible('view-title').textContent, expected === 'en' ? 'Flash Firmware' : '刷入固件');
+  }
+  assert.ok(html.includes('<meta name="sbe-recovery" content="SBE1V1K">'));
+  const p = await page({}, partitions(), '#firmware', {language: 'en-US'});
+  const {get, context, nodes} = p;
+  assert.equal(context.document.title, 'SBE1V1K Recovery Center');
+  assert.equal(get('lang-en').getAttribute('aria-pressed'), 'true');
+  assert.match(get('device-layout').textContent, /Mainline/);
+  assert.match(get('warning-copy').textContent, /rootfs_data.*CRC32.*SHA-256/);
+  assert.match(get('update-digest').getAttribute('placeholder'), /Paste/);
+  for (const el of nodes) {
+    if (!el['data-lang']) assert.doesNotMatch(el.textContent + (el['aria-label'] || ''), /\p{Script=Han}/u, el.id);
+  }
+  let rejectRead;
+  const pending = p.select({size: 512, arrayBuffer: () => new Promise((_, reject) => { rejectRead = reject; })});
+  assert.match(get('file-help').textContent, /Checking/);
+  get('lang-zh').emit('click');
+  assert.match(get('file-help').textContent, /正在检查/);
+  rejectRead(new Error('原始错误'));
+  await pending;
+  get('lang-en').emit('click');
+  assert.match(get('file-help').textContent, /Cannot read file/);
+  await p.select(new Blob(['bad']));
+  assert.match(get('file-help').textContent, /incomplete/i);
+  get('lang-zh').emit('click');
+  assert.match(get('file-help').textContent, /不完整/);
+  assert.ok(get('upload-button').disabled);
+  const name = '刷入固件 <test>.bin';
+  await p.select(image(board), name);
+  const file = context.selectedFile, reads = p.reads.length;
+  get('lang-en').emit('click');
+  assert.equal(get('file-name').textContent, name);
+  assert.match(p.visible('status-message').textContent, /layout/);
+  get('upload-button').emit('click');
+  assert.match(get('confirm-target').textContent, /Mainline.*0:HLOS.*cancel.*system/i);
+  get('dialog-zh').emit('click');
+  assert.equal(get('confirm-file').textContent, name);
+  assert.match(get('confirm-target').textContent, /未声明布局/);
+  assert.ok(get('confirm-update').open && !p.posts.length);
+  get('dialog-en').emit('click');
+  assert.equal(context.selectedFile, file);
+  assert.equal(p.reads.length, reads);
+  get('confirm-write').emit('click');
+  p.prepared(); p.posts[0].emit('load'); await flush();
+  p.posts[1].upload.emit('progress', {lengthComputable: true, loaded: 1, total: 2});
+  const deadlines = [...p.deadlines], epoch = context.pollEpoch;
+  get('lang-zh').emit('click');
+  assert.equal(get('upload-percent').textContent, '50%');
+  assert.equal(get('state').textContent, '传输中');
+  assert.deepEqual([...p.deadlines], deadlines);
+  assert.equal(context.pollEpoch, epoch);
+  assert.equal(p.posts.length, 2);
+  await p.advance(91000);
+  get('lang-en').emit('click');
+  assert.match(get('view-title').textContent, /unconfirmed/i);
+  assert.match(p.visible('status-message').textContent, /power.*refresh.*resubmit/i);
+  assert.ok(context.busy && get('upload-button').disabled && !p.timers[500]);
+  let warned = false;
+  context.window.emit('beforeunload', {preventDefault() { warned = true; }});
+  assert.ok(warned, 'unconfirmed write still warns on exit');
+  const q = await page({install_block: 'env_crc'}, partitions(), '#uboot', {language: 'de'});
+  assert.equal(q.get('view-title').textContent, 'Partition Backup');
+  assert.match(q.get('device-layout').textContent, /CRC.*backup only/i);
+  const picker = q.get('partition-select');
+  picker.value = 'partition-40'; picker.emit('change');
+  q.get('lang-zh').emit('click');
+  assert.match(q.get('backup-help').textContent, /逻辑块/);
+  q.get('lang-en').emit('click');
+  assert.match(q.get('backup-help').textContent, /LBA.*blocks/);
+  assert.equal(picker.value, 'partition-40');
+  assert.ok(q.nav[0].disabled && q.nav[1].disabled && !q.posts.length);
+}
+
 async function main() {
+  await checkLanguages();
   const preview = await page();
   await preview.select(image(), 'my firmware.bin');
   preview.get('upload-button').emit('click');
@@ -842,6 +938,11 @@ async function main() {
   await flush();
   const result = p.get('status-message').textContent;
   assert.match(result, /写入完成.*自动重启/);
+  p.get('lang-en').emit('click');
+  assert.match(p.get('view-copy').textContent, /IP.*DNS.*192\.168\.6\.1/);
+  assert.equal(p.get('write-percent').textContent, '100%');
+  p.get('lang-zh').emit('click');
+  assert.equal(p.get('status-message').textContent, result);
   assert.match(p.get('view-copy').textContent, /自动获取.*192\.168\.6\.1/);
   assert.doesNotMatch(p.get('view-copy').textContent, /助手|选择固件/);
   assert.equal(p.get('upload-view').hidden, true);
@@ -1025,6 +1126,6 @@ async function main() {
   assert.doesNotMatch(html, /data-view="layout"|<option[^>]+value="qwrt"/);
   for (const text of ['U-Boot', '/partitions', '/about', '擦除', '上传', '写入'])
     assert.ok(html.includes(text), text);
-  console.log('OK: full mainline + large GPT, fwtool CRC32, dual image preflight, refusals, live layout/lock, in-place Web U-Boot, timeout/late events, single backup and Chinese UI');
+  console.log('OK: full mainline + large GPT, fwtool CRC32, dual image preflight, refusals, live layout/lock, in-place Web U-Boot, timeout/late events, single backup and offline zh/en UI');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

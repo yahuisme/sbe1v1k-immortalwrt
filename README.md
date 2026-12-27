@@ -1,5 +1,7 @@
 # SBE1V1K ImmortalWrt
 
+简体中文 | [English](README.en.md)
+
 适用于 Spectrum / Askey SBE1V1K，基于 [ImmortalWrt 官方 master 分支](https://github.com/immortalwrt/immortalwrt/tree/master)。
 
 ## 固件下载
@@ -19,6 +21,7 @@
 
 ## 固件特性
 
+- 刷机助手和 Web U-Boot 均可在右上角离线切换简体中文和英语。
 - 保留原厂底层引导的设备无需先恢复原厂系统。刷机助手在安装前备份并校验分区，默认备份关键分区，也可备份所有分区。
 - 识别到兼容引导时，助手默认仅重装系统。完整安装会同时更新 Web U-Boot。
 - 默认布局（`mainline`）和大分区布局（`large`）共用同一份固件，可通过完整安装[双向切换布局](sbe1v1k-first-flash.md#layout)。

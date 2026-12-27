@@ -47,9 +47,11 @@ internal static class Tftp
                 {
                     // A missing final ACK is not success. Require the next RRQ or the paired page.
                     if (last && onlyTimeouts) return false;
-                    throw new IOException($"TFTP 第 {block} 块未收到确认。请检查直连和入站规则。");
+                    throw new UiText($"TFTP 第 {block} 块未收到确认。请检查直连和入站规则。",
+                        $"No acknowledgment for TFTP block {block}. Check the direct connection and inbound firewall rules.").Io();
                 }
-                if (await send(data, token) != data.Length) throw new IOException("TFTP 数据块发送不完整。");
+                if (await send(data, token) != data.Length) throw new UiText("TFTP 数据块发送不完整。",
+                    "Incomplete TFTP block sent.").Io();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 timeout.CancelAfter(1200);
                 try
@@ -60,7 +62,8 @@ internal static class Tftp
                         onlyTimeouts = false;
                         confirmed = Ack(buffer.AsSpan(0, n), block);
                         if (confirmed) break;
-                        if (n >= 2 && buffer[0] == 0 && buffer[1] == 5) throw new IOException("设备拒绝 TFTP 传输。");
+                        if (n >= 2 && buffer[0] == 0 && buffer[1] == 5) throw new UiText("设备拒绝 TFTP 传输。",
+                            "The device rejected the TFTP transfer.").Io();
                     }
                 }
                 catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested)
@@ -75,7 +78,7 @@ internal static class Tftp
 
     internal enum Cue { Ready, FirstImage, SecondImage }
 
-    public static async Task BootAsync(Link link, byte[] first, byte[] second, Action<string> log,
+    public static async Task BootAsync(Link link, byte[] first, byte[] second, Action<UiText> log,
         Action<Cue> prompt, CancellationToken cancel)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -90,7 +93,7 @@ internal static class Tftp
         EndPoint any = new IPEndPoint(IPAddress.Any, 0);
         long nextCheck = 0;
         token.ThrowIfCancellationRequested();
-        log("DHCP / TFTP 已就绪。引导传输限时 5 分钟。");
+        log(new UiText("DHCP / TFTP 已就绪。引导传输限时 5 分钟。", "DHCP / TFTP ready. Boot transfer timeout: 5 minutes."));
         token.ThrowIfCancellationRequested();
         prompt(Cue.Ready);
         while (true)
@@ -122,7 +125,7 @@ internal static class Tftp
                 if (reply == null) continue;
                 await link.WaitReady(token);
                 await dhcp.SendToAsync(reply.AsMemory(), SocketFlags.None, new IPEndPoint(IPAddress.Broadcast, 68), token);
-                log(session.Ready ? "已发送临时租约确认：" + Link.Peer : "已向直连设备提供地址");
+                log(session.Ready ? new UiText("已发送临时租约确认：", "Temporary lease acknowledged: ") + Link.Peer.ToString() : new UiText("已向直连设备提供地址", "Address offered to the connected device."));
                 continue;
             }
             if (!destination.Equals(Link.Boot) || !client.Address.Equals(Link.Peer) || client.Port == 0) continue;
@@ -132,9 +135,9 @@ internal static class Tftp
             if (file == Images.First)
             {
                 dhcp.Dispose();
-                log($"收到原厂引导请求：{client.Address} → {Link.Boot}，{file}");
+                log(new UiText($"收到原厂引导请求：{client.Address} → {Link.Boot}，{file}", $"Stock boot request: {client.Address} → {Link.Boot}, {file}"));
             }
-            log("正在发送 " + file + "，保持按住 Reset。");
+            log(new UiText("正在发送 ", "Sending ") + file + new UiText("，保持按住 Reset。", ". Keep holding Reset."));
             prompt(file == Images.First ? Cue.FirstImage : Cue.SecondImage);
             using var transfer = link.Udp(0);
             transfer.Connect(client); // fixed client address and TID
@@ -142,8 +145,8 @@ internal static class Tftp
                 (data, ct) => transfer.SendAsync(data.AsMemory(), SocketFlags.None, ct),
                 async ct => await transfer.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, ct), token);
             token.ThrowIfCancellationRequested();
-            log(file + (confirmed ? " 已收到末块确认" : file == Images.First
-                ? " 末块确认超时，等待设备请求第二份引导文件。" : " 末块确认超时，仅尝试只读识别恢复页。"));
+            log(file + (confirmed ? new UiText(" 已收到末块确认", ": last block acknowledged.") : file == Images.First
+                ? new UiText(" 末块确认超时，等待设备请求第二份引导文件。", ": final acknowledgment timed out. Waiting for the second file request.") : new UiText(" 末块确认超时，仅尝试只读识别恢复页。", ": final acknowledgment timed out. Checking for recovery in read-only mode.")));
             if (file == Images.Second) return;
         }
     }

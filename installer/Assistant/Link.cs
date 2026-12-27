@@ -30,19 +30,24 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
         var nic = all.SingleOrDefault(n => n.Id == Id && Ethernet(n));
         if (nic == null || (nic.OperationalStatus != OperationalStatus.Up &&
                             !(allowDown && nic.OperationalStatus == OperationalStatus.Down)))
-            throw new IOException("请确认所选专用网卡和 LAN1 链路。");
+            throw new UiText("请确认所选专用网卡和 LAN1 链路。",
+                "Check the selected Ethernet adapter and LAN1 connection.").Io();
         if (all.Any(n => n.Id != Id && n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
                          n.OperationalStatus == OperationalStatus.Up))
-            throw new IOException("请断开其他网络（含 Wi-Fi、VPN 和虚拟网卡）。");
+            throw new UiText("请断开其他网络（含 Wi-Fi、VPN 和虚拟网卡）。",
+                "Disconnect other networks, including Wi-Fi, VPNs and virtual adapters.").Io();
         var props = nic.GetIPProperties();
         var ip = props.GetIPv4Properties();
         var addresses = props.UnicastAddresses.Where(x => x.Address.AddressFamily == AddressFamily.InterNetwork)
             .Select(x => new IPv4(x.Address, x.PrefixLength, x.DuplicateAddressDetectionState,
                 x.PrefixOrigin, x.SuffixOrigin)).ToArray();
-        if (ip.Index != Index || nic.GetPhysicalAddress().ToString() != Mac) throw new IOException("网卡已变化。");
-        if (ip.IsForwardingEnabled) throw new IOException("请关闭网络共享和转发。");
+        if (ip.Index != Index || nic.GetPhysicalAddress().ToString() != Mac) throw new UiText("网卡已变化。",
+            "The adapter has changed.").Io();
+        if (ip.IsForwardingEnabled) throw new UiText("请关闭网络共享和转发。",
+            "Turn off Internet sharing and IP forwarding.").Io();
         if (HasDefaultRoute())
-            throw new IOException($"「{nic.Name}」仍有 IPv4 默认路由，请检查默认网关。");
+            throw new UiText($"「{nic.Name}」仍有 IPv4 默认路由，请检查默认网关。",
+                $"{nic.Name} still has a default IPv4 route. Check the default gateway.").Io();
         return CheckAddress(nic.OperationalStatus, allowDown, ip.IsDhcpEnabled, addresses);
     }
 
@@ -54,26 +59,32 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
     internal static bool CheckAddress(OperationalStatus status, bool allowDown, bool dhcpEnabled, IPv4[] addresses)
     {
         if (allowDown && status == OperationalStatus.Down) return true;
-        if (status != OperationalStatus.Up) throw new IOException("请检查 LAN1 链路。");
+        if (status != OperationalStatus.Up) throw new UiText("请检查 LAN1 链路。",
+            "Check the LAN1 connection.").Io();
         if (addresses.Length == 0)
         {
-            throw new IOException(dhcpEnabled ? "未检测到 IPv4，网卡显示 DHCP 已开启。请核对手动设置。" :
-                "未检测到 IPv4，请核对网卡设置后刷新。");
+            throw (dhcpEnabled
+                ? new UiText("未检测到 IPv4，网卡显示 DHCP 已开启。请核对手动设置。", "No IPv4 address. DHCP is enabled. Check your manual settings.") :
+                new UiText("未检测到 IPv4，请核对网卡设置后刷新。", "No IPv4 address. Check the adapter and click Refresh.")).Io();
         }
         if (addresses.Length != 1)
-            throw new IOException($"检测到 {addresses.Length} 个 IPv4 地址（{addresses[0].Address}、{addresses[1].Address}），请只保留下方地址。");
+            throw new UiText($"检测到 {addresses.Length} 个 IPv4 地址（{addresses[0].Address}、{addresses[1].Address}），请只保留下方地址。",
+                $"Found {addresses.Length} IPv4 addresses ({addresses[0].Address}, {addresses[1].Address}). Keep only the address shown below.").Io();
         var ip = addresses[0];
         string current = $"{ip.Address}/{ip.PrefixLength}";
         // The interface flag does not identify how this particular address was assigned.
         if (ip.Prefix == PrefixOrigin.Dhcp || ip.Suffix == SuffixOrigin.OriginDhcp)
-            throw new IOException($"当前地址 {current} 由 DHCP 分配，请改为手动设置。");
+            throw new UiText($"当前地址 {current} 由 DHCP 分配，请改为手动设置。",
+                $"DHCP assigned {current}. Set the address manually.").Io();
         if (!ip.Address.Equals(Boot) || ip.PrefixLength != 16)
-            throw new IOException($"当前地址为 {current}，请核对 IPv4 和子网掩码。");
+            throw new UiText($"当前地址为 {current}，请核对 IPv4 和子网掩码。",
+                $"Current address: {current}. Check the IPv4 address and subnet mask.").Io();
         if (ip.Prefix != PrefixOrigin.Manual || ip.Suffix != SuffixOrigin.Manual)
-            throw new IOException($"无法确认 {current} 为手动设置，请核对网卡后刷新。");
+            throw new UiText($"无法确认 {current} 为手动设置，请核对网卡后刷新。",
+                $"Cannot verify that {current} was set manually. Check the adapter and click Refresh.").Io();
         if (ip.State != DuplicateAddressDetectionState.Preferred)
-            throw new IOException(ip.State == DuplicateAddressDetectionState.Duplicate
-                ? $"地址 {current} 冲突，请检查直连设备。" : $"地址 {current} 尚未就绪，请稍后刷新。");
+            throw (ip.State == DuplicateAddressDetectionState.Duplicate
+                ? new UiText($"地址 {current} 冲突，请检查直连设备。", $"Address conflict: {current}. Check the connected device.") : new UiText($"地址 {current} 尚未就绪，请稍后刷新。", $"Address {current} is not ready. Click Refresh in a moment.")).Io();
         return false;
     }
 
@@ -91,10 +102,12 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
             uint code = GetIpForwardTable(table, ref bytes, false);
             if (code == 122) continue; // ERROR_INSUFFICIENT_BUFFER: retry with the returned size
             if (code == 232) return false; // ERROR_NO_DATA: empty table
-            if (code != 0) throw new IOException($"无法读取 IPv4 路由表（Windows 错误 {code}）。");
+            if (code != 0) throw new UiText($"无法读取 IPv4 路由表（Windows 错误 {code}）。",
+                $"Cannot read IPv4 routes (Windows error {code}).").Io();
             return HasDefaultRoute(table);
         }
-        throw new IOException("无法完整读取 IPv4 路由表。");
+        throw new UiText("无法完整读取 IPv4 路由表。",
+            "Could not read all IPv4 routes.").Io();
     }
 
     internal bool HasDefaultRoute(ReadOnlySpan<uint> table)
@@ -102,7 +115,8 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
         // MIB_IPFORWARDTABLE: DWORD count, then 14 DWORDs per MIB_IPFORWARDROW.
         const int stride = 14;
         if (Index <= 0 || table.IsEmpty || table[0] > (table.Length - 1) / stride)
-            throw new IOException("无法核实网卡的 IPv4 路由。");
+            throw new UiText("无法核实网卡的 IPv4 路由。",
+                "Cannot verify the adapter’s IPv4 routes.").Io();
         for (int row = 0, offset = 1; row < table[0]; row++, offset += stride)
             if (table[offset + 4] == Index && table[offset] == 0 && table[offset + 1] == 0) return true;
         return false;
@@ -135,7 +149,8 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
         catch (SocketException ex) when (port != 0 && ex.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
         {
             s.Dispose();
-            throw new IOException($"无法使用 UDP {port}，请检查端口占用或系统限制。", ex);
+            throw new UiText($"无法使用 UDP {port}，请检查端口占用或系统限制。",
+                $"UDP port {port} unavailable. Check for conflicts or system restrictions.").Io(ex);
         }
         catch { s.Dispose(); throw; }
     }

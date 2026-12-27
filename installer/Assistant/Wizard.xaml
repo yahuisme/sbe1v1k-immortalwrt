@@ -144,12 +144,12 @@
    <DockPanel>
     <StackPanel DockPanel.Dock="Top" Margin="8,0,8,16">
      <TextBlock FontWeight="SemiBold" FontSize="23">SBE1V1K</TextBlock>
-     <TextBlock Foreground="{StaticResource Muted}" FontSize="14" Margin="0,4,0,0">刷机助手</TextBlock>
+     <TextBlock x:Name="Brand" Foreground="{StaticResource Muted}" FontSize="14" Margin="0,4,0,0">刷机助手</TextBlock>
     </StackPanel>
     <Border DockPanel.Dock="Bottom" Margin="8,8,8,0" Padding="0,8,0,0"
             BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}">
      <StackPanel>
-      <TextBlock FontSize="14">
+      <TextBlock FontSize="14" TextWrapping="Wrap">
        <Hyperlink x:Name="Repository" NavigateUri="https://github.com/yahuisme/sbe1v1k-immortalwrt"
                   RequestNavigate="OpenLink" TextDecorations="None"
                   ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}">
@@ -162,9 +162,9 @@
          </Style>
         </Hyperlink.Style>
         <Hyperlink.ContextMenu>
-         <ContextMenu><MenuItem Header="复制仓库链接" Click="CopyRepository"/></ContextMenu>
+         <ContextMenu><MenuItem x:Name="CopyLink" Header="复制仓库链接" Click="CopyRepository"/></ContextMenu>
         </Hyperlink.ContextMenu>
-        <Run Text="GitHub 仓库 ↗"/>
+        <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap">
@@ -173,6 +173,7 @@
       </TextBlock>
      </StackPanel>
     </Border>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <ItemsControl x:Name="Steps" AutomationProperties.Name="向导步骤" AutomationProperties.LiveSetting="Polite">
      <ItemsControl.ItemTemplate>
       <DataTemplate>
@@ -208,9 +209,16 @@
       </DataTemplate>
      </ItemsControl.ItemTemplate>
     </ItemsControl>
+    </ScrollViewer>
    </DockPanel>
   </Border>
-  <ScrollViewer x:Name="Viewport" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+  <DockPanel x:Name="MainPane" Grid.Column="1">
+   <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,12,0">
+    <Button x:Name="Chinese" Click="ChangeLanguage" Style="{StaticResource Plain}" MinHeight="32" Padding="8,4">中文</Button>
+    <TextBlock VerticalAlignment="Center" Foreground="{StaticResource Muted}">|</TextBlock>
+    <Button x:Name="English" Click="ChangeLanguage" Style="{StaticResource Plain}" MinHeight="32" Padding="8,4">English</Button>
+   </StackPanel>
+  <ScrollViewer x:Name="Viewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                 VerticalContentAlignment="Center" Focusable="False">
    <StackPanel MaxWidth="640" Margin="16,12" VerticalAlignment="Center">
     <StackPanel x:Name="Connection">
@@ -228,11 +236,11 @@
       <Ellipse Canvas.Left="181" Canvas.Top="7" Width="44" Height="7" Fill="#AEB7C2"/>
       <Rectangle Canvas.Left="200" Canvas.Top="71" Width="6" Height="10" RadiusX="3" RadiusY="3" Fill="#0071E3"/>
      </Canvas>
-     <TextBlock Style="{StaticResource TitleText}">直连 LAN1</TextBlock>
-     <TextBlock Style="{StaticResource Note}">断开其他网络，关闭共享、网桥和转发。</TextBlock>
+     <TextBlock x:Name="ConnectTitle" Style="{StaticResource TitleText}">直连 LAN1</TextBlock>
+     <TextBlock x:Name="DisconnectTip" Style="{StaticResource Note}">断开其他网络，关闭共享、网桥和转发。</TextBlock>
      <Grid Margin="0,16,0,0">
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <ComboBox x:Name="Adapters" SelectionChanged="AdapterChanged" AutomationProperties.Name="专用有线网卡"
+      <ComboBox x:Name="Adapters" Tag="选择有线网卡" SelectionChanged="AdapterChanged" AutomationProperties.Name="专用有线网卡"
                 MinHeight="46" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
        <ComboBox.ItemTemplate>
         <DataTemplate><TextBlock Text="{Binding Label}" ToolTip="{Binding Label}" TextTrimming="CharacterEllipsis"/></DataTemplate>
@@ -256,7 +264,7 @@
            </ToggleButton.Template>
           </ToggleButton>
           <TextBlock x:Name="Placeholder" Margin="12,0,36,0" VerticalAlignment="Center" IsHitTestVisible="False"
-                     Foreground="{StaticResource Muted}" Text="选择有线网卡" Visibility="Collapsed"/>
+                     Foreground="{StaticResource Muted}" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
           <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
                             IsHitTestVisible="False" Margin="12,0,36,0" VerticalAlignment="Center"/>
           <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
@@ -273,7 +281,7 @@
         </ControlTemplate>
        </ComboBox.Template>
       </ComboBox>
-      <Button Grid.Column="1" Margin="8,0,0,0" Click="Refresh">刷新</Button>
+      <Button x:Name="RefreshButton" Grid.Column="1" Margin="8,0,0,0" Click="Refresh">刷新</Button>
      </Grid>
      <TextBlock x:Name="NetworkHint" Style="{StaticResource Note}" TextAlignment="Left" FontSize="14"
                 Margin="2,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
@@ -282,24 +290,27 @@
        <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition MinWidth="124"/><ColumnDefinition/></Grid.ColumnDefinitions>
         <StackPanel>
-         <TextBlock Foreground="{StaticResource Muted}" FontSize="13">电脑 IPv4</TextBlock>
+         <TextBlock x:Name="IpLabel" Foreground="{StaticResource Muted}" FontSize="13">电脑 IPv4</TextBlock>
          <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,2,0,0">
-          <TextBlock FontSize="17" FontWeight="SemiBold">172.16.252.252</TextBlock>
+          <Button x:Name="CopyIp" Click="CopyNetworkValue" AutomationProperties.Name="复制 IP 地址 172.16.252.252"
+                  FontSize="17" FontWeight="SemiBold" Padding="0" MinHeight="32">172.16.252.252</Button>
          </Viewbox>
         </StackPanel>
         <StackPanel Grid.Column="1" Margin="12,0,0,0">
-         <TextBlock Foreground="{StaticResource Muted}" FontSize="13">子网掩码</TextBlock>
+         <TextBlock x:Name="MaskLabel" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13">子网掩码</TextBlock>
          <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,2,0,0">
-          <TextBlock FontSize="17" FontWeight="SemiBold">255.255.0.0</TextBlock>
+          <Button x:Name="CopyMask" Click="CopyNetworkValue" AutomationProperties.Name="复制子网掩码 255.255.0.0"
+                  FontSize="17" FontWeight="SemiBold" Padding="0" MinHeight="32">255.255.0.0</Button>
          </Viewbox>
         </StackPanel>
        </Grid>
-       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap">手动设置，网关和 DNS 留空。保存后点「刷新」。</TextBlock>
+       <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap"
+                  AutomationProperties.LiveSetting="Polite"><Run x:Name="CopyHint" Text="点击数字复制"/><Run x:Name="SetupHint">。手动设置，网关和 DNS 留空，保存后点「刷新」。</Run></TextBlock>
       </StackPanel>
      </Border>
      <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
                IsEnabled="False" Checked="UpdateNext" Unchecked="UpdateNext">
-      <TextBlock Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已设静态 IPv4，专用物理网卡直连 LAN1，不换线。</TextBlock>
+      <TextBlock x:Name="ConfirmLabel" Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已手动设置 IP，已直连 LAN1。</TextBlock>
      </CheckBox>
      <Button x:Name="Next" Style="{StaticResource Primary}" Click="ContinueSetup" IsEnabled="False">继续</Button>
     </StackPanel>
@@ -322,17 +333,17 @@
       <DockPanel>
        <Button x:Name="Pick" DockPanel.Dock="Right" Style="{StaticResource Plain}" Click="PickBackup">选择目录</Button>
        <Grid>
-        <TextBlock x:Name="EmptyPath" VerticalAlignment="Center" Foreground="{StaticResource Muted}">备份目录</TextBlock>
+        <TextBlock x:Name="EmptyPath" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{StaticResource Muted}">备份目录</TextBlock>
         <TextBox x:Name="Output" AutomationProperties.Name="备份目录" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock Style="{StaticResource Note}">选本地非同步目录。备份仅限本机，勿公开。</TextBlock>
+     <TextBlock x:Name="FolderNote" Style="{StaticResource Note}">选本地非同步目录。备份仅限本机，勿公开。</TextBlock>
      <CheckBox x:Name="BackupOnly" Margin="0,16,0,0" HorizontalAlignment="Center">仅备份，不刷入固件</CheckBox>
      <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0"/>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
      <Button x:Name="ChooseImage" Visibility="Collapsed" Style="{StaticResource Plain}" Click="Run" IsEnabled="False">选择其他固件…</Button>
-     <Button x:Name="Resume" Click="Run" Style="{StaticResource Plain}" Visibility="Collapsed" IsEnabled="False">仅备份（已在恢复页）</Button>
+     <Button x:Name="Resume" Padding="6,8" Click="Run" Style="{StaticResource Plain}" Visibility="Collapsed" IsEnabled="False">仅备份（已在恢复页）</Button>
     </StackPanel>
     <StackPanel x:Name="Session" Visibility="Collapsed">
      <Grid Width="96" Height="96" HorizontalAlignment="Center">
@@ -373,16 +384,16 @@
       <Path x:Name="SuccessMark" Stroke="{StaticResource SuccessGreen}" StrokeThickness="5" StrokeLineJoin="Round"
             StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M26,48 L42,64 71,33"/>
      </Grid>
-     <TextBlock Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive">刷机完成</TextBlock>
-     <TextBlock Style="{StaticResource Note}" FontSize="16">固件写入完成，勿断电、拔线。<LineBreak/>看到自动重启后点「完成」。</TextBlock>
+     <TextBlock x:Name="CompleteTitle" Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive">刷机完成</TextBlock>
+     <TextBlock Style="{StaticResource Note}" FontSize="16"><Run x:Name="CompleteHint">固件写入完成，勿断电、拔线。</Run><LineBreak/><Run x:Name="RebootHint">看到自动重启后点「完成」。</Run></TextBlock>
      <Expander x:Name="LoginDetails" IsExpanded="False" Margin="0,16,0,0" HorizontalAlignment="Center">
       <Expander.Header>
-       <TextBlock Foreground="{StaticResource Muted}">首次登录</TextBlock>
+       <TextBlock x:Name="LoginTitle" Foreground="{StaticResource Muted}">首次登录</TextBlock>
       </Expander.Header>
       <StackPanel Margin="0,8,0,0">
-       <TextBlock TextWrapping="Wrap">退出后手动改为自动获取 IP 和 DNS。</TextBlock>
-       <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号以固件发布说明为准。</TextBlock>
-       <TextBlock TextWrapping="Wrap" Margin="0,4,0,0">核对型号和版本，设置管理员密码并修改 Wi-Fi 密码。</TextBlock>
+       <TextBlock x:Name="RestoreTip" TextWrapping="Wrap">退出后，手动将网卡设为自动获取 IP 和 DNS。</TextBlock>
+       <TextBlock x:Name="LoginTip" TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号以固件发布说明为准。</TextBlock>
+       <TextBlock x:Name="PasswordTip" TextWrapping="Wrap" Margin="0,4,0,0">核对型号和版本，设置管理员密码，修改 Wi-Fi 密码。</TextBlock>
       </StackPanel>
      </Expander>
      <Button x:Name="FinishInstall" Click="Finish" Style="{StaticResource Primary}">完成</Button>
@@ -391,6 +402,7 @@
                Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive"/>
    </StackPanel>
   </ScrollViewer>
+  </DockPanel>
   <Border Grid.Row="1" Grid.Column="1" Background="{StaticResource Soft}" Padding="20,10">
    <Expander x:Name="Records" IsExpanded="False" Header="运行记录" FontSize="13" Foreground="{StaticResource Muted}">
     <TextBox x:Name="LogBox" Height="96" Margin="0,8,0,0" AutomationProperties.Name="运行记录"

@@ -23,8 +23,8 @@ def stage(inputs, output, image_sha, zip_sha, boot_sha):
         with path.open('rb') as stream:
             if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
                 raise ValueError('Native output changed: ' + path.name)
-    guide = 'sbe1v1k-first-flash.md'
-    required = {guide, 'SBE1V1K 刷机助手.exe'}
+    guides = {'sbe1v1k-first-flash.md', 'sbe1v1k-first-flash.en.md'}
+    required = guides | {'SBE1V1K 刷机助手.exe'}
     allowed = boot_bundle.FILES | required
     with ZipFile(archive) as z:
         seen = set()
@@ -42,9 +42,9 @@ def stage(inputs, output, image_sha, zip_sha, boot_sha):
             with z.open(entry) as stream:
                 if name in boot_bundle.FILES:
                     hashes[name] = boot_bundle.digest(stream)
-                elif name == guide:
+                elif name in guides:
                     # Windows checkout may use CRLF; the instructions must otherwise match.
-                    expected = Path(guide).read_text(encoding='utf-8').encode()
+                    expected = Path(name).read_text(encoding='utf-8').encode()
                     if stream.read(2 * len(expected) + 1).replace(b'\r\n', b'\n') != expected:
                         raise ValueError('Incorrect assistant guide')
                 else:

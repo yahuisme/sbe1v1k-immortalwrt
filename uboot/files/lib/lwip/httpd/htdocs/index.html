@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="sbe-recovery" content="SBE1V1K">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SBE1V1K 恢复中心</title>
 <style>
@@ -144,6 +145,15 @@ button{touch-action:manipulation}
 }
 .topbar-label{margin:0;color:var(--muted);font-size:12px;font-weight:650}
 .topbar-title{margin:3px 0 0;font-size:18px;line-height:1.25;font-weight:760}
+.tools{display:flex;align-items:center;gap:16px}
+.language{display:flex;align-items:center;color:var(--line-strong);font-size:13px;white-space:nowrap}
+.language button{padding:6px;border:0;border-radius:6px;background:none;color:var(--muted);cursor:pointer}
+.language button[aria-pressed=true]{color:var(--accent);font-weight:700}
+.language button:hover{background:var(--accent-soft)}
+#confirm-update .language{justify-content:flex-end;margin:-10px -6px 6px}
+:lang(en) .actions{flex-wrap:wrap}
+:lang(en) .file-name:not(.selected){white-space:normal;padding:6px 10px}
+:lang(en) .primary-button{padding-block:8px}
 .endpoint{text-align:right;color:var(--muted);font-size:12px}
 .endpoint strong{display:block;color:var(--ink);font:13px ui-monospace,SFMono-Regular,Consolas,monospace}
 .surface{
@@ -325,10 +335,11 @@ button{touch-action:manipulation}
   .nav{grid-template-columns:1fr 1.55fr 1fr;gap:4px;padding-top:12px}
   .nav-button{justify-content:center;padding:0 7px;font-size:12px;text-align:center}
   .nav-mark{display:none}
+  :lang(en) .nav{grid-template-columns:1fr 1.3fr 1fr}
   .main{padding:20px 13px 28px}
 }
 @media(max-width:620px){
-  .topbar{min-height:0;margin-bottom:13px}
+  .topbar{gap:8px;min-height:0;margin-bottom:13px}
   .endpoint{display:none}
   .surface-head{padding:20px;gap:10px;flex-wrap:wrap}
   .surface-head h1{font-size:23px}
@@ -341,6 +352,8 @@ button{touch-action:manipulation}
   .file-picker{grid-template-columns:auto minmax(0,1fr)}
   .warning{margin-top:16px}
   .file-size{display:none}
+  :lang(en) #choose-button{max-width:112px;padding:6px 10px}
+  :lang(en) .file-name{padding-inline:10px}
   .actions{align-items:stretch;flex-direction:column}
   .primary-button{width:100%}
   .progress-section{padding:0 19px 24px}
@@ -348,7 +361,7 @@ button{touch-action:manipulation}
 @media(max-width:390px){
   .brand-name{font-size:16px}
   .brand-model{font-size:12px}
-  .nav-button{min-height:42px;font-size:12px}
+  .nav-button{min-height:42px;font-size:12px;padding:0 3px}
   .progress-row{grid-template-columns:52px minmax(0,1fr) 40px;gap:8px}
 }
 @media(prefers-reduced-motion:reduce){
@@ -360,14 +373,14 @@ button{touch-action:manipulation}
 <div class="app">
   <aside class="sidebar">
     <div class="brand">
-      <strong class="brand-name">SBE1V1K 恢复中心</strong>
+      <strong class="brand-name" data-en="SBE1V1K Recovery Center">SBE1V1K 恢复中心</strong>
       <span class="brand-model">Web U-Boot</span>
     </div>
     <div id="recovery-nav">
-    <nav class="nav" aria-label="恢复操作">
-      <button class="nav-button active" type="button" data-view="firmware" aria-current="page"><span class="nav-mark"></span>刷入固件</button>
-      <button class="nav-button" type="button" data-view="uboot"><span class="nav-mark"></span>更新 Web U-Boot</button>
-      <button class="nav-button" type="button" data-view="backup"><span class="nav-mark"></span>分区备份</button>
+    <nav class="nav" data-zh="恢复操作" data-label="Recovery actions">
+      <button class="nav-button active" type="button" data-view="firmware" aria-current="page"><span class="nav-mark"></span><span data-en="Flash Firmware">刷入固件</span></button>
+      <button class="nav-button" type="button" data-view="uboot"><span class="nav-mark"></span><span data-en="Update Web U-Boot">更新 Web U-Boot</span></button>
+      <button class="nav-button" type="button" data-view="backup"><span class="nav-mark"></span><span data-en="Partition Backup">分区备份</span></button>
     </nav>
     </div>
   </aside>
@@ -377,37 +390,44 @@ button{touch-action:manipulation}
       <header class="topbar">
         <div>
           <p class="topbar-label">SBE1V1K · eMMC</p>
-          <p class="topbar-title" id="device-layout" role="status">正在核对设备布局…</p>
+          <p class="topbar-title" id="device-layout" role="status" data-en="Checking layout…">正在核对设备布局…</p>
         </div>
-        <div class="endpoint">恢复地址<strong>172.16.252.1</strong></div>
+        <div class="tools">
+          <div class="endpoint"><span data-en="Recovery address">恢复地址</span><strong>172.16.252.1</strong></div>
+          <div class="language" role="group" data-zh="语言" data-label="Language">
+            <button type="button" id="lang-zh" data-lang="zh" lang="zh-CN">中文</button>
+            <span aria-hidden="true">|</span>
+            <button type="button" id="lang-en" data-lang="en" lang="en">English</button>
+          </div>
+        </div>
       </header>
 
       <section class="surface">
         <header class="surface-head">
           <div>
-            <h1 id="view-title" tabindex="-1">刷入固件</h1>
-            <p id="view-copy">兼容引导可直接恢复，否则请用刷机助手。</p>
+            <h1 id="view-title" tabindex="-1" data-en="Flash Firmware">刷入固件</h1>
+            <p id="view-copy" data-en="Recover here with a compatible bootloader. Otherwise, use the Flash Assistant.">兼容引导可直接恢复，否则请用刷机助手。</p>
           </div>
-          <span class="state" id="state" data-tone="idle">待操作</span>
+          <span class="state" id="state" data-tone="idle" data-en="Idle">待操作</span>
         </header>
 
         <div class="facts" id="facts">
-          <div class="fact"><span class="fact-label">目标</span><span class="fact-value" id="target-value">待核对</span></div>
-          <div class="fact"><span class="fact-label" id="method-label">方式</span><span class="fact-value" id="method-value">先校验，再擦写</span></div>
-          <div class="fact"><span class="fact-label" id="limit-label">大小</span><span class="fact-value" id="limit-value">待核对</span></div>
+          <div class="fact"><span class="fact-label" data-en="Target">目标</span><span class="fact-value" id="target-value" data-en="Pending">待核对</span></div>
+          <div class="fact"><span class="fact-label" id="method-label" data-en="Method">方式</span><span class="fact-value" id="method-value" data-en="Verify before flashing">先校验，再擦写</span></div>
+          <div class="fact"><span class="fact-label" id="limit-label" data-en="Size">大小</span><span class="fact-value" id="limit-value" data-en="Pending">待核对</span></div>
         </div>
 
         <div class="workspace upload-view" id="upload-view">
-          <label class="file-label" id="file-label" for="file-input">系统固件</label>
+          <label class="file-label" id="file-label" for="file-input" data-en="System firmware">系统固件</label>
           <input class="file-input" id="file-input" type="file">
           <div class="file-picker">
-            <button class="choose-button" id="choose-button" type="button">选择固件</button>
-            <span class="file-name" id="file-name">未选择固件</span>
+            <button class="choose-button" id="choose-button" type="button" data-en="Choose Firmware">选择固件</button>
+            <span class="file-name" id="file-name" data-en="No firmware selected">未选择固件</span>
             <span class="file-size" id="file-size"></span>
           </div>
           <p class="file-help" id="file-help" aria-live="polite"></p>
           <div id="digest-field" hidden>
-            <label class="file-label" for="update-digest">发布页 SHA-256</label>
+            <label class="file-label" for="update-digest" data-en="Release SHA-256">发布页 SHA-256</label>
             <input class="partition-select" id="update-digest" type="text" autocomplete="off" spellcheck="false" placeholder="粘贴校验值或 SHA256SUMS 中对应的一行">
           </div>
         </div>
@@ -416,54 +436,54 @@ button{touch-action:manipulation}
           <div class="warning">
             <span class="warning-mark">!</span>
             <div>
-              <strong id="warning-title">将清空系统和配置</strong>
-              <p id="warning-copy">写入前会擦除目标分区。请勿断电或断开网线。</p>
+              <strong id="warning-title" data-en="This erases the system and settings">将清空系统和配置</strong>
+              <p id="warning-copy" data-en="Erases target partitions. Do not disconnect power or cables.">将擦除目标分区，勿断电或拔线。</p>
             </div>
           </div>
 
           <div class="actions">
-            <p class="action-note" id="action-note">不改分区表和 Web U-Boot。</p>
-            <button class="choose-button" id="backup-boot" type="button" hidden disabled>备份当前引导</button>
-            <button class="primary-button" id="upload-button" type="button" disabled>上传并刷入固件</button>
+            <p class="action-note" id="action-note" data-en="Keeps the partition table and Web U-Boot.">不改分区表和 Web U-Boot。</p>
+            <button class="choose-button" id="backup-boot" type="button" hidden disabled data-en="Back Up Bootloader">备份当前引导</button>
+            <button class="primary-button" id="upload-button" type="button" disabled data-en="Upload and Flash Firmware">上传并刷入固件</button>
           </div>
         </div>
 
         <div class="workspace backup-view" id="backup-view" hidden>
-          <label class="backup-label" for="partition-select">选择分区</label>
+          <label class="backup-label" for="partition-select" data-en="Select partition">选择分区</label>
           <select class="partition-select" id="partition-select" disabled>
-            <option value="">正在读取…</option>
+            <option value="" data-en="Loading…">正在读取…</option>
           </select>
-          <p class="backup-help" id="backup-help">正在读取分区表。</p>
+          <p class="backup-help" id="backup-help" data-en="Reading partition table…">正在读取分区表。</p>
 
           <div class="warning">
             <span class="warning-mark">!</span>
             <div>
-              <strong>妥善保管备份</strong>
-              <p>可能含密钥和校准数据，请勿公开或跨设备使用。</p>
+              <strong data-en="Keep backups private">妥善保管备份</strong>
+              <p data-en="May contain keys and calibration data. Never share or use on other devices.">可能含密钥和校准数据，勿公开或跨设备使用。</p>
             </div>
           </div>
 
           <div class="actions">
-            <button class="primary-button" id="backup-button" type="button" disabled>下载所选分区</button>
+            <button class="primary-button" id="backup-button" type="button" disabled data-en="Download Partition">下载所选分区</button>
           </div>
         </div>
 
         <p class="status-message" id="status-message" role="status" hidden></p>
-        <section class="progress-section" id="progress-section" aria-label="操作进度">
+        <section class="progress-section" id="progress-section" data-zh="操作进度" data-label="Progress">
           <div class="progress-inner">
-            <div class="progress-head"><strong>操作进度</strong><span id="progress-detail"></span></div>
+            <div class="progress-head"><strong data-en="Progress">操作进度</strong><span id="progress-detail"></span></div>
             <div class="progress-row" id="row-upload">
-              <span class="progress-label">上传</span>
+              <span class="progress-label" data-en="Upload">上传</span>
               <div class="progress-track"><div class="progress-fill" id="upload-fill"></div></div>
               <span class="progress-percent" id="upload-percent">0%</span>
             </div>
             <div class="progress-row" id="row-erase">
-              <span class="progress-label">擦除</span>
+              <span class="progress-label" data-en="Erase">擦除</span>
               <div class="progress-track"><div class="progress-fill" id="erase-fill"></div></div>
               <span class="progress-percent" id="erase-percent">0%</span>
             </div>
             <div class="progress-row" id="row-write">
-              <span class="progress-label">写入</span>
+              <span class="progress-label" data-en="Write">写入</span>
               <div class="progress-track"><div class="progress-fill" id="write-fill"></div></div>
               <span class="progress-percent" id="write-percent">0%</span>
             </div>
@@ -476,16 +496,47 @@ button{touch-action:manipulation}
 </div>
 
 <dialog id="confirm-update" aria-labelledby="confirm-title">
-  <strong id="confirm-title">确认更新 Web U-Boot？</strong>
+  <div class="language" role="group" data-zh="语言" data-label="Language">
+    <button type="button" id="dialog-zh" data-lang="zh" lang="zh-CN">中文</button>
+    <span aria-hidden="true">|</span>
+    <button type="button" id="dialog-en" data-lang="en" lang="en">English</button>
+  </div>
+  <strong id="confirm-title" data-en="Update Web U-Boot?">确认更新 Web U-Boot？</strong>
   <p id="confirm-file" dir="auto"></p>
   <p id="confirm-target"></p>
-  <p id="confirm-risk">无法自动回滚。请确认已备份，切勿断电。</p>
+  <p id="confirm-risk" data-en="No automatic rollback. Confirm you have a backup. Keep power on.">无法自动回滚。确认已备份，勿断电。</p>
   <div class="actions">
-    <button class="choose-button" type="button" id="cancel-update" autofocus>取消</button>
-    <button class="primary-button" type="button" id="confirm-write">确认更新</button>
+    <button class="choose-button" type="button" id="cancel-update" autofocus data-en="Cancel">取消</button>
+    <button class="primary-button" type="button" id="confirm-write" data-en="Confirm Update">确认更新</button>
   </div>
 </dialog>
 <script>
+// Only UI copy is bilingual. Keep the current pair for each label, not a second
+// copy of the view: switching languages never runs validation or resets timers.
+var language=0,labels=new Map(),languageButtons=document.querySelectorAll("[data-lang]");
+function local(value,index){return Array.isArray(value)?value[index]:value}
+function combine(...parts){return [0,1].map(i=>parts.map(p=>local(p,i)).join(""))}
+function show(node,value){
+  if(typeof node==="string")node=document.getElementById(node);
+  if(Array.isArray(value))labels.set(node,value);
+  else labels.delete(node);
+  var text=local(value,language);
+  if(node.textContent!==text)node.textContent=text;
+}
+function setLanguage(lang){
+  language=lang==="zh"?0:1;
+  document.documentElement.lang=language?"en":"zh-CN";
+  document.title=language?"SBE1V1K Recovery Center":"SBE1V1K 恢复中心";
+  for(var button of languageButtons)button.setAttribute("aria-pressed",button.getAttribute("data-lang")===lang);
+  for(var group of document.querySelectorAll("[data-label]"))
+    group.setAttribute("aria-label",group.getAttribute(language?"data-label":"data-zh"));
+  digestInput.setAttribute("placeholder",language?"Paste hash or matching SHA256SUMS line":"粘贴校验值或 SHA256SUMS 中对应的一行");
+  labels.forEach((value,node)=>show(node,value));
+}
+class FileError extends Error{
+  constructor(zh,en){super(en);this.copy=[zh,en]}
+}
+
 var activeView="firmware";
 var updateMode=false,updateReady=false,updateDigest="",updateId="";
 var digestInput=document.getElementById("update-digest");
@@ -495,7 +546,7 @@ var selectedFileFormat="",firmwareInfo=null;
 var fileInspection=0;
 var firmwareMax=0;
 var firmwareLocked=true,backupOnly=false;
-var lockReason="正在核对设备布局和写入锁。";
+var lockReason=["正在核对设备布局和写入锁。","Checking layout and write lock."];
 var MiB=1024*1024;
 var busy=false;
 var pollTimer=null;
@@ -505,33 +556,33 @@ var uploadStarted=false;
 
 var profiles={
   firmware:{
-    title:"刷入固件",
-    copy:"兼容引导可直接恢复，否则请用刷机助手。",
-    target:"待核对",
-    methodLabel:"方式",
-    method:"先校验，再擦写",
-    limitLabel:"固件上限",
-    limit:"待核对",
-    help:"选择匹配当前布局的 sysupgrade 固件。",
-    warning:"擦除内核、rootfs 和 rootfs_data，无法回滚。勿断电、拔线或重启。CRC32 未验证来源，请核对 SHA-256。",
-    action:"上传并刷入固件"
+    title:["刷入固件","Flash Firmware"],
+    copy:["兼容引导可直接恢复，否则请用刷机助手。","Recover here with a compatible bootloader. Otherwise, use the Flash Assistant."],
+    target:["待核对","Pending"],
+    methodLabel:["方式","Method"],
+    method:["先校验，再擦写","Verify before flashing"],
+    limitLabel:["固件上限","Firmware limit"],
+    limit:["待核对","Pending"],
+    help:["选择适配当前布局的 sysupgrade 固件。","Choose a sysupgrade image for this layout."],
+    warning:["擦除内核、rootfs 和 rootfs_data，无法回滚。勿断电、拔线或重启。CRC32 未验证来源，请核对 SHA-256。","Erases the kernel, rootfs and rootfs_data. No rollback. Do not disconnect power or cables, or reboot. CRC32 cannot verify the source. Check SHA-256."],
+    action:["上传并刷入固件","Upload and Flash Firmware"]
   },
   uboot:{
-    title:"更新 Web U-Boot",
-    copy:"保留分区布局、系统和配置。",
-    target:"待核对",methodLabel:"方式",method:"原位更新",limitLabel:"文件上限",limit:"4 MiB",
-    help:"选择同版 SBE1V1K-Web-U-Boot.itb。",
-    warning:"请先备份。断电可能导致设备无法启动。",
-    action:"更新 Web U-Boot"
+    title:["更新 Web U-Boot","Update Web U-Boot"],
+    copy:["保留分区布局、系统和配置。","Keeps the layout, system and settings."],
+    target:["待核对","Pending"],methodLabel:["方式","Method"],method:["原位更新","In-place update"],limitLabel:["文件上限","File limit"],limit:"4 MiB",
+    help:["选择同版 SBE1V1K-Web-U-Boot.itb。","Choose SBE1V1K-Web-U-Boot.itb from the same release."],
+    warning:["先备份。断电可能导致设备无法启动。","Back up first. Power loss may prevent booting."],
+    action:["更新 Web U-Boot","Update Web U-Boot"]
   },
   backup:{
-    title:"分区备份",
-    copy:"批量备份请用刷机助手。",
-    target:"请选择分区",
-    methodLabel:"方式",
-    method:"只读",
-    limitLabel:"大小",
-    limit:"正在读取…"
+    title:["分区备份","Partition Backup"],
+    copy:["批量备份请用刷机助手。","Use the Flash Assistant for batch backups."],
+    target:["请选择分区","Select a partition"],
+    methodLabel:["方式","Method"],
+    method:["只读","Read only"],
+    limitLabel:["大小","Size"],
+    limit:["正在读取…","Loading…"]
   }
 };
 
@@ -659,7 +710,7 @@ function tarOctal(bytes,offset,length){
 function checkFwtool(buffer,tarEnd){
   var bytes=new Uint8Array(buffer),view=new DataView(buffer);
   var end=bytes.length,checks=[];
-  function invalid(){throw new Error("固件 fwtool 信息缺失或 CRC32 校验失败，请重新下载。");}
+  function invalid(){throw new FileError("固件 fwtool 信息缺失或 CRC32 校验失败，请重新下载。","Missing fwtool data or CRC32 mismatch. Download again.");}
   function trailer(type){
     var pos=end-16;
     if(pos<tarEnd||view.getUint32(pos)!==0x46577830||view.getUint32(pos+8)!==type*0x1000000)invalid();
@@ -676,7 +727,7 @@ function checkFwtool(buffer,tarEnd){
   try{info=JSON.parse(tarText(bytes.subarray(end+8,checks[0])))}catch(e){invalid()}
   if(!info||![info.supported_devices,info.new_supported_devices].some(function(list){
     return Array.isArray(list)&&list.includes("askey,sbe1v1k");
-  }))throw new Error("固件元数据与 SBE1V1K 不符。");
+  }))throw new FileError("固件元数据与 SBE1V1K 不符。","Firmware metadata does not match SBE1V1K.");
   var table=new Uint32Array(256);
   for(i=0;i<256;i++){
     var v=i;
@@ -694,7 +745,7 @@ function inspectSysupgrade(buffer){
   var prefix="sysupgrade-askey_sbe1v1k/",board="BOARD=askey_sbe1v1k\n";
   var off=0,layout="";
   function read(length){
-    if(off+length>buffer.byteLength)throw new Error("固件文件不完整。");
+    if(off+length>buffer.byteLength)throw new FileError("固件文件不完整。","Incomplete firmware file.");
     return new Uint8Array(buffer,off,length);
   }
   function header(){
@@ -703,42 +754,42 @@ function inspectSysupgrade(buffer){
     for(var i=0;i<512;i++)sum+=i>=148&&i<156?32:bytes[i];
     var size=tarOctal(bytes,124,12);
     if(tarField(bytes,257,5)!=="ustar"||bytes[345]||size<0||sum!==tarOctal(bytes,148,8))
-      throw new Error("仅支持完整的 SBE1V1K sysupgrade tar 固件。");
+      throw new FileError("仅支持完整的 SBE1V1K sysupgrade tar 固件。","Use a complete SBE1V1K sysupgrade tar image.");
     off+=512;
     return {name:tarField(bytes,0,100),type:bytes[156],size:size};
   }
   var entry=header();
-  if(entry.type!==53||entry.name!==prefix||entry.size)throw new Error("固件目录不符。");
+  if(entry.type!==53||entry.name!==prefix||entry.size)throw new FileError("固件目录不符。","Unexpected firmware directory.");
   for(var part of ["CONTROL","kernel","root"]){
     entry=header();
     if(entry.name!==prefix+part||(entry.type!==48&&entry.type!==0)||!entry.size)
-      throw new Error("固件板型、内容或顺序不符，请核对 sysupgrade 包。");
+      throw new FileError("固件板型、内容或顺序不符，请核对 sysupgrade 包。","Wrong board, contents or order. Check the sysupgrade image.");
     if(part==="CONTROL"){
-      if(entry.size>256)throw new Error("CONTROL 过长。");
+      if(entry.size>256)throw new FileError("CONTROL 过长。","CONTROL is too long.");
       var control=tarText(read(entry.size));
       if(control===board)layout="unknown";
       else if(control===board+"SBE1V1K_LAYOUT=mainline\n")layout="mainline";
       else if(control===board+"SBE1V1K_LAYOUT=large\n")layout="large";
-      else if(control!==board+"SBE1V1K_LAYOUTS=mainline,large\n")throw new Error("固件板型或布局声明不符。");
+      else if(control!==board+"SBE1V1K_LAYOUTS=mainline,large\n")throw new FileError("固件板型或布局声明不符。","Wrong board or layout declaration.");
     }else{
       if(part==="kernel"){
-        if(entry.size<512||entry.size>32*MiB)throw new Error("内核不完整或超过 32 MiB。");
+        if(entry.size<512||entry.size>32*MiB)throw new FileError("内核不完整或超过 32 MiB。","Kernel incomplete or over 32 MiB.");
         var kernelSize=entry.size,fit=new DataView(buffer,off,8);
         var total=fit.getUint32(4);
         if(fit.getUint32(0)!==0xd00dfeed||total<40||total>entry.size)
-          throw new Error("内核 FIT 格式或长度异常。");
+          throw new FileError("内核 FIT 格式或长度异常。","Invalid kernel FIT format or length.");
       }else{
-        if(entry.size<96||entry.size>1024*MiB)throw new Error("根文件系统不完整或超过 1024 MiB。");
+        if(entry.size<96||entry.size>1024*MiB)throw new FileError("根文件系统不完整或超过 1024 MiB。","Root filesystem incomplete or over 1024 MiB.");
         var root=new DataView(buffer,off,48);
         var used=root.getUint32(40,true);
         if(root.getUint32(0,true)!==0x73717368||root.getUint16(28,true)!==4||
            used<96||used>entry.size||root.getUint32(44,true)!==0)
-          throw new Error("根文件系统 SquashFS 格式或长度异常。");
+          throw new FileError("根文件系统 SquashFS 格式或长度异常。","Invalid SquashFS format or length.");
       }
     }
     off+=Math.ceil(entry.size/512)*512;
   }
-  if(read(1024).some(function(b){return b!==0}))throw new Error("固件包包含多余或异常条目。");
+  if(read(1024).some(function(b){return b!==0}))throw new FileError("固件包包含多余或异常条目。","Extra or invalid firmware entries.");
   checkFwtool(buffer,off+1024);
   return {layout:layout,kernel:kernelSize,root:entry.size};
 }
@@ -763,31 +814,31 @@ function configureActiveLayout(data){
     Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
   if(valid&&partitionsLoaded&&partitionLayout!==data.layout)partitionMismatch=true;
   var block=data&&data.install_block;
-  var reason=block==="gpt"?"分区表未通过写入校验。":
-    block==="env_crc"?"启动环境 CRC 校验失败。":
-    block==="env"?"无法读取或更新启动环境。":
-    block==="profile"?"启动设置与分区布局不符。":"设备写入锁未解除。";
-  lockReason=!data?"无法读取设备信息，请停止操作。":
-    block?reason+"仅可备份，请勿刷写。":
-    data.layout==="factory"&&["tail","gap","compact"].includes(data.factory_source)?"原厂布局需由刷机助手完整安装，网页写入已锁定。":
-    !valid?(data.layout==="factory"||data.layout==="unknown"?"未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。":"设备布局不受支持，请停止操作。"):
-    data.firmware_locked!==0?"设备写入锁未解除，请停止操作。":
-    (!partitionsLoaded||partitionMismatch)?"无法核实设备分区表，请停止操作。":"";
+  var reason=block==="gpt"?["分区表未通过写入校验。","Partition table failed write checks."]:
+    block==="env_crc"?["启动环境 CRC 校验失败。","Boot environment CRC failed."]:
+    block==="env"?["无法读取或更新启动环境。","Cannot read or update the boot environment."]:
+    block==="profile"?["启动设置与分区布局不符。","Boot settings do not match the layout."]:["设备写入锁未解除。","Writes are locked."];
+  lockReason=!data?["无法读取设备信息，请停止操作。","Cannot read device info. Stop here."]:
+    block?combine(reason,["仅可备份，请勿刷写。"," Backup only. Do not flash."]):
+    data.layout==="factory"&&["tail","gap","compact"].includes(data.factory_source)?["原厂布局禁止网页写入，请用刷机助手完整安装。","Web writes are blocked on the factory layout. Use the Flash Assistant for a full install."]:
+    !valid?(data.layout==="factory"||data.layout==="unknown"?["未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。","No supported factory layout detected. Stop. Do not change layouts or flash."]:["设备布局不受支持，请停止操作。","Unsupported layout. Stop here."]):
+    data.firmware_locked!==0?["设备写入锁未解除，请停止操作。","Writes are locked. Stop here."]:
+    (!partitionsLoaded||partitionMismatch)?["无法核实设备分区表，请停止操作。","Cannot verify the partition table. Stop here."]:"";
   firmwareLocked=!!lockReason;
   firmwareMax=firmwareLocked?0:data.firmware_max;
-  if(!changed&&!busy&&lockReason===previousReason&&firmwareMax===previousMax&&(firmwareLocked||activeLayout===data.layout))return;
+  if(!changed&&!busy&&local(lockReason,0)===local(previousReason,0)&&firmwareMax===previousMax&&(firmwareLocked||activeLayout===data.layout))return;
   activeLayout=firmwareLocked?"":data.layout;
-  document.getElementById("device-layout").textContent=lockReason||"当前布局："+(large?"大分区（large）":"默认（mainline）");
-  profiles.firmware.target=firmwareLocked?"已锁定":large?"kernel + rootfs":"0:HLOS + rootfs";
-  profiles.firmware.limit=firmwareLocked?"不可用":formatBytes(firmwareMax);
-  profiles.uboot.target=firmwareLocked||!updateReady?"已锁定":large?"P27 · chainloader":"P40 · rsvd_2";
+  show("device-layout",lockReason||(large?["当前布局：大分区（large）","Layout: Large"]:["当前布局：默认（mainline）","Layout: Mainline"]));
+  profiles.firmware.target=firmwareLocked?["已锁定","Locked"]:large?"kernel + rootfs":"0:HLOS + rootfs";
+  profiles.firmware.limit=firmwareLocked?["不可用","Unavailable"]:formatBytes(firmwareMax);
+  profiles.uboot.target=firmwareLocked||!updateReady?["已锁定","Locked"]:large?"P27 · chainloader":"P40 · rsvd_2";
   // Remember new restrictions even while a lost prepare receipt is being checked.
   if(data)backupOnly=!!block;
   if(!busy&&data&&restoreNavigation())return;
   if(activeView==="backup")updateBackupSelection();
   else{
-    document.getElementById("target-value").textContent=profiles[activeView].target;
-    document.getElementById("limit-value").textContent=profiles[activeView].limit;
+    show("target-value",profiles[activeView].target);
+    show("limit-value",profiles[activeView].limit);
     validateFile();
   }
 }
@@ -821,7 +872,7 @@ function inspectUpdate(bytes){
   var header=new DataView(bytes);
   if(bytes.byteLength<40||header.getUint32(0)!==0xd00dfeed||header.getUint32(4)!==bytes.byteLength||
      !tarText(new Uint8Array(bytes,0,Math.min(4096,bytes.byteLength))).includes("yahuisme,sbe1v1k-web-uboot-v1\0"))
-    throw new Error("不是本项目支持的 Web U-Boot 更新文件。");
+    throw new FileError("不是本项目支持的 Web U-Boot 更新文件。","Unsupported Web U-Boot update file.");
 }
 
 async function inspectSelectedFile(file){
@@ -834,8 +885,8 @@ async function inspectSelectedFile(file){
   if(!file)return;
   try{
     // Keep preflight and upload on identical bytes even if the local file disappears.
-    if(updateMode&&(!/\.itb$/i.test(file.name)||file.size>4*MiB))throw new Error("请选择不超过 4 MiB 的 .itb 文件。");
-    if(!updateMode&&file.size>(firmwareMax||1024*MiB))throw new Error("固件超过当前容量上限。");
+    if(updateMode&&(!/\.itb$/i.test(file.name)||file.size>4*MiB))throw new FileError("请选择不超过 4 MiB 的 .itb 文件。","Choose an .itb file up to 4 MiB.");
+    if(!updateMode&&file.size>(firmwareMax||1024*MiB))throw new FileError("固件超过当前容量上限。","Firmware exceeds the current size limit.");
     var bytes=await file.arrayBuffer();
     if(epoch!==fileInspection)return;
     var snapshot=new Blob([bytes]);
@@ -847,16 +898,16 @@ async function inspectSelectedFile(file){
     selectedFileFormat=updateMode?"itb":"tar";
   }catch(error){
     if(epoch!==fileInspection)return;
-    selectedFileFormat=error.name==="Error"?error.message:"无法读取文件，请重新选择。";
+    selectedFileFormat=error instanceof FileError?error.copy:["无法读取文件，请重新选择。","Cannot read file. Select it again."];
   }
   validateFile();
 }
 
 function writeLock(){
   if(firmwareLocked)return lockReason;
-  if(updateMode&&(!window.crypto||!window.crypto.getRandomValues))return "请使用支持随机数生成的现代浏览器。";
-  if(updateMode&&!updateReady)return "仅限已安装的兼容 Web U-Boot，临时引导不可更新。";
-  return bootReady?"":"未核实兼容引导，请使用刷机助手。";
+  if(updateMode&&(!window.crypto||!window.crypto.getRandomValues))return ["请换用支持安全随机数的浏览器。","Use a browser with secure random number support."];
+  if(updateMode&&!updateReady)return ["仅限已安装的兼容 Web U-Boot，临时引导不可更新。","Requires a compatible installed Web U-Boot. Updates are blocked during temporary boot."];
+  return bootReady?"":["未核实兼容引导，请使用刷机助手。","Compatible bootloader not verified. Use the Flash Assistant."];
 }
 
 function fileError(){
@@ -864,12 +915,12 @@ function fileError(){
   var locked=writeLock();
   if(locked)return locked;
   if(selectedFileFormat!==(updateMode?"itb":"tar"))return selectedFileFormat==="pending"?"":selectedFileFormat;
-  if(updateMode)return digestInput.value&&!expectedDigest()?"请核对更新文件对应的 SHA-256。":"";
+  if(updateMode)return digestInput.value&&!expectedDigest()?["请核对更新文件的 SHA-256。","Check the update file’s SHA-256."]:"";
   if(firmwareInfo.layout&&firmwareInfo.layout!=="unknown"&&firmwareInfo.layout!==activeLayout)
-    return "固件指定的分区布局与设备不符。";
+    return ["固件指定的分区布局与设备不符。","Firmware layout does not match the device."];
   if(activeLayout==="mainline"&&(firmwareInfo.kernel>7*MiB||firmwareInfo.root>122*MiB))
-    return "默认布局要求内核 ≤ 7 MiB，根文件系统 ≤ 122 MiB。";
-  if(selectedFile.size>firmwareMax)return"固件不能超过 "+formatBytes(firmwareMax)+"。";
+    return ["默认布局要求内核 ≤ 7 MiB，根文件系统 ≤ 122 MiB。","Mainline requires kernel ≤ 7 MiB and root filesystem ≤ 122 MiB."];
+  if(selectedFile.size>firmwareMax)return combine(["固件不能超过 ","Firmware limit: "],formatBytes(firmwareMax),["。","."]);
   return"";
 }
 
@@ -883,10 +934,10 @@ function canUpload(){
 }
 
 function setState(label,tone,message=""){
-  if(state.textContent!==label)state.textContent=label;
+  show(state,label);
   state.setAttribute("data-tone",tone||"idle");
   statusMessage.hidden=!message;
-  if(statusMessage.textContent!==message)statusMessage.textContent=message;
+  show(statusMessage,message);
 }
 
 function setProgress(name,pct,rowState){
@@ -909,21 +960,21 @@ function validateFile(){
   var error=fileError(),locked=writeLock();
   fileHelp.className="file-help";
   if(!selectedFile){
-    fileName.textContent=updateMode?"未选择更新文件":"未选择固件";
+    show(fileName,updateMode?["未选择更新文件","No update selected"]:["未选择固件","No firmware selected"]);
     fileName.className="file-name";
     fileSize.textContent="";
-    fileHelp.textContent=locked||profiles[activeView].help;
+    show(fileHelp,locked||profiles[activeView].help);
   }else{
-    fileName.textContent=selectedFile.name;
+    show(fileName,selectedFile.name);
     fileName.className="file-name selected";
     fileSize.textContent=formatBytes(selectedFile.size);
     if(selectedFileFormat==="pending"){
-      fileHelp.textContent="正在检查文件格式…";
+      show(fileHelp,["正在检查文件格式…","Checking file format…"]);
     }else if(error){
-      fileHelp.textContent=error;
+      show(fileHelp,error);
       fileHelp.classList.add("error");
     }else{
-      fileHelp.textContent=updateMode?"已识别引导文件，写入前由设备校验 SHA-256。":"已识别 SBE1V1K 固件，CRC32 校验通过。";
+      show(fileHelp,updateMode?["已识别引导文件。设备写入前会校验 SHA-256。","Boot file recognized. The device will verify SHA-256 before writing."]:["已识别 SBE1V1K 固件，CRC32 校验通过。","SBE1V1K firmware recognized. CRC32 passed."]);
       fileHelp.classList.add("ok");
     }
   }
@@ -932,13 +983,13 @@ function validateFile(){
   uploadButton.disabled=busy||!canUpload();
   if(confirmUpdate.open&&uploadButton.disabled)confirmUpdate.close();
   if(busy||activeView==="backup")return;
-  if(backupActive)setState("备份中","working","确认下载完成后再继续。");
-  else if(locked)setState("已锁定","idle");
-  else if(error)setState("未通过","error");
-  else if(selectedFileFormat==="pending")setState("检查中","idle");
-  else if(!uploadButton.disabled)setState("就绪","success",
-    !updateMode&&firmwareInfo.layout==="unknown"?"固件未声明布局，请先核实兼容性。":"");
-  else setState("待操作","idle",updateMode&&selectedFile?"请粘贴对应的 SHA-256。":"");
+  if(backupActive)setState(["备份中","Backing up"],"working",["确认下载完成后再继续。","Check that the download has finished before continuing."]);
+  else if(locked)setState(["已锁定","Locked"],"idle");
+  else if(error)setState(["未通过","Invalid"],"error");
+  else if(selectedFileFormat==="pending")setState(["检查中","Checking"],"idle");
+  else if(!uploadButton.disabled)setState(["就绪","Ready"],"success",
+    !updateMode&&firmwareInfo.layout==="unknown"?["固件未声明布局，请先核实兼容性。","No layout specified. Check compatibility first."]:"");
+  else setState(["待操作","Idle"],"idle",updateMode&&selectedFile?["请粘贴对应的 SHA-256。","Paste the matching SHA-256."]:"");
 }
 
 function beginWrite(){
@@ -946,7 +997,7 @@ function beginWrite(){
   document.getElementById("upload-view").hidden=true;
   document.getElementById("firmware-actions").hidden=true;
   document.getElementById("progress-section").hidden=false;
-  document.getElementById("view-copy").textContent="保持网线连接，请勿断电、刷新或手动重启。";
+  show("view-copy",["勿断电、拔线、刷新或手动重启。","Do not disconnect power or cables, refresh or reboot manually."]);
   document.getElementById("view-title").focus();
   chooseButton.disabled=fileInput.disabled=uploadButton.disabled=true;
   partitionSelect.disabled=backupButton.disabled=true;
@@ -965,26 +1016,26 @@ function updateBackupSelection(){
   partitionSelect.disabled=backupActive||!partitions.length;
   backupButton.disabled=backupActive||!part;
   if(backupActive){
-    setState("备份中","working","确认下载完成后再继续。");
+    setState(["备份中","Backing up"],"working",["确认下载完成后再继续。","Check that the download has finished before continuing."]);
     return;
   }
   backupHelp.className=partitionsLoaded?"backup-help":"backup-help error";
   if(!part){
-    if(!partitionsLoaded)setState("不可用","error");
-    document.getElementById("target-value").textContent="请选择分区";
-    document.getElementById("limit-value").textContent=partitionsLoaded?"未选择":"正在读取分区表";
+    if(!partitionsLoaded)setState(["不可用","Unavailable"],"error");
+    show("target-value",["请选择分区","Select a partition"]);
+    show("limit-value",partitionsLoaded?["未选择","None selected"]:["正在读取分区表","Reading partition table"]);
     if(partitionsLoaded){
-      backupHelp.textContent="请选择 eMMC 启动区或 GPT 分区。";
-      setState("待操作","idle");
+      show(backupHelp,["请选择 eMMC 启动区或 GPT 分区。","Select an eMMC boot area or GPT partition."]);
+      setState(["待操作","Idle"],"idle");
     }
     return;
   }
   var target=part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name;
-  document.getElementById("target-value").textContent=target;
-  document.getElementById("limit-value").textContent=formatBytes(part.size);
-  backupHelp.textContent=(part.kind==="hardware"?"硬件启动区 · ":"起始 LBA："+part.start+" · ")+part.blocks+" 个逻辑块。";
+  show("target-value",target);
+  show("limit-value",formatBytes(part.size));
+  show(backupHelp,combine(part.kind==="hardware"?["硬件启动区 · ","Hardware boot area · "]:combine(["起始 LBA：","Start LBA: "],part.start," · "),part.blocks,[" 个逻辑块。"," logical blocks."]));
   backupHelp.classList.add("ok");
-  setState("就绪","success");
+  setState(["就绪","Ready"],"success");
 }
 
 // Bound both the request and its body. A late response cannot update the page.
@@ -1003,15 +1054,20 @@ async function readJSON(url){
   }finally{clearTimeout(timer)}
 }
 
+function clearOptions(){
+  labels.delete(partitionSelect.firstElementChild);
+  partitionSelect.textContent="";
+}
+
 async function loadPartitions(){
   try{
     var data=await readJSON("/partitions");
     if(!data||!Array.isArray(data.partitions))throw new Error("invalid partition response");
     partitions=data.partitions;
-    partitionSelect.textContent="";
+    clearOptions();
     var placeholder=document.createElement("option");
     placeholder.value="";
-    placeholder.textContent=partitions.length?"请选择分区":"未找到分区";
+    show(placeholder,partitions.length?["请选择分区","Select a partition"]:["未找到分区","No partitions found"]);
     partitionSelect.appendChild(placeholder);
     for(var i=0;i<partitions.length;i++){
       var part=partitions[i];
@@ -1034,12 +1090,13 @@ function invalidatePartitions(){
   partitionsLoaded=false;
   partitionLayout="";
   partitions=[];
-  partitionSelect.textContent="";
+  clearOptions();
   var failed=document.createElement("option");
-  failed.textContent="无法读取分区表";
+  failed.value="";
+  show(failed,["无法读取分区表","Cannot read partition table"]);
   partitionSelect.appendChild(failed);
   partitionSelect.disabled=backupButton.disabled=true;
-  backupHelp.textContent="无法读取 eMMC 分区表，请检查网线连接，页面将自动重试。";
+  show(backupHelp,["无法读取分区表，请检查网线。页面会自动重试。","Cannot read the partition table. Check the cable. Retrying automatically."]);
   updateBackupSelection();
 }
 
@@ -1056,13 +1113,13 @@ function setView(view){
     if(active)navButtons[i].setAttribute("aria-current","page");
     else navButtons[i].removeAttribute("aria-current");
   }
-  document.getElementById("view-title").textContent=p.title;
-  document.getElementById("view-copy").textContent=p.copy;
-  document.getElementById("target-value").textContent=p.target;
-  document.getElementById("method-label").textContent=p.methodLabel;
-  document.getElementById("method-value").textContent=p.method;
-  document.getElementById("limit-label").textContent=p.limitLabel;
-  document.getElementById("limit-value").textContent=p.limit;
+  show("view-title",p.title);
+  show("view-copy",p.copy);
+  show("target-value",p.target);
+  show("method-label",p.methodLabel);
+  show("method-value",p.method);
+  show("limit-label",p.limitLabel);
+  show("limit-value",p.limit);
   var backup=view==="backup";
   document.getElementById("upload-view").hidden=backup;
   document.getElementById("firmware-actions").hidden=backup;
@@ -1071,15 +1128,15 @@ function setView(view){
   resetProgress();
   if(!backup){
     document.getElementById("digest-field").hidden=!updateMode;
-    document.getElementById("file-label").textContent=updateMode?"Web U-Boot 更新文件":"系统固件";
-    chooseButton.textContent=updateMode?"选择更新文件":"选择固件";
+    show("file-label",updateMode?["Web U-Boot 更新文件","Web U-Boot update file"]:["系统固件","System firmware"]);
+    show(chooseButton,updateMode?["选择更新文件","Choose Update"]:["选择固件","Choose Firmware"]);
     fileInput.accept=updateMode?".itb":"";
     validateFile();
-    document.getElementById("warning-title").textContent=updateMode?"将覆盖当前引导分区":"将清空系统和配置";
-    document.getElementById("warning-copy").textContent=p.warning;
+    show("warning-title",updateMode?["将覆盖当前引导分区","This overwrites the current boot partition"]:["将清空系统和配置","This erases the system and settings"]);
+    show("warning-copy",p.warning);
     document.getElementById("action-note").hidden=updateMode;
     bootBackup.hidden=!updateMode;
-    uploadButton.textContent=p.action;
+    show(uploadButton,p.action);
   }else updateBackupSelection();
 }
 
@@ -1087,7 +1144,7 @@ function updateServerProgress(data){
   var phase=data.phase||0;
   if(phase!==1&&phase!==2)return;
   if(phase===2&&!updateMode&&!data.erase_total){
-    setState("传输与校验","working","正在接收或校验固件，请勿断电。");
+    setState(["传输与校验","Receiving / verifying"],"working",["接收或校验固件，勿断电。","Receiving or verifying firmware. Keep power on."]);
     return;
   }
   var erase=data.erase_total?data.erase_done*100/data.erase_total:0;
@@ -1095,11 +1152,11 @@ function updateServerProgress(data){
   setProgress("erase",erase,erase===100?"complete":phase===1?"active":"");
   setProgress("write",write,phase===2?"active":"");
   if(phase===1){
-    setState("擦除中","working","正在擦除目标分区，请勿断电。");
+    setState(["擦除中","Erasing"],"working",["正在擦除目标分区，勿断电。","Erasing target partitions. Keep power on."]);
   }else{
-    setState("写入中","working",
+    setState(["写入中","Writing"],"working",
       data.write_total&&data.write_done===data.write_total?
-      "正在等待 eMMC 回读校验结果，请勿断电。":"正在写入 eMMC，请勿断电。");
+      ["等待 eMMC 回读校验，勿断电。","Waiting for eMMC readback verification. Keep power on."]:["正在写入 eMMC，勿断电。","Writing to eMMC. Keep power on."]);
   }
 }
 
@@ -1125,39 +1182,39 @@ function stopPolling(){
 }
 
 function afterReboot(){
-  if(updateMode)return "请恢复网卡原设置，用原管理地址检查系统。再次进入恢复中心可核对引导版本。";
-  return "将电脑改为自动获取 IP 和 DNS，登录固件管理地址（本项目默认为 192.168.6.1）核对系统版本。";
+  if(updateMode)return ["恢复网卡原设置，用原管理地址检查系统。","restore your network adapter settings and check the system at its previous address."];
+  return ["网卡改为自动获取 IP 和 DNS，登录管理页核对版本（本项目默认 192.168.6.1）。","set IP and DNS to automatic and sign in to check the version (default: 192.168.6.1)."];
 }
 
 function finishWrite(){
-  var title=updateMode?"Web U-Boot 更新完成":"固件写入完成";
-  document.getElementById("view-title").textContent=title;
-  document.getElementById("view-copy").textContent="设备自动重启后，"+afterReboot();
-  setState("已完成","success",title+"，等待设备自动重启。请保持供电，不要手动重启。");
+  var title=updateMode?["Web U-Boot 更新完成","Web U-Boot Update Complete"]:["固件写入完成","Firmware Flash Complete"];
+  show("view-title",title);
+  show("view-copy",combine(["设备自动重启后，","After automatic reboot, "],afterReboot()));
+  setState(["已完成","Complete"],"success",combine(title,["，等待自动重启。勿断电或手动重启。",". Wait for automatic reboot. Do not power off or reboot manually."]));
 }
 
 // After a failed or interrupted write, keep this page locked against resubmission.
 function failOperation(label,message){
   pollOutcome=-1;
-  document.getElementById("view-copy").textContent="请保留本页和错误提示，勿断电、拔线、改网或手动重启。";
+  show("view-copy",["保留本页和报错，勿断电、拔线、改网或手动重启。","Keep this page and the error message. Do not disconnect power or cables, change network settings or reboot manually."]);
   stopPolling();
-  setState(label,"error",message+"请保持供电，勿刷新或重复提交。");
+  setState(label,"error",combine(message,["保持供电，勿刷新或重复提交。"," Keep power on. Do not refresh or resubmit."]));
 }
 
 function unconfirmed(reason){
-  failOperation("未确认",reason+"写入结果未确认。");
-  document.getElementById("view-title").textContent="写入结果未确认";
+  failOperation(["未确认","Unconfirmed"],combine(reason,["写入结果未确认。","Write result unconfirmed."]));
+  show("view-title",["写入结果未确认","Write Result Unconfirmed"]);
 }
 
 function stopPreparation(){
-  document.getElementById("view-title").textContent="准备状态未确认";
-  failOperation("已停止","固件未上传，设备空闲状态核对失败。");
+  show("view-title",["准备状态未确认","Preparation Status Unconfirmed"]);
+  failOperation(["已停止","Stopped"],["设备空闲检查失败，固件未上传。","Cannot confirm the device is idle. Firmware not uploaded."]);
 }
 
 function reconcilePrepare(){
   checkingPrepare=true;
-  document.getElementById("view-title").textContent="准备请求未确认";
-  setState("核对中","working","固件未上传。正在核对设备状态，请勿重复提交。");
+  show("view-title",["准备请求未确认","Preparation Request Unconfirmed"]);
+  setState(["核对中","Checking"],"working",["固件未上传。正在核对设备，勿重复提交。","Firmware not uploaded. Checking device. Do not resubmit."]);
   startPolling();
 }
 
@@ -1173,7 +1230,7 @@ async function pollPreparation(data,epoch){
     return;
   }
   if(!checkingPrepare&&ready){
-    setState("上传中","working","正在上传固件，设备校验后才会擦写。");
+    setState(["上传中","Uploading"],"working",["正在上传固件，校验通过后才擦写。","Uploading firmware. Flashing starts only after verification."]);
     sendUpload();
     return;
   }
@@ -1191,7 +1248,7 @@ async function pollPreparation(data,epoch){
   busy=false;
   if(restoreNavigation())return;
   setView("firmware");
-  if(canUpload())setState("已停止","idle","固件未上传，设备未写入。请核对文件后手动重试。");
+  if(canUpload())setState(["已停止","Stopped"],"idle",["未上传、未写入。请核对文件后重试。","Nothing uploaded or written. Check the file and retry."]);
 }
 
 var readingStatus=false;
@@ -1216,16 +1273,16 @@ async function pollStatus(epoch){
         (sizeMatches&&data.erase_total===eraseSteps&&data.total===eraseSteps+data.write_total))){
       stopPolling();
       pollOutcome=-2;
-      document.getElementById("view-title").textContent="校验未通过，未写入";
-      document.getElementById("view-copy").textContent="请核对设备、文件和 SHA-256 后刷新页面。";
-      setState("已停止","error","设备在擦除前拒绝了本次更新。");
+      show("view-title",["校验未通过，未写入","Verification Failed — Nothing Written"]);
+      show("view-copy",["请核对设备、文件和 SHA-256 后刷新页面。","Check the device, file and SHA-256 before refreshing."]);
+      setState(["已停止","Stopped"],"error",["设备已拒绝更新，未擦除。","Device rejected the update. Nothing erased."]);
       return;
     }
     var idle=data.in_progress===0&&data.error===0;
     if(data.phase===-2){
-      unconfirmed("设备状态不一致。");
+      unconfirmed(["设备状态不一致。","Inconsistent device status. "]);
     }else if(data.error){
-      failOperation("失败","设备报告写入失败。");
+      failOperation(["失败","Failed"],["设备报告写入失败。","Device reported a write failure."]);
     }else if(data.in_progress){
       if(data.done>lastDone){lastDone=data.done;waitForResult()}
       updateServerProgress(data);
@@ -1243,11 +1300,11 @@ async function pollStatus(epoch){
       setProgress("write",100,"complete");
       finishWrite();
     }else if(data.ok){
-      setState("等待设备","working","正在等待本次操作的确认，请勿断电、刷新或重复提交。");
+      setState(["等待设备","Waiting"],"working",["等待设备确认，勿断电、刷新或重复提交。","Waiting for device confirmation. Do not power off, refresh or resubmit."]);
     }
   }catch(error){
     if(epoch===pollEpoch&&pollOutcome===0)
-      setState("等待设备","working",(uploadStarted?"":"固件未上传。")+"暂时无法读取进度，请勿断电、刷新或重复提交。");
+      setState(["等待设备","Waiting"],"working",combine((uploadStarted?"":["固件未上传。","Firmware not uploaded. "]),["暂时无法读取进度，勿断电、刷新或重复提交。","Progress temporarily unavailable. Do not power off, refresh or resubmit."]));
   }finally{
     readingStatus=false;
   }
@@ -1274,22 +1331,22 @@ function sendUpload(){
     var complete=event.loaded>=event.total;
     setProgress("upload",event.loaded*100/event.total,complete?"complete":"active");
     document.getElementById("progress-detail").textContent=formatBytes(event.loaded)+" / "+formatBytes(event.total);
-    if(!complete)setState("传输中","working","正在上传文件，请勿断电或拔线。");
+    if(!complete)setState(["传输中","Transferring"],"working",["正在上传，勿断电或拔线。","Uploading. Do not disconnect power or cables."]);
   });
   xhr.addEventListener("load",function(){
     if(pollOutcome!==0)return;
     if(missingAck(xhr)){
-      unconfirmed("未收到有效的上传确认。");
+      unconfirmed(["未收到有效的上传确认。","No valid upload receipt. "]);
       return;
     }
     setProgress("upload",100,"complete");
     waitForResult();
-    if(!writeSeen)setState("等待结果","working","上传完成，等待设备确认写入结果。");
+    if(!writeSeen)setState(["等待结果","Waiting"],"working",["上传完成，等待设备确认写入结果。","Upload complete. Waiting for the device to confirm the write."]);
     pollStatus(pollEpoch);
   });
   xhr.addEventListener("error",function(){
     if(pollOutcome!==0)return;
-    if(!writeSeen)setState("等待结果","working","上传连接中断，正在核实写入结果。请勿断电或重复提交。");
+    if(!writeSeen)setState(["等待结果","Waiting"],"working",["连接中断，正在核实写入结果。勿断电或重复提交。","Connection lost. Checking write result. Do not power off or resubmit."]);
     pollStatus(pollEpoch);
   });
   xhr.open("POST",updateMode?"/upload/uboot?layout="+activeLayout+"&sha256="+updateDigest+"&id="+updateId:
@@ -1301,15 +1358,15 @@ function sendUpload(){
 function upload(){
   if(busy||confirmUpdate.open||!canUpload())return;
   var unknown=!updateMode&&firmwareInfo.layout==="unknown";
-  var layout=activeLayout==="large"?"大分区（kernel）":"默认布局（0:HLOS）";
-  document.getElementById("confirm-title").textContent=updateMode?"确认更新 Web U-Boot？":"确认刷入固件？";
+  var layout=activeLayout==="large"?["大分区（kernel）","Large (kernel)"]:["默认布局（0:HLOS）","Mainline (0:HLOS)"];
+  show("confirm-title",updateMode?["确认更新 Web U-Boot？","Update Web U-Boot?"]:["确认刷入固件？","Flash firmware?"]);
   document.getElementById("confirm-file").textContent=selectedFile.name;
-  document.getElementById("confirm-write").textContent=updateMode?"确认更新":"确认刷入";
+  show("confirm-write",updateMode?["确认更新","Confirm Update"]:["确认刷入","Confirm Flash"]);
   document.getElementById("confirm-risk").hidden=!updateMode;
-  document.getElementById("confirm-target").textContent=updateMode?
-    "仅覆盖 "+profiles.uboot.target+"，保留系统和配置。":
-    (unknown?"固件未声明布局。请确认支持"+layout+"的启动与后续升级，不确定请取消。":layout+" · ")+
-    "将清除系统和配置，保留 Web U-Boot。";
+  show("confirm-target",updateMode?
+    combine(["仅覆盖 ","Overwrite only "],profiles.uboot.target,["，保留系统和配置。",". Keep the system and settings."]):
+    combine(unknown?combine(["固件未声明布局。请确认支持","No layout specified. Verify boot and upgrade support for "],layout,["的启动和升级，不确定请取消。",". If unsure, cancel. "]):
+      combine(layout," · "),["将清除系统和配置，保留 Web U-Boot。","This erases the system and settings but keeps Web U-Boot."]));
   confirmUpdate.showModal();
 }
 
@@ -1325,18 +1382,18 @@ function startWrite(){
     updateDigest=expectedDigest();
     // A lost response must not let a previous attempt with the same file claim this result.
     updateId=Array.from(window.crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,"0")).join("");
-    setState("上传中","working","先上传并校验引导文件，请勿断电。");
+    setState(["上传中","Uploading"],"working",["上传并校验引导文件，勿断电。","Uploading and verifying boot file. Keep power on."]);
     sendUpload();
     startPolling();
     return;
   }
-  setState("准备中","working","正在准备接收固件，请勿断电。");
+  setState(["准备中","Preparing"],"working",["准备接收固件，勿断电。","Preparing to receive firmware. Keep power on."]);
   waitForResult();
   var xhr=new XMLHttpRequest();
   function receipt(accepted){
     if(epoch!==pollEpoch||pollOutcome!==0||pollTimer)return;
     if(!accepted)return reconcilePrepare();
-    setState("等待设备","working","正在等待设备准备接收固件。");
+    setState(["等待设备","Waiting"],"working",["等待设备就绪。","Waiting for the device to be ready."]);
     startPolling();
   }
   xhr.addEventListener("load",function(){receipt(!missingAck(xhr))});
@@ -1365,6 +1422,11 @@ function downloadBackup(){
   link.click();
   document.body.removeChild(link);
 }
+
+for(var node of document.querySelectorAll("[data-en]"))labels.set(node,[node.textContent,node.getAttribute("data-en")]);
+for(var button of languageButtons)button.addEventListener("click",function(){setLanguage(this.getAttribute("data-lang"))});
+var preferred=navigator.language||(navigator.languages&&navigator.languages[0])||"";
+setLanguage(/^zh(?:-|$)/i.test(preferred)?"zh":"en");
 
 var navButtons=document.querySelectorAll(".nav-button");
 for(var i=0;i<navButtons.length;i++)navButtons[i].addEventListener("click",function(){

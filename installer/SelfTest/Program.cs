@@ -205,6 +205,9 @@ Reject(() => Recovery.CheckProfile("{\"firmware_locked\":1," + about[1..]), "amb
 Check(!Recovery.CheckProfile(about.Replace("sbe_api\":4", "sbe_api\":3")).Paired, "API 3 backup only");
 Check(Recovery.CheckProfile(InstallChecks.Large(about), 1024 << 20).Paired, "large device capacity");
 Reject(() => Recovery.CheckProfile(about, (129 << 20) + 1), "mainline device capacity");
+var englishPage = FakeDevice.Page.Replace("SBE1V1K 恢复中心", "<meta name=\"sbe-recovery\" content=\"SBE1V1K\">Recovery");
+Check(Recovery.IsPage(englishPage) && !Recovery.IsPage(englishPage.Replace("SBE1V1K", "other")) &&
+      !Recovery.IsPage(englishPage.Replace("partition-select", "missing")), "language-neutral recovery page");
 Check(Recovery.IsPage(FakeDevice.Page) && !Recovery.IsPage(FakeDevice.Page.Replace("firmware-actions", "missing")) &&
     !Recovery.IsPage(FakeDevice.Page.Replace("backup-button", "missing")) &&
     !Recovery.IsPage("<html>U-Boot</html>"), "recovery page markers");

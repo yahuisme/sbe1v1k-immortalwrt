@@ -38,7 +38,8 @@ internal sealed class Layout
         // The variable last partition must have at least one usable block.
         CanMainline = end > 34 + Mainline.Sum(part => part.Blocks);
     }
-    static InvalidDataException Bad(string what) => new("备份核对失败：" + what);
+    static InvalidDataException Bad(UiText what) =>
+        (new UiText("备份核对失败：", "Backup verification failed: ") + what).Invalid();
 
     public static Layout Parse(string json, bool full = false, bool large = false, string factory = "", bool criticalOnly = false)
     {
@@ -47,15 +48,15 @@ internal sealed class Layout
         var rows = doc.RootElement.GetProperty("partitions");
         var map = large ? Large : Mainline;
         if (factory is not ("" or "tail" or "gap" or "compact") || (large && factory != ""))
-            throw Bad("原厂迁移状态不符");
+            throw Bad(new UiText("原厂迁移状态不符", "unexpected stock migration state"));
         bool missing = factory is "gap" or "compact";
         // Only a GPT-locked, unpaired device can use the reduced inventory.
         // Verify the prefix and the boot slot at their canonical offsets, never
         // derive a filename, download target or install capacity from other rows.
         int boot = large ? 27 : 40;
-        if (criticalOnly && (full || factory != "")) throw Bad("仅限关键分区备份");
+        if (criticalOnly && (full || factory != "")) throw Bad(new UiText("仅限关键分区备份", "critical partitions only"));
         if (criticalOnly ? rows.GetArrayLength() < 29 : rows.GetArrayLength() != map.Length + 2 - (missing ? 1 : 0))
-            throw Bad("分区数量不符");
+            throw Bad(new UiText("分区数量不符", "unexpected partition count"));
         var files = new List<BackupImage>();
         long next = 34;
         int previous = 0;
@@ -67,7 +68,7 @@ internal sealed class Layout
             long size = row.GetProperty("size").GetInt64();
             long start = row.GetProperty("start").GetInt64();
             if (row.GetProperty("block_size").GetInt64() != 512 || blocks is <= 0 or >= 16777216 || size != blocks * 512)
-                throw Bad("分区字节数错误");
+                throw Bad(new UiText("分区字节数错误", "wrong partition size"));
             string? kind = row.GetProperty("kind").GetString();
             string? id = row.GetProperty("id").GetString();
             string? name = row.GetProperty("name").GetString();
@@ -78,20 +79,20 @@ internal sealed class Layout
             {
                 number = row.GetProperty("number").GetInt32();
                 if (kind != "gpt" || number <= previous || number > 128 || start < next || start > 16777216 - blocks)
-                    throw Bad("分区顺序或范围错误");
+                    throw Bad(new UiText("分区顺序或范围错误", "invalid partition order or range"));
                 previous = number;
                 next = start + blocks;
                 if (number > 26 && number != boot) continue;
-                if (start != 34 + map.Take(number - 1).Sum(p => p.Blocks)) throw Bad("关键分区位置不符");
+                if (start != 34 + map.Take(number - 1).Sum(p => p.Blocks)) throw Bad(new UiText("关键分区位置不符", "unexpected critical partition offset"));
             }
             int actual = number - (factory == "compact" && number >= 27 ? 1 : 0);
             string route = i < 2 ? $"/backup/boot{i}.bin" : $"/backup/partition-{actual}.bin";
-            if (row.GetProperty("path").GetString() != route) throw Bad("分区下载地址不符");
+            if (row.GetProperty("path").GetString() != route) throw Bad(new UiText("分区下载地址不符", "unexpected partition download URL"));
             if (i < 2)
             {
                 if (kind != "hardware" || id != $"boot{i}" || name != $"eMMC boot{i}" || start != 0 ||
                     size > 64L * 1024 * 1024 || (i == 1 && size != files[0].Size))
-                    throw Bad("硬件启动区不匹配");
+                    throw Bad(new UiText("硬件启动区不匹配", "hardware boot partition mismatch"));
                 files.Add(new(route, $"emmc-boot{i}.img", size));
                 continue;
             }
@@ -99,14 +100,14 @@ internal sealed class Layout
             var expected = map[number - 1];
             if (kind != "gpt" || id != $"partition-{actual}" || row.GetProperty("number").GetInt32() != actual ||
                 name != expected.Name || (!criticalOnly && start != next) || (expected.Blocks != 0 && expected.Blocks != blocks))
-                throw Bad($"p{actual:00} 与预期布局不符，停止安装");
+                throw Bad(new UiText($"p{actual:00} 与预期布局不符，停止安装", $"p{actual:00} does not match the expected layout. Installation stopped."));
             if (start > 16777216 - (factory != "" && number == 43 ? 0 : 33) - blocks || (large && number == 30 && blocks < 1048576))
-                throw Bad("分区容量超出支持范围");
+                throw Bad(new UiText("分区容量超出支持范围", "unsupported partition size"));
             if (full || number <= 26 || number == boot)
                 files.Add(new(route, $"p{actual:00}-{expected.Name.Replace(':', '_')}.img", size));
             next = start + blocks;
         }
-        if (criticalOnly && files.Count != 29) throw Bad("缺少关键分区");
+        if (criticalOnly && files.Count != 29) throw Bad(new UiText("缺少关键分区", "missing critical partition"));
         return new Layout(files, criticalOnly ? 0 : next);
     }
 }

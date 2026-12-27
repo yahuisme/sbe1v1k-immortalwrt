@@ -18,16 +18,19 @@ internal static class Images
         {
             First => BootPins.FirstSha,
             Second => BootPins.SecondSha,
-            _ => throw new InvalidDataException("未知文件")
+            _ => throw new UiText("未知文件",
+                "Unknown file.").Invalid()
         };
         if (!SHA256.HashData(data).AsSpan().SequenceEqual(Convert.FromHexString(expected)))
-            throw new InvalidDataException(name + " SHA-256 不符，请重新解压校验通过的助手 ZIP。");
+            throw new UiText(name + " SHA-256 不符，请重新解压校验通过的助手 ZIP。",
+                $"{name}: SHA-256 mismatch. Verify the assistant ZIP and extract it again.").Invalid();
     }
 
     internal static void VerifyFirmware(byte[] bytes, string pin)
     {
         if (pin.Length != 64 || !string.Equals(pin, Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("相邻固件与同版 SHA-256 不符。");
+            throw new UiText("相邻固件与同版 SHA-256 不符。",
+                "The adjacent firmware does not match this release’s SHA-256.").Invalid();
     }
 
     // Only the published basename beside the executable, never the working directory or a wildcard.
@@ -51,7 +54,8 @@ internal static class Images
         {
             if (Pin != null) VerifyFirmware(Bytes, Pin);
             if (Inspect(Bytes) != Info || !Info.Accepts(large))
-                throw new InvalidDataException("固件已变更或不适用于目标布局。");
+                throw new UiText("固件已变更或不适用于目标布局。",
+                    "The firmware has changed or does not fit the target layout.").Invalid();
         }
     }
 
@@ -63,7 +67,8 @@ internal static class Images
         {
             string file = Path.Combine(directory, "boot", "firmware.sha256");
             if (!File.Exists(file) || new FileInfo(file).Length is < 64 or > 66)
-                throw new InvalidDataException("缺少有效的同版固件校验值。");
+                throw new UiText("缺少有效的同版固件校验值。",
+                    "Missing or invalid firmware checksum for this release.").Invalid();
             pin = File.ReadAllText(file).TrimEnd('\r', '\n');
         }
         using var input = File.OpenRead(path);
@@ -76,7 +81,8 @@ internal static class Images
 
     static void CheckSize(long size)
     {
-        if (size is < 4096 or > (1024L << 20)) throw new InvalidDataException("固件不完整或超过 1024 MiB。");
+        if (size is < 4096 or > (1024L << 20)) throw new UiText("固件不完整或超过 1024 MiB。",
+            "The firmware is incomplete or exceeds 1024 MiB.").Invalid();
     }
 
     // Read the four physical headers: logical tar readers may hide extensions or accept a missing end marker.
@@ -87,7 +93,8 @@ internal static class Images
         int i = 0;
         for (; i < field.Length && field[i] is >= 48 and <= 55; i++) value = value * 8 + field[i] - '0';
         if (i == 0 || value > int.MaxValue || field[i..].ContainsAnyExcept((byte)0, (byte)' '))
-            throw new InvalidDataException("tar 数值异常。");
+            throw new UiText("tar 数值异常。",
+                "Invalid numeric field in tar header.").Invalid();
         return (int)value;
     }
 
@@ -97,7 +104,8 @@ internal static class Images
         int offset = 0;
         ReadOnlySpan<byte> Member(string name, int min, int max)
         {
-            if (bytes.Length - offset < 512) throw new InvalidDataException("固件文件不完整。");
+            if (bytes.Length - offset < 512) throw new UiText("固件文件不完整。",
+                "Incomplete firmware file.").Invalid();
             var header = bytes.AsSpan(offset, 512);
             offset += 512;
             int sum = 8 * 32;
@@ -112,7 +120,8 @@ internal static class Images
                 sum != Octal(header.Slice(148, 8)) ||
                 (name == "" ? header[156] != '5' : header[156] is not (0 or 48)) ||
                 size < min || size > max || size > bytes.Length - offset)
-                throw new InvalidDataException("sysupgrade tar 结构或容量不符：" + name);
+                throw new UiText("sysupgrade tar 结构或容量不符：" + name,
+                    $"Invalid sysupgrade tar structure or size: {name}").Invalid();
             var data = bytes.AsSpan(offset, size);
             offset += (size + 511) & ~511;
             return data;
@@ -125,18 +134,22 @@ internal static class Images
             "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUT=mainline\n" => Mark.Mainline,
             "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUT=large\n" => Mark.Large,
             "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUTS=mainline,large\n" => Mark.Dual,
-            _ => throw new InvalidDataException("CONTROL 板型或布局声明不符。")
+            _ => throw new UiText("CONTROL 板型或布局声明不符。",
+                "Wrong board or layout in CONTROL.").Invalid()
         };
         var kernel = Member("kernel", 512, 32 << 20);
         uint fit = ReadUInt32BigEndian(kernel[4..]);
         if (ReadUInt32BigEndian(kernel) != 0xd00dfeed || fit < 40 || fit > kernel.Length)
-            throw new InvalidDataException("内核 FIT 格式或长度异常。");
+            throw new UiText("内核 FIT 格式或长度异常。",
+                "Invalid kernel FIT format or size.").Invalid();
         var root = Member("root", 96, 1024 << 20);
         ulong used = ReadUInt64LittleEndian(root[40..]);
         if (!root.StartsWith("hsqs"u8) || ReadUInt16LittleEndian(root[28..]) != 4 || used < 96 || used > (ulong)root.Length)
-            throw new InvalidDataException("根文件系统 SquashFS 格式或长度异常。");
+            throw new UiText("根文件系统 SquashFS 格式或长度异常。",
+                "Invalid SquashFS root filesystem format or size.").Invalid();
         var info = new Contents(layout, kernel.Length, root.Length, bytes.Length);
-        if (!info.Accepts(false) && !info.Accepts(true)) throw new InvalidDataException("固件超过声明布局的容量。");
+        if (!info.Accepts(false) && !info.Accepts(true)) throw new UiText("固件超过声明布局的容量。",
+            "Firmware exceeds the declared layout’s capacity.").Invalid();
         CheckFwtool(bytes, offset);
         return info;
     }
@@ -150,7 +163,8 @@ internal static class Images
 
     static void CheckFwtool(byte[] bytes, int tarEnd)
     {
-        static InvalidDataException Bad() => new("固件 fwtool 信息或 CRC32 校验不符。");
+        static InvalidDataException Bad() => new UiText("固件 fwtool 信息或 CRC32 校验不符。",
+        "Invalid fwtool metadata or CRC32 checksum.").Invalid();
         int end = bytes.Length;
         int Trailer(uint type)
         {
@@ -195,7 +209,8 @@ internal static class Images
                     supported |= device.ValueEquals("askey,sbe1v1k");
                 }
             }
-            if (!supported) throw new InvalidDataException("固件元数据未列出 askey,sbe1v1k。");
+            if (!supported) throw new UiText("固件元数据未列出 askey,sbe1v1k。",
+                "Firmware metadata does not list askey,sbe1v1k.").Invalid();
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { throw Bad(); }
     }
@@ -206,9 +221,11 @@ internal static class Images
         byte[] Read(string file, string request, int size)
         {
             string path = Path.Combine(baseDirectory, "boot", file);
-            if (!File.Exists(path)) throw new InvalidDataException($"缺少 {file}，请完整解压助手 ZIP。");
+            if (!File.Exists(path)) throw new UiText($"缺少 {file}，请完整解压助手 ZIP。",
+                $"Missing {file}. Extract the entire assistant ZIP.").Invalid();
             using var input = File.OpenRead(path);
-            if (input.Length != size) throw new InvalidDataException($"{file} 长度异常，请重新解压助手 ZIP。");
+            if (input.Length != size) throw new UiText($"{file} 长度异常，请重新解压助手 ZIP。",
+                $"Unexpected size for {file}. Extract the assistant ZIP again.").Invalid();
             var data = new byte[size];
             input.ReadExactly(data);
             Verify(request, data);

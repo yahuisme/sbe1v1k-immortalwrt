@@ -414,6 +414,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item sbe1v1k-first-flash.md output/
+          Copy-Item sbe1v1k-first-flash.en.md output/
           $zip = 'SBE1V1K-Assistant-win-x64.zip'
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path output).Path, (Join-Path $PWD $zip))
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -494,7 +495,7 @@ jobs:
         - [网页恢复](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#recovery)：沿用当前布局，清空系统和配置。
         - [更新 Web U-Boot](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.md#web-uboot)：仅适用于已安装本项目 Web U-Boot 且网页支持单独更新的设备。校验后上传 \`SBE1V1K-Web-U-Boot.itb\`，不改变分区布局和系统。
 
-        [预装应用](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#预装应用) · [默认设置](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#默认设置)
+        [English guide](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/sbe1v1k-first-flash.en.md#first) · [预装应用](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#预装应用) · [默认设置](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md#默认设置)
         EOF
         echo "acceptance=${acceptance%% *}" >> "$GITHUB_OUTPUT"
 

@@ -12,10 +12,11 @@ internal static partial class Recovery
 {
     const string Address = "172.16.252.1";
     public const string Home = "http://" + Address + "/";
-    internal sealed class Incompatible(string message, Exception? cause = null) : Exception(message, cause) { }
+    internal sealed class Incompatible(UiText message, Exception? cause = null) : UiException(message, cause) { }
 
     public static bool IsPage(string html) =>
-        html.Contains("SBE1V1K 恢复中心", StringComparison.Ordinal) &&
+        (html.Contains("<meta name=\"sbe-recovery\" content=\"SBE1V1K\">", StringComparison.Ordinal) ||
+         html.Contains("SBE1V1K 恢复中心", StringComparison.Ordinal)) &&
         html.Contains("U-Boot", StringComparison.OrdinalIgnoreCase) &&
         html.Contains("id=\"partition-select\"", StringComparison.Ordinal) &&
         html.Contains("id=\"backup-button\"", StringComparison.Ordinal) &&
@@ -29,7 +30,8 @@ internal static partial class Recovery
     {
         var names = new HashSet<string>();
         foreach (var field in data.EnumerateObject())
-            if (!names.Add(field.Name)) throw new InvalidDataException("设备响应字段重复。");
+            if (!names.Add(field.Name)) throw new UiText("设备响应字段重复。",
+                "Duplicate field in device response.").Invalid();
     }
 
     internal static Device CheckProfile(string json, int bytes = 0)
@@ -40,12 +42,14 @@ internal static partial class Recovery
         string? layout = data.GetProperty("layout").GetString();
         bool large = layout == "large";
         string? factory = data.TryGetProperty("factory_source", out var variant) ? variant.GetString() : "";
-        if (layout == "unknown") throw new InvalidDataException("未识别到受支持的分区布局。");
+        if (layout == "unknown") throw new UiText("未识别到受支持的分区布局。",
+            "Unsupported partition layout.").Invalid();
         string block = data.TryGetProperty("install_block", out var reason) ? reason.GetString() ?? "invalid" : "";
         bool blocked = block != "";
         if (blocked && (bytes != 0 || data.GetProperty("sbe_api").GetInt32() != 4 ||
             data.GetProperty("boot_ready").GetInt32() != 0 || data.GetProperty("boot_sha256").GetString() != ""))
-            throw new InvalidDataException("写入锁与引导状态不符。");
+            throw new UiText("写入锁与引导状态不符。",
+                "Write lock conflicts with bootloader status.").Invalid();
         if (layout == "factory")
         {
             // Locked to direct flashing. Only the paired full-install path can migrate it.
@@ -54,10 +58,12 @@ internal static partial class Recovery
                 data.GetProperty("firmware_locked").GetInt32() != 1 || data.GetProperty("firmware_max").GetInt64() != 0 ||
                 data.GetProperty("kernel_pad").GetInt64() != 0 || data.GetProperty("rootarg").GetString() != "" ||
                 data.GetProperty("uboot_part").GetString() != "" || string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()))
-                throw new InvalidDataException("原厂布局未通过迁移检查。");
+                throw new UiText("原厂布局未通过迁移检查。",
+                    "Stock layout failed migration checks.").Invalid();
             return new(false, false, data.GetProperty("boot_sha256").GetString() == BootPins.SecondSha, factory, block);
         }
-        if (factory != "") throw new InvalidDataException("布局与迁移状态冲突。");
+        if (factory != "") throw new UiText("布局与迁移状态冲突。",
+            "Layout conflicts with migration status.").Invalid();
         // Backup-only also works with earlier project recovery pages. Never write to those.
         long max = data.GetProperty("firmware_max").GetInt64();
         if (string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()) || max <= 0 || max < bytes || max > ((large ? 1024L : 129L) << 20) ||
@@ -66,7 +72,8 @@ internal static partial class Recovery
             data.GetProperty("rootarg").GetString() != (large ? "PARTLABEL=rootfs" : "/dev/mmcblk0p27") ||
             data.GetProperty("uboot_part").GetString() != (large ? "0#chainloader" : "0#rsvd_2") ||
             data.GetProperty("firmware_locked").GetInt32() != (blocked ? 1 : 0))
-            throw new InvalidDataException("恢复环境、容量或分区布局不符，停止安装。");
+            throw new UiText("恢复环境、容量或分区布局不符，停止安装。",
+                "Unexpected recovery environment, capacity or layout. Installation stopped.").Invalid();
         int ready = data.TryGetProperty("boot_ready", out var state) ? state.GetInt32() : -1;
         bool paired = ready is 0 or 1 && data.TryGetProperty("sbe_api", out var api) && api.GetInt32() == 4 &&
             data.TryGetProperty("boot_sha256", out var pin) && pin.GetString() == BootPins.SecondSha;
@@ -98,7 +105,7 @@ internal static partial class Recovery
     static async Task<string> Read(HttpClient client, string path, CancellationToken token, bool install = false)
     {
         using var response = await client.GetAsync(path, token);
-        if (response.StatusCode == HttpStatusCode.NotFound) throw new Incompatible($"恢复页缺少 {path}。");
+        if (response.StatusCode == HttpStatusCode.NotFound) throw new Incompatible(new UiText($"恢复页缺少 {path}。", $"Missing recovery endpoint: {path}."));
         if ((path == "/" || install) && GatewayError(response.StatusCode))
             response.EnsureSuccessStatusCode();
         if (response.StatusCode != HttpStatusCode.OK) throw new InvalidDataException($"{path} HTTP {(int)response.StatusCode}");
@@ -114,7 +121,7 @@ internal static partial class Recovery
             try
             {
                 string html = await Read(client, "/", probe.Token);
-                if (!IsPage(html)) throw new Incompatible("未识别到 SBE1V1K 中文恢复页。");
+                if (!IsPage(html)) throw new Incompatible(new UiText("未识别到 SBE1V1K 恢复页。", "SBE1V1K recovery page not recognized."));
                 return;
             }
             catch (HttpRequestException) { }
@@ -123,38 +130,42 @@ internal static partial class Recovery
         }
     }
 
-    public static async Task<Backup> Save(Link link, string folder, Action<string> log, Action pageReady,
+    public static async Task<Backup> Save(Link link, string folder, Action<UiText> log, Action pageReady,
         Action<int, int> progress, CancellationToken token, bool full = false)
     {
         using var client = Client(link);
         return await Save(client, folder, log, pageReady, progress, token, full);
     }
 
-    internal static async Task<Backup> Save(HttpClient client, string folder, Action<string> log, Action pageReady,
+    internal static async Task<Backup> Save(HttpClient client, string folder, Action<UiText> log, Action pageReady,
         Action<int, int> progress, CancellationToken token, bool full = false)
     {
-        log("正在识别 " + Home);
+        log(new UiText("正在识别 ", "Checking ") + Home);
         await WaitPage(client, token);
         pageReady();
-        log("已识别中文恢复页。");
+        log(new UiText("已识别恢复页。", "Recovery page recognized."));
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(TimeSpan.FromMinutes(full ? 180 : 15));
         var saved = await SaveCritical(client, folder, log, lifetime.Token, progress, full);
-        log("备份已保存：" + saved.Folder);
+        log(new UiText("备份已保存：", "Backup saved to: ") + saved.Folder);
         return saved;
     }
 
     static DriveInfo CheckLocation(string folder)
     {
         if (!Path.IsPathFullyQualified(folder) || folder[1] != ':')
-            throw new IOException("请选择现有的本地固定磁盘目录。");
+            throw new UiText("请选择现有的本地固定磁盘目录。",
+                "Choose an existing folder on a local fixed drive.").Io();
         var drive = new DriveInfo(folder);
-        if (drive.DriveType != DriveType.Fixed) throw new IOException("请选择本地固定磁盘。");
-        if (!Directory.Exists(folder)) throw new IOException("目录不存在或无法访问。");
+        if (drive.DriveType != DriveType.Fixed) throw new UiText("请选择本地固定磁盘。",
+            "Choose a local fixed drive.").Io();
+        if (!Directory.Exists(folder)) throw new UiText("目录不存在或无法访问。",
+            "Folder missing or inaccessible.").Io();
         // DriveInfo reports the drive root, not a mounted volume or a redirected directory.
         for (var dir = new DirectoryInfo(folder); dir != null; dir = dir.Parent)
             if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException("请选择非链接、不同步的本地目录。");
+                throw new UiText("请选择非链接、不同步的本地目录。",
+                    "Choose a local folder that is not synced or linked.").Io();
         return drive;
     }
 
@@ -162,10 +173,12 @@ internal static partial class Recovery
     {
         var drive = CheckLocation(folder);
         if (full && drive.DriveFormat is "FAT" or "FAT32")
-            throw new IOException("备份所有分区请使用 NTFS 或 exFAT 磁盘。");
+            throw new UiText("备份所有分区请使用 NTFS 或 exFAT 磁盘。",
+                "Use NTFS or exFAT to back up all partitions.").Io();
         required = Math.Max(required, full ? 9L << 30 : 256L << 20);
         if (drive.AvailableFreeSpace < required)
-            throw new IOException($"磁盘空间不足，请预留至少 {Math.Ceiling(required / 1048576d)} MiB。");
+            throw new UiText($"磁盘空间不足，请预留至少 {Math.Ceiling(required / 1048576d)} MiB。",
+                $"Not enough space. Free at least {Math.Ceiling(required / 1048576d)} MiB.").Io();
 
         string probe = Path.Combine(folder, $".sbe1v1k-{Guid.NewGuid():N}.tmp");
         var file = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -187,45 +200,48 @@ internal static partial class Recovery
 
         public async Task VerifyAsync(CancellationToken token = default)
         {
-            if (Manifest.Count == 0) throw new InvalidDataException("备份清单为空。");
+            if (Manifest.Count == 0) throw new UiText("备份清单为空。",
+                "Empty backup manifest.").Invalid();
             CheckLocation(Folder);
             foreach (var (name, size, digest) in Manifest)
             {
                 token.ThrowIfCancellationRequested();
                 string path = Path.Combine(Folder, name);
                 if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                    throw new InvalidDataException("备份文件不能是链接：" + name);
+                    throw new UiText("备份文件不能是链接：" + name,
+                        $"Backup files cannot be links: {name}").Invalid();
                 using var input = File.OpenRead(path);
                 if (input.Length != size || Convert.ToHexString(await SHA256.HashDataAsync(input, token))
                     .ToLowerInvariant() != digest)
-                    throw new InvalidDataException("备份长度或摘要不符：" + name);
+                    throw new UiText("备份长度或摘要不符：" + name,
+                        $"Backup length or checksum mismatch: {name}").Invalid();
             }
         }
     }
 
-    internal static async Task<Backup> SaveCritical(HttpClient client, string folder, Action<string> log,
+    internal static async Task<Backup> SaveCritical(HttpClient client, string folder, Action<UiText> log,
         CancellationToken token, Action<int, int>? progress = null, bool full = false)
     {
-        static T Validate<T>(string endpoint, string data, Func<string, T> parse)
+        static T Validate<T>(UiText endpoint, string data, Func<string, T> parse)
         {
             try { return parse(data); }
             catch (Exception ex) when (ex is InvalidDataException or JsonException or InvalidOperationException
                 or KeyNotFoundException or FormatException)
             {
-                string reason = ex is InvalidDataException ? ex.Message : "响应缺少必要字段或格式错误。";
-                throw new Incompatible($"{endpoint}：{reason}", ex);
+                UiText reason = ex is InvalidDataException ? UiText.Error(ex) : new UiText("响应缺少必要字段或格式错误。", "Invalid response or missing fields.");
+                throw new Incompatible(endpoint + new UiText("：", ": ") + reason, ex);
             }
         }
         string about = await Read(client, "/about", token);
-        var device = Validate("恢复环境 /about", about, value => CheckProfile(value));
+        var device = Validate(new UiText("恢复环境 /about", "Recovery environment /about"), about, value => CheckProfile(value));
         string json = await Read(client, "/partitions", token);
-        var layout = Validate("分区清单 /partitions", json, value => Layout.Parse(value, full, device.Large, device.Factory,
+        var layout = Validate(new UiText("分区清单 /partitions", "Partition list /partitions"), json, value => Layout.Parse(value, full, device.Large, device.Factory,
             criticalOnly: device.Block == "gpt" && !device.Paired && !full));
         return await SavePartitions(client, folder, log, token, progress, full, layout.Images,
             (about, json, device, layout.CanMainline));
     }
 
-    internal static async Task<Backup> SavePartitions(HttpClient client, string folder, Action<string> log,
+    internal static async Task<Backup> SavePartitions(HttpClient client, string folder, Action<UiText> log,
         CancellationToken token, Action<int, int>? progress, bool full, IReadOnlyList<BackupImage> images,
         (string About, string Json, Device Device, bool CanMainline) inventory)
     {
@@ -242,7 +258,7 @@ internal static partial class Recovery
             await File.WriteAllBytesAsync(Path.Combine(temp, name), data, token);
             sums.Add((name, data.Length, Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant()));
         }
-        log($"备份 {images.Count} 个分区（{total / 1048576d:0.##} MiB）。未完成目录：{temp}");
+        log(new UiText($"备份 {images.Count} 个分区（{total / 1048576d:0.##} MiB）。未完成目录：{temp}", $"Backing up {images.Count} partitions ({total / 1048576d:0.##} MiB). Temporary folder: {temp}"));
         await SaveText("about.json", inventory.About);
         await SaveText("partitions.json", inventory.Json);
 
@@ -262,7 +278,7 @@ internal static partial class Recovery
             progress?.Invoke(index, images.Count);
         }
 
-        log("正在回读分区和清单，核对 SHA-256…");
+        log(new UiText("正在回读分区和清单，核对 SHA-256…", "Reading back partitions and manifest to verify SHA-256…"));
         await SaveText("SHA256SUMS", string.Concat(sums.Select(row => $"{row.Digest}  {row.FileName}{Environment.NewLine}")));
         var backup = new Backup(temp, sums.AsReadOnly(), inventory.Device) { CanMainline = inventory.CanMainline };
         await backup.VerifyAsync(token);
@@ -280,7 +296,8 @@ internal static partial class Recovery
         if (response.StatusCode != HttpStatusCode.OK || headers.ContentEncoding.Count != 0 ||
             headers.ContentType?.MediaType != "application/octet-stream" || headers.ContentLength != item.Size ||
             headers.ContentDisposition?.FileName?.Trim('"') != "sbe1v1k-" + item.FileName)
-            throw new InvalidDataException($"{item.FileName} 响应状态、格式、名称或长度异常。");
+            throw new UiText($"{item.FileName} 响应状态、格式、名称或长度异常。",
+                $"{item.FileName}: unexpected response status, format, name or size.").Invalid();
         using var stream = await response.Content.ReadAsStreamAsync(token);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long received = 0;
@@ -292,11 +309,13 @@ internal static partial class Recovery
             idle.CancelAfter(Timeout.InfiniteTimeSpan);
             if (n == 0) break;
             received += n;
-            if (received > item.Size) throw new InvalidDataException("下载超过分区清单上限。");
+            if (received > item.Size) throw new UiText("下载超过分区清单上限。",
+                "Download exceeds the size listed in the manifest.").Invalid();
             hash.AppendData(buffer, 0, n);
             await file.WriteAsync(buffer.AsMemory(0, n), token);
         }
-        if (received != item.Size) throw new InvalidDataException("备份下载不完整：" + item.FileName);
+        if (received != item.Size) throw new UiText("备份下载不完整：" + item.FileName,
+            $"Incomplete backup download: {item.FileName}").Invalid();
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
 }

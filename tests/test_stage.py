@@ -16,6 +16,7 @@ from scripts.verify_staged import ASSETS, ASSISTANT, IMAGE, collect, verify
 
 
 GUIDE = 'sbe1v1k-first-flash.md'
+EN_GUIDE = 'sbe1v1k-first-flash.en.md'
 
 
 class PublishTests(unittest.TestCase):
@@ -100,6 +101,7 @@ class PublishTests(unittest.TestCase):
                     self.assertIn('`SBE1V1K-Web-U-Boot.itb`', notes)
                     self.assertIn('/sbe1v1k-first-flash.md#web-uboot)', notes)
                     self.assertIn('已安装本项目', notes)
+                    self.assertIn(f'/{EN_GUIDE}#first)', notes)
                     self.assertIn('不改变分区布局和系统', notes)
                     self.assertEqual((output / 'version.txt').read_text().strip(), 'SBE1V1K-ImmortalWrt-r51-26.01.03_08.00.00')
                 else:
@@ -160,7 +162,8 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn('CreateFromDirectory', smoke)
         self.assertIn('CreateFromDirectory', package)
         self.assertIn(f'Copy-Item {GUIDE} output/', package.splitlines())
-        for doc in ('README.md', GUIDE):
+        self.assertIn(f'Copy-Item {EN_GUIDE} output/', package.splitlines())
+        for doc in ('README.md', 'README.en.md', GUIDE, EN_GUIDE):
             self.assertIn(f'`{exe}`', Path(doc).read_text())
         self.assertIn('python3 /cache-scripts/pin_layout.py', str(spec['jobs']['firmware']['steps']))
 
@@ -210,7 +213,8 @@ class PublishTests(unittest.TestCase):
         self.assertIn(nodes['Steps'], sidebar.iter())
         self.assertTrue(nodes['Steps'].tag.endswith('}ItemsControl'))
         self.assertEqual(sidebar.get('Grid.RowSpan'), '2')
-        self.assertEqual(nodes['Viewport'].get('Grid.Column'), '1')
+        self.assertEqual(nodes['MainPane'].get('Grid.Column'), '1')
+        self.assertIn(nodes['Viewport'], nodes['MainPane'].iter())
         text = ''.join(sidebar.itertext())
         source = Path('installer/Assistant/Wizard.xaml').read_text()
         self.assertIn('<Run Text="© 2026 "/>', source)
@@ -460,12 +464,24 @@ class PublishTests(unittest.TestCase):
         self.assertLess(install.index('await saved.VerifyAsync(token);'), install.index('await Identify(false);'))
         self.assertLess(install.index('await Identify(false);'), install.index('await Post('))
 
+    def test_language_controls(self):
+        _, nodes = self.wizard_nodes()
+        self.assertTrue({'Chinese', 'English'} <= nodes.keys())
+        for name in ('Chinese', 'English'):
+            self.assertEqual(nodes[name].get('Click'), 'ChangeLanguage')
+        ui = Path('installer/Assistant/Wizard.Language.cs').read_text()
+        self.assertIn('CurrentUICulture', ui)
+        self.assertNotRegex(ui, r'\b(?:Refresh|Navigate|RunInstall|CheckNetwork|SetFolder)\(')
+
     def test_assistant_recovery_probe(self):
         source = Path('installer/Assistant/Recovery.cs').read_text()
         probe = source.split('bool IsPage(')[1].split('internal sealed record Device')[0]
         self.assertNotRegex(probe, 'layout-options|SBE1V1K_REPARTITION')
         page = Path('uboot/files/lib/lwip/httpd/htdocs/index.html').read_text()
         fixture = Path('installer/SelfTest/Program.cs').read_text().split('const string Page = """')[1].split('"""')[0]
+        stable = '<meta name="sbe-recovery" content="SBE1V1K">'
+        self.assertIn(stable, page)
+        self.assertIn(stable, probe.replace('\\"', '"'))
         for marker in ('SBE1V1K 恢复中心', 'U-Boot', 'id="firmware-actions"', 'id="partition-select"',
                        'id="backup-button"',
                        '/partitions', '/about'):
@@ -482,7 +498,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('BackupMode => retryBackup || BackupOnly.IsChecked == true;', wizard)
         self.assertIn('SetRetry(atPage);', wizard)
         self.assertIn('atPage = false;', wizard.split('catch (Recovery.Incompatible ex)')[1].split('catch (OperationCanceledException)')[0])
-        self.assertIn('Resume.Content = retry ? "重新备份" : "仅备份（已在恢复页）";', wizard)
+        self.assertIn('Caption(Resume, retry ? new UiText("重新备份", "Retry Backup") : new UiText("仅备份（已在恢复页）", "Back Up Only (Already in Recovery)"));', wizard)
         run = wizard.split('async void Run(')[1].split('void OpenBackup(')[0]
         self.assertIn('bool backupOnly = BackupMode;', run)
         self.assertIn('resume ? !backupOnly : retryBackup', run)
@@ -582,8 +598,8 @@ class PublishTests(unittest.TestCase):
     def test_stock_recovery_network(self):
         # Stock Reset checks the /16 lease and requests the first image at a fixed IP.
         guide = Path(GUIDE).read_text()
-        wizard, _ = self.wizard_nodes()
-        fields = [node.text for node in wizard.iter() if node.tag.endswith('}TextBlock')]
+        _, nodes = self.wizard_nodes()
+        fields = [node.text for node in nodes['ManualAddress'].iter() if node.tag.endswith(('}TextBlock', '}Button'))]
         for label, value in [('电脑 IPv4', '172.16.252.252'), ('子网掩码', '255.255.0.0')]:
             self.assertEqual(fields[fields.index(label) + 1], value)
         for path in ('README.md', GUIDE, 'installer/Assistant/Link.cs', 'installer/Assistant/Wizard.xaml'):
@@ -627,7 +643,7 @@ class PublishTests(unittest.TestCase):
         guide = Path(GUIDE).read_text()
         verified = wizard.split('void Verified(')[1].split('async void Run(')[0]
         self.assertIn('Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;', verified)
-        self.assertIn('if (backupOnly) Stop.Content = "完成";', verified)
+        self.assertIn('if (backupOnly) Caption(Stop, new UiText("完成", "Finish"));', verified)
         self.assertIn('结束助手', wizard)
         self.assertIn('恢复原网络设置', wizard)
         self.assertIn('Recovery.CheckFolder(', wizard.split('void PickBackup(')[1].split('void Present(')[0])
@@ -739,7 +755,7 @@ class PublishTests(unittest.TestCase):
         _, nodes = self.wizard_nodes()
         self.assertFalse('Configure' in nodes, 'automatic adapter button remains')
         self.assertEqual([b.get('Click') for b in nodes['Connection'].iter() if b.tag.endswith('}Button')],
-                         ['Refresh', 'ContinueSetup'])
+                         ['Refresh', 'CopyNetworkValue', 'CopyNetworkValue', 'ContinueSetup'])
         source = ''.join(p.read_text() for p in src.glob('*.cs'))
         for retired in ('AdapterLease', '--adapter-lease', 'netsh', 'runas', 'FinishAddress', 'NamedPipe'):
             self.assertNotIn(retired, source)
@@ -747,6 +763,15 @@ class PublishTests(unittest.TestCase):
         self.assertIn('if (args.Length != 0) return 1;', (src / 'Program.cs').read_text())
         self.assertIn('new Dhcp()', (src / 'Tftp.cs').read_text())
         self.assertIn('LinkChecks.Run(Check)', Path('installer/SelfTest/Program.cs').read_text())
+
+    def test_click_to_copy_network_values(self):
+        _, nodes = self.wizard_nodes()
+        card = nodes['ManualAddress']
+        buttons = [b for b in card.iter() if b.tag.endswith('}Button')]
+        self.assertEqual([(b.text, b.get('Click')) for b in buttons],
+                         [('172.16.252.252', 'CopyNetworkValue'), ('255.255.0.0', 'CopyNetworkValue')])
+        self.assertIn(nodes['CopyHint'], card.iter())
+        self.assertIn('点击数字', nodes['CopyHint'].get('Text'))
 
     def test_manual_ip_guidance(self):
         _, nodes = self.wizard_nodes()
@@ -850,9 +875,11 @@ class PublishTests(unittest.TestCase):
             archive.parent.mkdir()
             image.write_bytes(b'firmware')
 
-            def package(bundle, guide=Path(GUIDE).read_bytes()):
+            def package(bundle, guide=Path(GUIDE).read_bytes(), english=Path(EN_GUIDE).read_bytes()):
                 with ZipFile(archive, 'w') as z:
                     z.writestr(GUIDE, guide)
+                    if english is not None:
+                        z.writestr(EN_GUIDE, english)
                     z.writestr('SBE1V1K 刷机助手.exe', b'fixture')
                     for name, data in bundle.items():
                         z.writestr(name, data)
@@ -881,6 +908,11 @@ class PublishTests(unittest.TestCase):
             for a, b in [('1'*64, digest(archive)), (digest(image), '1'*64)]:
                 with self.assertRaises(ValueError):
                     stage(root, output, a, b, binding)
+            for english in (None, b'outdated translation'):
+                package(payload, english=english)
+                with self.assertRaisesRegex(ValueError, 'Missing assistant program or guide|Incorrect assistant guide'):
+                    stage(root, output, digest(image), digest(archive), binding)
+                self.assertFalse(output.exists())
             package(payload, b'outdated guide')
             with self.assertRaisesRegex(ValueError, 'assistant guide'):
                 stage(root, output, digest(image), digest(archive), binding)
@@ -892,11 +924,12 @@ class PublishTests(unittest.TestCase):
             member = 'boot/sbe1v1k-chainloader.itb'
             self.assertEqual(web.read_bytes(), payload[member])
             with ZipFile(output / ASSISTANT) as final:
+                self.assertEqual(final.read(EN_GUIDE), Path(EN_GUIDE).read_bytes())
                 self.assertEqual(final.read(member), web.read_bytes())
                 self.assertEqual(final.read(GUIDE).replace(b'\r\n', b'\n'), Path(GUIDE).read_text().encode())
                 self.assertEqual(final.read('boot/firmware.sha256'), (digest(image) + '\n').encode())
                 self.assertEqual(set(final.namelist()), set(payload) | {
-                    GUIDE, 'SBE1V1K 刷机助手.exe', 'boot/firmware.sha256'})
+                    GUIDE, EN_GUIDE, 'SBE1V1K 刷机助手.exe', 'boot/firmware.sha256'})
             self.assertNotEqual(digest(output / ASSISTANT), digest(archive))
             proof = output / 'accepted-images.json'
             self.assertCountEqual([p.name for p in verify(output, proof, digest(proof))],
