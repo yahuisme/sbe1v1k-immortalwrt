@@ -187,6 +187,8 @@ class BuildCache(unittest.TestCase):
             return subprocess.check_output([sys.executable, 'scripts/dlcache.py', mode, root, state,
                                             '--restored', ''], text=True).strip()
 
+        from scripts import dlcache
+        self.assertEqual(dlcache.prepare(root, state, 'old'), '')
         self.assertEqual(snapshot('prepare'), 'matched-key=')
         self.assertEqual(snapshot('check'), 'save=false')
         (root / 'fresh').write_bytes(b'fixture')
@@ -258,6 +260,18 @@ class BuildCache(unittest.TestCase):
         self.assertIn('MAKEFLAGS=-j', source)
         self.assertIn('test_layout', self.steps['Check firmware contracts'])
         self.assertIn('timings', compile_step)
+
+    def test_go_cache_requires_exact_toolchain(self):
+        block = self.steps['Compile firmware'].split('go_cache=/compiler/go-build', 1)[1].split('du -sh', 1)[0]
+        root = self.root / 'go-build'
+        root.mkdir()
+        for marker in (b'tc\n', b'old\ntc\n', b'tc\0\n'):
+            (root / 'toolchain').write_bytes(marker)
+            (root / 'object').touch()
+            subprocess.run(['bash', '-e', '-c', block], check=True,
+                           env=dict(os.environ, TC_KEY='tc', go_cache=str(root)))
+            self.assertEqual((root / 'object').exists(), marker == b'tc\n')
+            self.assertEqual((root / 'toolchain').read_bytes(), b'tc\n')
 
     def test_compiler_cache_roundtrip(self):
         root = self.root / 'compiler'

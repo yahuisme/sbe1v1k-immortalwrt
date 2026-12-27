@@ -51,7 +51,7 @@ def validate_compiler_cache(root):
     ccache = root / 'ccache' if (root / 'ccache').is_dir() else root
     for name in (*'0123456789abcdef', 'tmp'):
         check(ccache / name, stat.S_ISDIR)
-    # grep and go_host.py would block on a FIFO before deciding hit or miss.
+    # cmp and go_host.py would block on a FIFO before deciding hit or miss.
     for name in ('go-build/toolchain', 'go-host/key'):
         check(root / name, stat.S_ISREG)
 
