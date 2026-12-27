@@ -7,6 +7,8 @@ import sys
 
 # Lock reviewed source inputs, not the rolling ImmortalWrt commit.
 UCI_RECIPE = '1d28d69f59566ca521bf7ab5f23c5ab6ec8b338172452a4b403bbff186dfd960'
+IW_RECIPE = '294749f54bd7a6e876335b26448d025b5f377051471a3a37cdd6e24391e1b12c'
+IW_MULTI = '75be508c242fa2e0d1b16388f245414e092b5fe0f26864055a55eccd388ee932'
 MAC_RECIPE = '48780caad5ad9177bf9824057545dfd7a61e7ed012733aa34084b82b84764b5e'
 MAC_CHAIN = '5d187a35bbe024d39e4d144881b43d9ddfd9c9483aeeeb233c8fd7157df8b81b'
 EDMA_CHAIN = '951965141c2c6947fd91092badc2e3900bf8361b957e88fd51db91495e3cd159'
@@ -18,6 +20,8 @@ FAN_INPUTS = {
 FAN_PATCH = 'qualcommbe/0900-hwmon-pwm-fan-sbe1v1k-cooling-profile.patch'
 PHY_PATCH = 'qualcommbe/0901-net-phy-qca807x-qsgmii-reset.patch'
 PAYLOAD = {
+    'iwinfo/998-fix-multi-radio-scan.patch':
+        '448a8168c2b794bc6ad8cb3a725bfdfdf25bd92830af42f250134f0b2b11a119',
     'uci/100-check-commit-writes.patch':
         'cc0c2b3ca140726c565a4cad83e447940e52d8a083efe7303ea2a90dc6ce77de',
     'ath12k/950-sbe1v1k-wmi-phy-count.patch':
@@ -76,7 +80,13 @@ def install(root, source):
     if (sha256((uci / 'Makefile').read_bytes()).hexdigest() != UCI_RECIPE
             or any('uci/' + p.name not in PAYLOAD for p in (uci / 'patches').glob('*'))):
         raise ValueError('Review UCI recipe and write error handling')
-    paths = {'ath12k': wireless, 'qualcommbe': target, 'uci': uci / 'patches'}
+    iw = root / 'package/network/utils/iwinfo'
+    iw_patches = iw / 'patches'
+    if (sha256((iw / 'Makefile').read_bytes()).hexdigest() != IW_RECIPE
+            or {p.name: sha256(p.read_bytes()).hexdigest() for p in iw_patches.iterdir()
+                if 'iwinfo/' + p.name not in PAYLOAD} != {'100-multi_radio.patch': IW_MULTI}):
+        raise ValueError('Review iwinfo recipe and multi-radio support')
+    paths = {'ath12k': wireless, 'qualcommbe': target, 'uci': uci / 'patches', 'iwinfo': iw_patches}
     pending = []
     for relative, expected in PAYLOAD.items():
         patch = source / relative

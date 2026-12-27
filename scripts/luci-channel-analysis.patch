@@ -1,19 +1,207 @@
 --- a/modules/luci-mod-status/htdocs/luci-static/resources/view/status/channel_analysis.js
 +++ b/modules/luci-mod-status/htdocs/luci-static/resources/view/status/channel_analysis.js
-@@ -444,11 +444,14 @@
- 				[5] : { title: '5GHz', channels: [] },
+@@ -1,6 +1,5 @@
+ 'use strict';
+ 'require view';
+-'require poll';
+ 'require request';
+ 'require network';
+ 'require ui';
+@@ -8,6 +7,8 @@
+ 'require tools.prng as random';
+ 
+ return view.extend({
++	callBoard: rpc.declare({ object: 'luci-rpc', method: 'getBoardJSON' }),
++
+ 	callFrequencyList: rpc.declare({
+ 		object: 'iwinfo',
+ 		method: 'freqlist',
+@@ -68,7 +69,6 @@
+ 
+ 			line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
+ 			text.setAttribute('style', 'fill:'+color+';font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000');
+-			text.appendChild(document.createTextNode(res.ssid || res.bssid));
+ 
+ 			group.appendChild(line);
+ 			group.appendChild(text);
+@@ -77,13 +77,13 @@
+ 			scanCache[res.bssid].graph = { group : group, line : line, text : text };
+ 		}
+ 
++		scanCache[res.bssid].graph.text.textContent = res.ssid || res.bssid;
+ 		channels.forEach(function(channel) {
+ 			if (channel_width > 2) {
+ 				if (!("main" in scanCache[res.bssid].graph)) {
+ 					const main = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+ 					main.setAttribute('style', 'fill:url(#GradientVerticalCenteredBlack)');
+ 					scanCache[res.bssid].graph.group.appendChild(main);
+-					chan_analysis.graph.firstElementChild.lastElementChild.appendChild(main);
+ 					scanCache[res.bssid].graph["main"] = main;
+ 				}
+ 				const main_offset = offset_tbl[res.channel];
+@@ -185,28 +185,28 @@
+ 			}
+ 		}
+ 		createGraphHLine(G,curr_offset+step, 0.1, 1);
+-
+-		chan_analysis.tab.addEventListener('cbi-tab-active', L.bind(function(ev) {
+-			this.active_tab = ev.detail.tab;
+-			if (!this.radios[this.active_tab].loadedOnce)
+-				poll.start();
+-		}, this));
+ 	},
+ 
+ 	handleScanRefresh() {
+-		if (!this.active_tab)
+-			return;
+-
+ 		const radio = this.radios[this.active_tab];
++		if (!radio || radio.pending)
++			return radio?.pending;
++
++		if (!radio.graph.col_width)
++			this.create_channel_graph(radio.graph, radio.channels, radio.band);
++
++		cbi_update_table(radio.table, [], E('em', { class: 'spinning' }, _('Starting wireless scan...')));
+ 		let q;
+ 
+-		return Promise.all([
++		return radio.pending = Promise.all([
+ 			radio.dev.getScanList(),
+-			this.callInfo(radio.dev.getName())
++			this.callInfo(radio.dev.getName()).catch(() => null)
+ 		]).then(L.bind(function([results, local_wifi]) {
+ 			const table = radio.table;
+ 			const chan_analysis = radio.graph;
+-			const scanCache = radio.scanCache;
++			for (const entry of Object.values(radio.scanCache))
++				entry.graph?.group.remove();
++			const scanCache = radio.scanCache = {};
+ 			const band = radio.band;
+ 
+ 			const rows = [];
+@@ -219,7 +219,8 @@
+ 				scanCache[res.bssid].data.stale = false;
+ 			}
+ 
+-			if (band + 'g' == radio.dev.get('band')) {
++			if (local_wifi?.bssid && /^(?:HT|VHT|HE|EHT)\d+/.test(local_wifi.htmode) &&
++			    band + 'g' == radio.dev.get('band')) {
+ 				if (scanCache[local_wifi.bssid] == null)
+ 					scanCache[local_wifi.bssid] = {};
+ 
+@@ -253,10 +254,6 @@
+ 					]);
+ 				}
+ 			}
+-
+-			for (let k in scanCache)
+-				if (scanCache[k].data.stale)
+-					results.push(scanCache[k].data);
+ 
+ 			results.sort(function(a, b) {
+ 				if (a.channel !== b.channel)
+@@ -385,11 +382,10 @@
+ 
+ 			cbi_update_table(table, rows);
+ 
+-			if (!radio.loadedOnce) {
+-				radio.loadedOnce = true;
+-				poll.stop();
+-			}
+-		}, this))
++			radio.loadedOnce = true;
++		}, this)).catch(() => {
++			cbi_update_table(radio.table, [], _('Error'));
++		}).finally(() => { radio.pending = null; });
+ 	},
+ 
+ 	radios: {},
+@@ -409,13 +405,14 @@
+ 	load() {
+ 		return Promise.all([
+ 			this.loadSVG(L.resource('svg/channel_analysis.svg')),
++			this.callBoard().catch(() => null),
+ 			network.getWifiDevices().then(L.bind(function(data) {
+ 				const tasks = [], ret = [];
+ 
+ 				for (let d of data) {
+ 					ret[d.getName()] = { dev : d };
+ 
+-					tasks.push(this.callFrequencyList(d.getName())
++					tasks.push(this.callFrequencyList(d.getName()).catch(() => [])
+ 					.then(L.bind(function(radio, data) {
+ 						ret[radio.getName()].freq = data;
+ 					}, this, d)));
+@@ -426,7 +423,7 @@
+ 		]);
+ 	},
+ 
+-	render([svg, wifiDevs]) {
++	render([svg, board, wifiDevs]) {
+ 		const h2 = E('div', {'class' : 'cbi-title-section'}, [
+ 			E('h2', {'class': 'cbi-title-field'}, [ _('Channel Analysis') ]),
+ 			E('div', {'class': 'cbi-title-buttons'  }, [
+@@ -445,9 +442,20 @@
  				[6] : { title: '6GHz', channels: [] },
  			};
  
 -			/* Split FrequencyList in Bands */
 +			/* Indexed radios share a PHY-wide frequency list. */
 +			const dev = wifiDevs[ifname].dev;
-+			const configured = dev.get('band');
-+			const indexed = dev.get('radio') != null && ['2g', '5g', '6g'].includes(configured);
++			const index = dev.get('radio');
++			const path = dev.get('path');
++			const wlan = board?.wlan || {};
++			const phy = Object.keys(wlan).filter(name => path
++				? [wlan[name].path].flat().includes(path) : name === dev.get('phy'));
++			const radios = phy.length === 1 && wlan[phy[0]].info?.radios;
++			const part = Array.isArray(radios) && radios.find(r => String(r.index) === index);
++			const supported = Object.keys(part?.bands || {}).map(b => b.toLowerCase());
++			const configured = supported.length === 1 ? supported[0] : dev.get('band');
++			const indexed = index != null && ['2g', '5g', '6g'].includes(configured);
  			wifiDevs[ifname].freq.forEach(function(freq) {
 -				if (bands[freq.band])
 +				if (bands[freq.band] && (!indexed || configured === freq.band + 'g'))
  					bands[freq.band].channels.push(freq.channel);
  			});
  
- 			for (let band in bands) {
+@@ -472,10 +480,10 @@
+ 					graph: csvg,
+ 					offset_tbl: {},
+ 					col_width: 0,
+-					tab: tab,
+ 				};
+ 
+-				this.radios[ifname+band] = {
++				const radio = this.radios[ifname+band] = {
++					channels: bands[band].channels,
+ 					dev: wifiDevs[ifname].dev,
+ 					band: band,
+ 					graph: graph_data,
+@@ -484,18 +492,18 @@
+ 					loadedOnce: false,
+ 				};
+ 
+-				cbi_update_table(table, [], E('em', { class: 'spinning' }, _('Starting wireless scan...')));
+-
+-				tabs.firstElementChild.appendChild(tab)
+-
+-				requestAnimationFrame(L.bind(this.create_channel_graph, this, graph_data, bands[band].channels, band));
++				tab.addEventListener('cbi-tab-active', () => {
++					this.active_tab = ifname+band;
++					if (!radio.loadedOnce)
++						this.handleScanRefresh();
++				});
++				tabs.firstElementChild.appendChild(tab);
+ 			}
+ 		}
+ 
+ 		ui.tabs.initTabGroup(tabs.firstElementChild.childNodes);
+-
+-		this.pollFn = L.bind(this.handleScanRefresh, this);
+-		poll.add(this.pollFn);
++		if (!tabs.firstElementChild.childNodes.length)
++			return E('div', {}, [h2, E('em', {}, _('No data'))]);
+ 
+ 		return E('div', {}, [h2, tabs]);
+ 	},

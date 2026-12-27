@@ -4,6 +4,7 @@
 
 | 组件与编号 | 用途 | 来源 |
 | --- | --- | --- |
+| iwinfo `998` | 按无线索引选择共享 PHY 上的接口，限制临时扫描接口的频段；直接查询候选接口以避免同名递归 | 改自 [W1700K](https://github.com/yahuisme/w1700k-immortalwrt/blob/0697c39ed4afb19ce06a20455e7e27486f253c3f/user/w1700k-patches/tree/package/network/utils/iwinfo/patches/998-fix-multi-radio-scan.patch) |
 | UCI `100` | 暂存写入不完整时报错，提交失败时保留原配置，供首启脚本重试 | [W1700K](https://github.com/yahuisme/w1700k-immortalwrt/blob/46979144fffa0dd421cc8334cc2f44dc4950a9cf/user/w1700k-patches/tree/package/system/uci/patches/100-check-commit-writes.patch) |
 | ath12k `950` | 按每颗芯片的有效 QMI PHY 数量限制 WMI 端点 | [Crescentm 952](https://github.com/Crescentm/sbe1v1k-firmware/blob/5d4a27b61b420969f2379a1e2ec3792fcb7875a0/patches/mac80211/952-wifi-ath12k-limit-WMI-endpoints-to-QMI-PHY-count.patch) |
 | ath12k `951` | 注册无线硬件前初始化统计，避免并发查询时重复初始化 | [OpenWrt PR 27348](https://github.com/openwrt/openwrt/pull/27348) |

@@ -9,12 +9,20 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ROOT / 'user/sbe1v1k-patches'
 UCI = Path('package/system/uci')
+IW = Path('package/network/utils/iwinfo')
 MAC = Path('package/kernel/mac80211')
 WIFI = MAC / 'patches/ath12k'
 ETH = Path('target/linux/qualcommbe/patches-6.18')
 
 
 class Drivers(unittest.TestCase):
+    def test_iwinfo_candidate_lookup(self):
+        # A netdev and a UCI wifi-device may have the same name.
+        delta = (PAYLOAD / 'iwinfo/998-fix-multi-radio-scan.patch').read_text()
+        self.assertNotIn('nl80211_get_if_data(e->d_name', delta)
+        self.assertIn('nl80211_get_netdev_data(e->d_name, &data)', delta)
+        self.assertIn('nl80211_request(ifname, NL80211_CMD_GET_INTERFACE', delta)
+
     def test_payload(self):
         from scripts.drivers import PAYLOAD as expected
         self.assertEqual({p.relative_to(PAYLOAD).as_posix() for p in PAYLOAD.rglob('*.patch')}, set(expected))
@@ -104,7 +112,7 @@ ubus() { echo "$*"; }
         from scripts.drivers import install
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            for path in [UCI, MAC, ETH, Path('package/network/config/wifi-scripts'),
+            for path in [UCI, IW, MAC, ETH, Path('package/network/config/wifi-scripts'),
                          Path('target/linux/generic'), Path('target/linux/qualcommbe/dts')]:
                 shutil.copytree(Path(os.environ['SBE_SOURCE']) / path, tree / path)
             k = tree / ETH
@@ -159,6 +167,12 @@ ubus() { echo "$*"; }
             self.assertEqual(list(series.parent.iterdir()), [series])
             series.unlink()
             series.parent.rmdir()
+            iw = tree / IW / 'patches'
+            extra = iw / 'series'
+            extra.touch()
+            with self.assertRaisesRegex(ValueError, 'iwinfo'):
+                install(tree, PAYLOAD)
+            extra.unlink()
             mac = tree / MAC / 'Makefile'
             native = mac.read_bytes()
             self.assertIn(b'PKG_RELEASE:=24\n', native)
@@ -173,7 +187,7 @@ ubus() { echo "$*"; }
             trigger = tree / 'package/network/config/wifi-scripts/files/etc/hotplug.d/ieee80211/11-ath12k-trigger'
             self.check_hotplug(trigger)
             self.assertEqual(native_state(), before)
-            for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent)]:
+            for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent), ('iwinfo', iw)]:
                 for p in (PAYLOAD / group).glob('*.patch'):
                     self.assertEqual(p.read_bytes(), (target / p.name).read_bytes())
             (d / next((PAYLOAD / 'ath12k').iterdir()).name).unlink()
