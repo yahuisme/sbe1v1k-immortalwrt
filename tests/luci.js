@@ -75,6 +75,18 @@ async function radioTests() {
     assert.deepEqual((await editor(cfg, wlan, [])).field.formvalue('test'), ['HE20','6g','1']);
     console.log('OK: shared PHY, mode, width, channel and UCI');
 }
+async function temperatureTests() {
+    const system = source('mod-status' + views + 'status/include/10_system.js');
+    const acl = JSON.parse(source('mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json'));
+    assert.ok(acl['luci-mod-status-index'].read.ubus.luci.includes('getTempInfo'));
+    const tempinfo = 'CPU: 51.5°C, WiFi: 46.0°C';
+    const rpc = { declare: ({method}) => async () => method === 'getTempInfo' ? {tempinfo} : method === 'getUnixtime' ? 0 : {} };
+    const view = Function('baseclass','rpc','L','E','_','uci',system)(baseclass,rpc,L,E,s => s,{load: async () => {}});
+    const rows = view.render(await view.load()).rows;
+    assert.deepEqual(Array.from(rows, r => r.cells[0].textContent).slice(2,5), ['Architecture','Temperature','Target Platform']);
+    assert.equal(rows[3].cells[1].textContent, tempinfo);
+    console.log('OK: overview temperature row and read access');
+}
 async function storageTests() {
     let count = 0;
     const rpc = { declare: ({method}) => async () => {
@@ -105,5 +117,6 @@ async function storageTests() {
     assert.doesNotMatch(view.render([{},[],{}]).textContent, /0 GB|Normal|0–10%/);
     console.log('OK: eMMC wear, warning, missing data, single read');
 }
+temperatureTests().catch(e => { console.error(e); process.exitCode = 1; });
 radioTests().catch(e => { console.error(e); process.exitCode = 1; });
 storageTests().catch(e => { console.error(e); process.exitCode = 1; });

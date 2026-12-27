@@ -43,6 +43,7 @@ class Integration(unittest.TestCase):
         for name in APPS:
             for pkg in ('luci-app-' + name, 'luci-i18n-' + name + '-zh-cn'):
                 self.assertEqual(profile.count(f'CONFIG_PACKAGE_{pkg}=y'), 1, pkg)
+        self.assertIn('CONFIG_ATH12K_THERMAL=y', profile)
         self.assertIn('CONFIG_PACKAGE_sing-box=n', profile)
         self.assertNotIn('airoha', '\n'.join(profile))
         menu = json.loads((PROFILE / 'files/usr/share/luci/menu.d/luci-app-ttyd.json').read_text())
@@ -60,7 +61,7 @@ class Integration(unittest.TestCase):
         check_packages(installed)
         config = {p: f'CONFIG_PACKAGE_{p}=y' for p in REQUIRED | {'luci'}}
         for symbol in ('TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k', 'JSON_OVERVIEW_IMAGE_INFO',
-                       'USE_APK', 'LUCI_LANG_zh_Hans', 'CCACHE'):
+                       'USE_APK', 'LUCI_LANG_zh_Hans', 'CCACHE', 'ATH12K_THERMAL'):
             config[symbol] = f'CONFIG_{symbol}=y'
         check_config('\n'.join(config.values()))
         for pkg, line in config.items():

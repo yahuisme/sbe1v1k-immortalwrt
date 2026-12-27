@@ -1,0 +1,53 @@
+--- a/modules/luci-base/root/usr/share/rpcd/ucode/luci
++++ b/modules/luci-base/root/usr/share/rpcd/ucode/luci
+@@ -736,20 +736,25 @@
+ 
+ 	getTempInfo: {
+ 		call: function() {
+-			if (!access('/sbin/tempinfo'))
+-				return {};
+-
+-			const fd = popen('/sbin/tempinfo');
+-			if (fd) {
+-				let tempinfo = fd.read('all');
+-				if (!tempinfo)
+-					tempinfo = '?';
+-				fd.close();
+-
+-				return { tempinfo: tempinfo };
+-			} else {
+-				return { tempinfo: error() };
+-			}
++			function hottest(pattern, label, sensor, input) {
++				let peak = null;
++				for (let path in glob('/sys/class/' + pattern)) {
++					if (!match(trim(readfile(path + label) ?? ''), sensor))
++						continue;
++
++					let raw = trim(readfile(path + input) ?? '');
++					if (!match(raw, /^-?[0-9]{1,6}$/))
++						continue;
++					let value = int(raw, 10);
++					if (value >= -40000 && value <= 150000 && (peak == null || value > peak))
++						peak = value;
++				}
++				return peak == null ? '—' : sprintf('%.1f°C', peak / 1000.0);
++			}
++
++			const cpu = hottest('thermal/thermal_zone*', '/type', /^cpu[0-3]-thermal$/, '/temp');
++			const wifi = hottest('hwmon/hwmon*', '/name', /^ath12k_hwmon$/, '/temp1_input');
++			return { tempinfo: `CPU: ${cpu}, WiFi: ${wifi}` };
+ 		}
+ 	},
+ 
+--- a/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
++++ b/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
+@@ -9,7 +9,7 @@
+ 				"/www/luci-static/resources/view/status/include": [ "list" ]
+ 			},
+ 			"ubus": {
+-				"luci": [ "getVersion", "getUnixtime", "getOdhcp6cStats", "getBuiltinEthernetPorts" ],
++				"luci": [ "getVersion", "getUnixtime", "getTempInfo", "getOdhcp6cStats", "getBuiltinEthernetPorts" ],
+ 				"file": [ "list", "read" ],
+ 				"system": [ "board", "info" ]
+ 			}

@@ -63,17 +63,18 @@ class WifiDefaults(unittest.TestCase):
                 name = f'radio{i}'
                 device = config[name]
                 ap, = [v for v in config.values() if v.get('device') == name]
-                channel, mode, power = {'2G': ('1', 'EHT20', '23'), '5G': ('36', 'EHT160', '25'),
-                                        '6G': ('37', 'EHT320', '25')}[band]
+                channel, mode = {'2G': ('1', 'EHT20'), '5G': ('36', 'EHT160'),
+                                 '6G': ('37', 'EHT320')}[band]
                 for key, value in dict(country='US', band=band.lower(), phy='wl0', radio=str(i),
-                                       channel=channel, htmode=mode, txpower=power,
+                                       channel=channel, htmode=mode, txpower='25',
                                        disabled='1' if band == '6G' else '0').items():
                     self.assertEqual(device[key], value, (band, key))
                 for key, value in dict(ssid='SBE1V1K-6G' if band == '6G' else 'SBE1V1K',
                                        encryption='sae+ccmp' if band == '6G' else 'psk2+ccmp',
                                        key='12345678', mode='ap', network='lan', disabled='0').items():
                     self.assertEqual(ap[key], value, (band, key))
-            self.run_in_root('/sbin/uci', 'batch', data="set wireless.radio0.country='DE'\ncommit wireless\n")
+            self.run_in_root('/sbin/uci', 'batch', data="set wireless.radio0.country='DE'\n"
+                             "set wireless.radio0.txpower='17'\ncommit wireless\n")
             before = self.wireless.read_bytes()
             self.assertFalse(self.detect(bands))
             self.assertEqual(self.wireless.read_bytes(), before)

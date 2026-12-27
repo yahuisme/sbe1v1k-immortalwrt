@@ -118,9 +118,9 @@ PHY lookup and a non-empty hotplug name before requesting recovery.
 +	exit(0);
 +
 +const presets = {
-+	'2G': { channel: 1, mode: 'EHT20', power: 23 },
-+	'5G': { channel: 36, mode: 'EHT160', power: 25 },
-+	'6G': { channel: 37, mode: 'EHT320', power: 25 }
++	'2G': { channel: 1, mode: 'EHT20' },
++	'5G': { channel: 36, mode: 'EHT160' },
++	'6G': { channel: 37, mode: 'EHT320' }
 +};
 +let devices = filter(keys(wlan), (name) => length(wlan[name].info?.bands));
 +if (length(devices) != 1)
@@ -164,7 +164,7 @@ PHY lookup and a non-empty hotplug name before requesting recovery.
  set ${s}.channel='${channel}'
  set ${s}.htmode='${htmode}'
  set ${s}.country='${country || ''}'
-+set ${s}.txpower='${preset.power}'
++set ${s}.txpower='25'
 +set ${s}.disabled='${six ? 1 : 0}'
  set ${s}.num_global_macaddr='${num_global_macaddr || ''}'
  

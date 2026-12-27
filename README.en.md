@@ -60,7 +60,7 @@ When all three bands are first detected and the wireless configuration is empty,
 | Encryption | WPA2-PSK | WPA2-PSK | WPA3-SAE |
 | Channel | 1 | 36 | 37 |
 | Mode | EHT20 | EHT160 | EHT320 |
-| TX power | 23 dBm | 25 dBm | 25 dBm |
+| TX power | 25 dBm | 25 dBm | 25 dBm |
 
 ## Builds and releases
 

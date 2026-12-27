@@ -22,7 +22,7 @@ REQUIRED = {pkg for app in APPS for pkg in (f'luci-app-{app}', f'luci-i18n-{app}
 
 CONFIG = {f'PACKAGE_{name}' for name in REQUIRED} | {
     f'TARGET_qualcommbe_ipq95xx_DEVICE_{PROFILE}', 'JSON_OVERVIEW_IMAGE_INFO', 'USE_APK',
-    'PACKAGE_luci', 'LUCI_LANG_zh_Hans', 'CCACHE',
+    'PACKAGE_luci', 'LUCI_LANG_zh_Hans', 'CCACHE', 'ATH12K_THERMAL',
 }
 
 
