@@ -7,16 +7,15 @@
  'require request';
  'require network';
  'require ui';
-@@ -8,6 +7,8 @@
+@@ -8,6 +7,7 @@
  'require tools.prng as random';
  
  return view.extend({
-+	callBoard: rpc.declare({ object: 'luci-rpc', method: 'getBoardJSON' }),
 +
  	callFrequencyList: rpc.declare({
  		object: 'iwinfo',
  		method: 'freqlist',
-@@ -68,7 +69,6 @@
+@@ -68,7 +68,6 @@
  
  			line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
  			text.setAttribute('style', 'fill:'+color+';font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000');
@@ -24,7 +23,7 @@
  
  			group.appendChild(line);
  			group.appendChild(text);
-@@ -77,13 +77,13 @@
+@@ -77,13 +76,13 @@
  			scanCache[res.bssid].graph = { group : group, line : line, text : text };
  		}
  
@@ -39,7 +38,7 @@
  					scanCache[res.bssid].graph["main"] = main;
  				}
  				const main_offset = offset_tbl[res.channel];
-@@ -185,28 +185,28 @@
+@@ -185,28 +184,28 @@
  			}
  		}
  		createGraphHLine(G,curr_offset+step, 0.1, 1);
@@ -80,7 +79,7 @@
  			const band = radio.band;
  
  			const rows = [];
-@@ -219,7 +219,8 @@
+@@ -219,7 +218,8 @@
  				scanCache[res.bssid].data.stale = false;
  			}
  
@@ -90,7 +89,7 @@
  				if (scanCache[local_wifi.bssid] == null)
  					scanCache[local_wifi.bssid] = {};
  
-@@ -253,10 +254,6 @@
+@@ -253,10 +253,6 @@
  					]);
  				}
  			}
@@ -101,7 +100,7 @@
  
  			results.sort(function(a, b) {
  				if (a.channel !== b.channel)
-@@ -385,11 +382,10 @@
+@@ -385,11 +381,10 @@
  
  			cbi_update_table(table, rows);
  
@@ -117,14 +116,7 @@
  	},
  
  	radios: {},
-@@ -409,13 +405,14 @@
- 	load() {
- 		return Promise.all([
- 			this.loadSVG(L.resource('svg/channel_analysis.svg')),
-+			this.callBoard().catch(() => null),
- 			network.getWifiDevices().then(L.bind(function(data) {
- 				const tasks = [], ret = [];
- 
+@@ -415,7 +410,7 @@
  				for (let d of data) {
  					ret[d.getName()] = { dev : d };
  
@@ -133,39 +125,20 @@
  					.then(L.bind(function(radio, data) {
  						ret[radio.getName()].freq = data;
  					}, this, d)));
-@@ -426,7 +423,7 @@
- 		]);
- 	},
- 
--	render([svg, wifiDevs]) {
-+	render([svg, board, wifiDevs]) {
- 		const h2 = E('div', {'class' : 'cbi-title-section'}, [
- 			E('h2', {'class': 'cbi-title-field'}, [ _('Channel Analysis') ]),
- 			E('div', {'class': 'cbi-title-buttons'  }, [
-@@ -445,9 +442,20 @@
+@@ -445,9 +440,10 @@
  				[6] : { title: '6GHz', channels: [] },
  			};
  
 -			/* Split FrequencyList in Bands */
 +			/* Indexed radios share a PHY-wide frequency list. */
-+			const dev = wifiDevs[ifname].dev;
-+			const index = dev.get('radio');
-+			const path = dev.get('path');
-+			const wlan = board?.wlan || {};
-+			const phy = Object.keys(wlan).filter(name => path
-+				? [wlan[name].path].flat().includes(path) : name === dev.get('phy'));
-+			const radios = phy.length === 1 && wlan[phy[0]].info?.radios;
-+			const part = Array.isArray(radios) && radios.find(r => String(r.index) === index);
-+			const supported = Object.keys(part?.bands || {}).map(b => b.toLowerCase());
-+			const configured = supported.length === 1 ? supported[0] : dev.get('band');
-+			const indexed = index != null && ['2g', '5g', '6g'].includes(configured);
++			const radioBand = wifiDevs[ifname].dev.getRadioBand();
  			wifiDevs[ifname].freq.forEach(function(freq) {
 -				if (bands[freq.band])
-+				if (bands[freq.band] && (!indexed || configured === freq.band + 'g'))
++				if (bands[freq.band] && (!radioBand || radioBand.band === freq.band + 'g'))
  					bands[freq.band].channels.push(freq.channel);
  			});
  
-@@ -472,10 +480,10 @@
+@@ -472,10 +468,10 @@
  					graph: csvg,
  					offset_tbl: {},
  					col_width: 0,
@@ -178,7 +151,7 @@
  					dev: wifiDevs[ifname].dev,
  					band: band,
  					graph: graph_data,
-@@ -484,18 +492,18 @@
+@@ -484,18 +480,18 @@
  					loadedOnce: false,
  				};
  
@@ -205,3 +178,124 @@
  
  		return E('div', {}, [h2, tabs]);
  	},
+--- a/modules/luci-base/htdocs/luci-static/resources/network.js
++++ b/modules/luci-base/htdocs/luci-static/resources/network.js
+@@ -363,7 +363,7 @@
+ 
+ 			const s = {
+ 				isTunnel: {}, isBridge: {}, isSwitch: {}, isWifi: {},
+-				ifaces: netifd_ifaces, radios: radios, hosts: hosts,
++				ifaces: netifd_ifaces, radios: radios, hosts: hosts, wlan: board_json.wlan,
+ 				netdevs: {}, bridges: {}, switches: {}, hostapd: {}
+ 			};
+ 
+@@ -3599,6 +3599,26 @@
+ 		return this.sid;
+ 	},
+ 
++	/* Multiple physical radios may share the same iwinfo capabilities. */
++	getRadioBand() {
++		const index = this.get('radio');
++		if (index == null)
++			return null;
++
++		const path = this.get('path');
++		const wlan = _state?.wlan || {};
++		const names = Object.keys(wlan).filter(name => path
++			? [wlan[name]?.path].flat().includes(path) : name === this.get('phy'));
++		const info = names.length === 1 && wlan[names[0]].info;
++		const matches = Array.isArray(info?.radios) && info.radios.filter(r => String(r.index) === index);
++		const bands = matches.length === 1 ? Object.keys(matches[0].bands || {}) : [];
++		const key = bands.length === 1 ? bands[0] : null;
++		const band = key?.toLowerCase() || this.get('band');
++		if (['2g', '5g', '6g'].includes(band))
++			return { band, width: info?.bands?.[key]?.max_width };
++		return null;
++	},
++
+ 	/**
+ 	 * Gets a list of supported hwmodes.
+ 	 *
+--- a/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
++++ b/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
+@@ -375,7 +375,9 @@
+ 				'60g': []
+ 			};
+ 			const wifidevs = data[0];
+-			const freqlist = data[1];
++			const radio = wifidevs?.getRadioBand();
++			this.radioBand = radio?.band;
++			const freqlist = radio ? data[1].filter(f => f.band + 'g' === radio.band) : data[1];
+ 
+ 			freqlist.forEach(freq => {
+ 				if (!freq.band)
+@@ -410,6 +412,14 @@
+ 			// Create a list of HT modes based on device capabilities
+ 			const htmodelist = L.toArray(wifidevs ? wifidevs.getHTModes() : null)
+ 				.reduce(function(o, v) { o[v] = true; return o; }, {});
++
++			if (radio) {
++				const limit = { '2g': 40, '5g': 160, '6g': 320 }[radio.band];
++				const width = Math.min(limit, radio.width || limit);
++				for (const key of Object.keys(htmodelist))
++					if (Number(key.replace(/^\D+/, '')) > width)
++						delete htmodelist[key];
++			}
+ 
+ 			this.htmodes = {
+ 				'': [ '', '-', { available: true } ],
+@@ -464,6 +474,16 @@
+ 					'6g', '6 GHz', { available: this.channels['6g'].length > 3 }
+ 				]
+ 			};
++			if (radio) {
++				for (let i = 0; i < this.modes.length; i += 3) {
++					const mode = this.modes[i];
++					const bands = this.bands[mode];
++					for (let k = 0; k < bands.length; k += 3)
++						bands[k+2].available = bands[k] === radio.band && freqlist.length > 0;
++					if (!bands.some(v => v.available) || !this.htmodes[mode].some(v => v.available))
++						this.modes[i+2].available = false;
++				}
++			}
+ 		}, this));
+ 	},
+ 
+@@ -555,7 +575,11 @@
+ 
+ 		this.toggleWifiMode(elem);
+ 
+-		if (hwval != null) {
++		if (this.radioBand) {
++			this.useBandOption = true;
++			band.value = this.radioBand;
++		}
++		else if (hwval != null) {
+ 			this.useBandOption = false;
+ 
+ 			band.value = /a/.test(hwval) ? '5g': '2g';
+@@ -636,6 +660,12 @@
+ 	formvalue: function(section_id) {
+ 		const node = this.map.findElement('data-field', this.cbid(section_id));
+ 
++		// Leave retained settings untouched if radio data is unavailable or incomplete.
++		if (this.radioBand && (node.querySelector('.mode').selectedIndex < 0 ||
++		    !node.querySelector('.channel').value || node.querySelector('.band').value !== this.radioBand ||
++		    (node.querySelector('.mode').value && !node.querySelector('.htmode').value)))
++			return this.cfgvalue(section_id);
++
+ 		return [
+ 		    node.querySelector('.htmode').value,
+ 		    node.querySelector('.band').value,
+@@ -644,6 +674,11 @@
+ 	},
+ 
+ 	write: function(section_id, value) {
++		if (this.radioBand) {
++			if (value[1] !== this.radioBand)
++				return Promise.reject(new TypeError(_('Operating frequency')));
++			uci.unset('wireless', section_id, 'hwmode');
++		}
+ 		uci.set('wireless', section_id, 'htmode', value[0] || null);
+ 
+ 		this.useBandOption ?

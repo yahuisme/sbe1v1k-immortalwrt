@@ -188,7 +188,7 @@ If verification failed and the page confirms nothing was written, nothing was er
 
 **Write errors or unknown status:** Keep power and Ethernet connected. Leave the window and error message open. Don't exit, change network settings, refresh, reboot or resubmit. An interrupted layout change can leave the partition table and boot settings out of sync. Rebooting won't roll back the change.
 
-- **Device reports a write failure:** Check **Activity Log** to see whether the partition table, bootloader or firmware write failed. The device won't reboot automatically. Save the backup and log, then contact the maintainer.
+- **Device reports a write failure:** Check **Activity Log** to see whether the partition table, bootloader or firmware write failed. The device won't reboot automatically. Keep the backup. Click **Copy Diagnostic Summary** and send the summary to the maintainer. Do not share partition backups.
 - **Write result unconfirmed:** Exit and [check the version](#login) only if the Assistant confirms the final write request, tells you to wait for an automatic reboot and you see it happen. Exiting doesn't mean success. If the final write request is unconfirmed, keep the window open and leave the adapter settings unchanged.
 - **Preparation request unconfirmed:** The page hasn't uploaded the firmware. Wait for the automatic check. Retry manually only when the page allows it again.
 

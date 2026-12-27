@@ -105,6 +105,26 @@ internal static class InstallChecks
         }
         finally { temp.Delete(true); }
 
+        // Matching board metadata and a fresh fwtool CRC do not turn a raw image into sysupgrade tar.
+        foreach (bool fit in new[] { true, false })
+        {
+            byte[] raw = new byte[8192];
+            if (fit)
+            {
+                WriteUInt32BigEndian(raw, 0xd00dfeed);
+                WriteUInt32BigEndian(raw.AsSpan(4), (uint)raw.Length);
+            }
+            else "hsqs"u8.CopyTo(raw);
+            var wrong = Append(raw, 1, [.. new byte[8], .. Encoding.UTF8.GetBytes(Metadata)]);
+            try { Images.Inspect(wrong); throw new Exception("accepted standalone FIT/raw"); }
+            catch (InvalidDataException ex)
+            {
+                var hint = UiText.Error(ex);
+                check(hint.Zh.Contains("sysupgrade tar") && hint.En.Contains("sysupgrade tar"),
+                    fit ? "standalone FIT" : "raw SquashFS");
+            }
+        }
+
         var unmarked = Images.Inspect(Archive("", """{"supported_devices":["compat warning"],"new_supported_devices":["askey,sbe1v1k","spectrum,sbe1v1k"]}"""));
         check(unmarked.Layout == Images.Mark.Unspecified && unmarked.Accepts("mainline") && unmarked.Accepts("expanded") && unmarked.Accepts("large"), "BOARD only, exact new device");
         foreach (string layout in new[] { "", Dual, "SBE1V1K_LAYOUT=mainline\n", "SBE1V1K_LAYOUT=large\n" })
@@ -241,7 +261,7 @@ internal static class InstallChecks
             bool success = false;
             try
             {
-                await Recovery.Install(client, saved, package, plan, _ => { }, CancellationToken.None);
+                await Recovery.Install(client, saved, package, plan, (_, _, _) => { }, CancellationToken.None);
                 success = true;
             }
             catch (InvalidDataException) when (stale || plan == Recovery.Plan.SystemOnly) { }
@@ -275,7 +295,7 @@ internal static class InstallChecks
                 bool success = false;
                 try
                 {
-                    await Recovery.Install(client, source, package, plan, _ => { }, CancellationToken.None);
+                    await Recovery.Install(client, source, package, plan, (_, _, _) => { }, CancellationToken.None);
                     success = true;
                 }
                 catch (InvalidDataException) when (fault is not ("locked" or "missingGrant")) { }
@@ -300,7 +320,16 @@ internal static class InstallChecks
                 !package.Info.Accepts("large") && package.Info.Total > (129 << 20), "expanded-only Spectrum archive");
             var fake = new Protocol(origin, "expanded", false, "", maps, about, bytes, () => { });
             using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
-            await Recovery.Install(client, saved, package, Recovery.Plan.Expanded, _ => { }, CancellationToken.None);
+            var sent = new List<long>();
+            await Recovery.Install(client, saved, package, Recovery.Plan.Expanded, (phase, n, total) =>
+            {
+                if (total == 0) return;
+                if (phase != Recovery.Phase.Upload || total != bytes.Length || fake.Posts != 2)
+                    throw new Exception("upload progress outside RAM staging");
+                sent.Add(n);
+            }, CancellationToken.None);
+            check(sent.Count >= 2 && sent[0] > 0 && sent[0] < bytes.Length && sent[^1] == bytes.Length &&
+                sent.Zip(sent.Skip(1)).All(pair => pair.First < pair.Second), "streamed firmware byte progress");
             check(fake.Posts == 4 && fake.FinalReads == 1, "large to expanded above both mainline limits");
         }
         await QwrtInstall(saved, maps, about, check);
@@ -348,6 +377,7 @@ internal static class InstallChecks
             var fake = new Protocol(origin, target, keep, fault, maps, about, upload, limit.Cancel);
             using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
             bool success = false, refused = false, failed = false, cancelled = false;
+            int uploadSamples = 0;
             var phases = new List<Recovery.Phase>();
             try
             {
@@ -358,8 +388,14 @@ internal static class InstallChecks
                     package = package with { Bytes = (byte[])bytes.Clone() };
                     package.Bytes[2056] ^= 1;
                 }
-                await Recovery.Install(client, source, package, plan, phase =>
+                await Recovery.Install(client, source, package, plan, (phase, n, total) =>
                 {
+                    if (total != 0)
+                    {
+                        if (++uploadSamples > 1 || phases.Last() != phase || fake.Posts != 2 || n != upload.Length || total != n)
+                            throw new Exception("unexpected short upload progress");
+                        return;
+                    }
                     if (phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition)
                         check(fake.Posts == (keep ? 1 : 2), "lock immediately before first possible write");
                     phases.Add(phase);
@@ -373,6 +409,7 @@ internal static class InstallChecks
             check(success == (initial || legacyOnly || fault is "" or "transient" or "progress") && fake.Posts == expected &&
                 failed == (fault is "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
                 refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot" or "refuseBootPlanned") &&
+                uploadSamples == (expected >= 2 && fault != "beforeBody" ? 1 : 0) &&
                 phases.Contains(Recovery.Phase.UploadAndWrite) == (keep && expected >= 2) &&
                 phases.Contains(Recovery.Phase.Repartition) == (expected >= 3), $"{origin} {plan} {fault}: POST sequence");
             if (fault == "afterErase") check(fake.FinalReads == 2, "refusal after erase indication remains unsafe");
@@ -425,6 +462,9 @@ internal static class InstallChecks
                     3 when !keep => ("/action/repartition" + migration, Encoding.ASCII.GetBytes("SBE1V1K_REPARTITION:" + digest)),
                     4 when !keep => ("/action/commit" + suffix, Encoding.ASCII.GetBytes(digest)),
                     _ => throw new Exception("write replay") };
+                if (Posts == 2 && (req.Content!.Headers.ContentLength != file.Length ||
+                    req.Content.Headers.ContentType?.MediaType != "application/octet-stream" || req.Headers.TransferEncodingChunked == true))
+                    throw new Exception("incorrect firmware framing");
                 if (path != url || !(await req.Content!.ReadAsByteArrayAsync(ct)).SequenceEqual(payload))
                     throw new Exception("incorrect POST");
                 if (Posts == 1 && fault == "prepare" || Posts == 2 && fault == "upload" ||

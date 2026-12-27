@@ -101,21 +101,61 @@ public partial class Wizard : Window
     Action<string> copyText = Clipboard.SetText;
     int copySequence;
 
+    // A closed vocabulary for sharing. Never parse the activity log or copy device strings.
+    enum Outcome { Pending, Running, Stopped, Timeout, Incompatible, Failed, Verified, Blocked, Locked, Refused, Unconfirmed, WriteFailed, Written }
+    Outcome outcome;
+    enum Operation { Network, Folder, Firmware, Boot, RecoveryPage, Backup, VerifyBackup }
+    Operation operation;
+    Recovery.Phase? installPhase;
+    int summarySequence;
+
+    string Summary()
+    {
+        string stage = installPhase?.ToString() ?? operation.ToString();
+        string layout = backup?.Device.Profile switch
+        {
+            "mainline" => "mainline", "expanded" => "expanded", "large" => "large",
+            "factory" => "factory", "qwrt" => "qwrt", _ => "unknown"
+        };
+        string block = backup?.Device.Block switch
+        {
+            "gpt" => "gpt", "env_crc" => "env_crc", "env" => "env", "profile" => "profile",
+            "" => "none", _ => "unknown"
+        };
+        string version = System.Text.RegularExpressions.Regex.IsMatch(ToolVersion.Text, @"\A[0-9]{8}-r[1-9][0-9]*\z")
+            ? ToolVersion.Text : "unknown";
+        string network = Adapters.SelectedItem == null ? "none" : !Confirmed.IsEnabled ? "blocked" :
+            ManualAddress.Visibility == Visibility.Visible ? "pending" : "checked";
+        return $"SBE1V1K {version} | stage={stage} | result={outcome} | preflight={network} | source={layout} | block={block} | reboot=unobserved";
+    }
+
+    async void CopySummary(object sender, RoutedEventArgs e)
+    {
+        int sequence = ++summarySequence;
+        await CopyWithFeedback(CopyDiagnostics, Summary());
+        if (sequence == summarySequence) Caption(CopyDiagnostics, new UiText("复制诊断摘要", "Copy Diagnostic Summary"));
+    }
+
     async void CopyNetworkValue(object sender, RoutedEventArgs e)
     {
         if (sender is not System.Windows.Controls.Button { Content: string value }) return;
         int sequence = ++copySequence;
+        await CopyWithFeedback(CopyHint, value);
+        if (sequence == copySequence) Caption(CopyHint, new UiText("点击数字复制", "Click to copy"));
+    }
+
+    async Task CopyWithFeedback(DependencyObject hint, string value)
+    {
         try
         {
             copyText(value);
-            Caption(CopyHint, new UiText("已复制", "Copied"));
+            Caption(hint, new UiText("已复制", "Copied"));
         }
         catch (System.Runtime.InteropServices.ExternalException)
         {
-            Caption(CopyHint, new UiText("复制失败，请重试", "Copy failed. Try again"));
+            Caption(hint, new UiText("复制失败，请重试", "Copy failed. Try again"));
         }
         await Task.Delay(2000);
-        if (sequence == copySequence) Caption(CopyHint, new UiText("点击数字复制", "Click to copy"));
     }
 
     void CopyRepository(object sender, RoutedEventArgs e)
@@ -309,6 +349,7 @@ public partial class Wizard : Window
 
     void Present(string icon, UiText title, UiText hint)
     {
+        progressGeneration++;
         Viewport.ScrollToTop();
         Symbol.RenderTransform = Transform.Identity;
         Symbol.Stroke = (Brush)FindResource("Accent");
@@ -354,12 +395,14 @@ public partial class Wizard : Window
 
     void WaitingForPage(bool linked) => Dispatcher.Invoke(() =>
     {
+        operation = Operation.RecoveryPage;
         Caption(ProgressLabel, linked ? new UiText("正在识别恢复页…", "Checking recovery page…") : new UiText("等待 LAN1 链路接通…", "Waiting for LAN1…"));
     });
 
     void PageReady(bool resume) => Dispatcher.Invoke(() =>
     {
         Caption(ProgressLabel, "");
+        operation = Operation.Backup;
         Present(resume ? BackupIcon : Release, resume ? new UiText("正在备份", "Backing up") : new UiText("松开 Reset", "Release Reset"), new UiText("保持供电和连接。", "Keep power and Ethernet connected."));
         if (!resume)
         {
@@ -369,18 +412,39 @@ public partial class Wizard : Window
         }
     });
 
-    void BackupProgress(int count, int total) => Dispatcher.Invoke(() =>
+    // Only transfer samples are asynchronous. Discard queued work when the
+    // operation advances, fails or is cancelled, even across a quick retry.
+    volatile int progressGeneration;
+
+    void BackupProgress(long bytes, long total) => TransferProgress(bytes, total, upload: false);
+
+    void TransferProgress(long bytes, long total, bool upload)
     {
-        bool verifying = count == total;
-        Activity.IsIndeterminate = verifying;
-        Activity.Maximum = total;
-        Activity.Value = count;
-        Caption(ProgressLabel, verifying ? new UiText("正在核验备份…", "Verifying backup…") : new UiText($"已备份 {count} / {total} 个分区", $"Partitions backed up: {count} / {total}"));
-    });
+        int generation = progressGeneration;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (generation != progressGeneration) return;
+            if (!upload && bytes == total) operation = Operation.VerifyBackup;
+            Activity.IsIndeterminate = bytes == total;
+            Activity.Maximum = total;
+            Activity.Value = bytes;
+            if (bytes == total)
+                Caption(ProgressLabel, upload ? new UiText("已发送，等待设备确认…", "Sent. Waiting for device confirmation…")
+                    : new UiText("正在核验备份 · SHA-256…", "Verifying backup · SHA-256…"));
+            else
+            {
+                string amount = $"{bytes / 1048576d:0.#} / {total / 1048576d:0.#} MiB";
+                Caption(ProgressLabel, (upload ? new UiText("已发送 ", "Sent ") : new UiText("已接收 ", "Received ")) + amount);
+            }
+        });
+    }
 
     void BeginSession(bool resume)
     {
         resetPrompted = false;
+        operation = Operation.Folder;
+        outcome = Outcome.Running;
+        installPhase = null;
         attempted = installing = writeRequestConfirmed = writeFailed = completed = false;
         firmware = null;
         Standard.IsChecked = true;
@@ -402,8 +466,10 @@ public partial class Wizard : Window
     {
         resetPrompted = false;
         backup = saved;
+        operation = Operation.Backup;
         bool blocked = saved.Device.Block != "" || !backupOnly && (!saved.Device.Paired || firmware == null);
         bool incompatible = !backupOnly && !blocked && !ChoosePlan(saved, firmware!.Info);
+        outcome = blocked ? Outcome.Blocked : incompatible ? Outcome.Incompatible : Outcome.Verified;
         backupOnly |= blocked || incompatible;
         Step(4, backupOnly);
         UiText layout = ProfileName(saved.Device.Profile);
@@ -499,6 +565,7 @@ public partial class Wizard : Window
             token.ThrowIfCancellationRequested();
             if (!backupOnly)
             {
+                operation = Operation.Firmware;
                 string? path = sender == ChooseImage ? null : Images.AdjacentFirmware(AppContext.BaseDirectory);
                 while (true)
                 {
@@ -524,7 +591,7 @@ public partial class Wizard : Window
                         Log(UiText.Error(ex));
                         if (MessageBox.Show(this, UiText.Error(ex).Get(english) + T("\n请核对来源。改选其他固件？", "\nCheck the source. Choose different firmware?"), T("固件校验未通过", "Firmware Verification Failed"),
                             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
-                        { retry = true; return; }
+                        { outcome = Outcome.Failed; retry = true; return; }
                         path = null;
                     }
                 }
@@ -532,6 +599,7 @@ public partial class Wizard : Window
                 Log(Verification(firmware) + " · " + imageName);
                 Present(Power, new UiText("正在准备引导", "Preparing to boot"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
             }
+            operation = resume ? Operation.RecoveryPage : Operation.Boot;
             var saved = await Task.Run(async () =>
             {
                 if (!resume)
@@ -557,26 +625,38 @@ public partial class Wizard : Window
         }
         catch (Recovery.Incompatible ex)
         {
+            outcome = Outcome.Incompatible;
             atPage = false;
             if (ex.InnerException != null) Log(UiText.Error(ex.InnerException));
             message = new UiText("已停止：", "Stopped: ") + UiText.Error(ex) + new UiText(" 请勿刷写或重试。", " Do not flash or retry.");
         }
         catch (OperationCanceledException)
         {
+            outcome = cts.IsCancellationRequested ? Outcome.Stopped : Outcome.Timeout;
             retry = !cts.IsCancellationRequested && atPage;
             message = cts.IsCancellationRequested
                 ? atPage ? new UiText("备份已停止。保持供电和连接。", "Backup stopped. Keep power and Ethernet connected.") : new UiText("已停止。", "Stopped.")
+                : atPage ? new UiText("恢复页或备份超时。保持供电，检查 LAN1 和备份磁盘。", "Recovery or backup timed out. Keep power connected. Check LAN1 and the backup drive.")
                 : new UiText("超时，请检查 LAN1、设备和防火墙入站规则。", "Timed out. Check LAN1, the device and inbound firewall rules.");
         }
         catch (Exception ex)
         {
+            outcome = Outcome.Failed;
             if (checkingFolder) SetFolder("");
             retry = checkingFolder || (atPage && ex is IOException or InvalidDataException
                 or UnauthorizedAccessException or System.Net.Http.HttpRequestException);
-            message = (checkingFolder ? new UiText("目录不可用，请重新选择：", "Folder unavailable. Choose another: ") : new UiText("未完成：", "Incomplete: ")) + UiText.Error(ex);
+            if (ex is System.Net.Http.HttpRequestException or System.Net.Http.HttpIOException)
+            {
+                Log(UiText.Error(ex));
+                message = new UiText("恢复页通信中断。保持供电，检查 LAN1 和网卡设置。",
+                    "Lost contact with recovery. Keep power connected. Check LAN1 and the adapter settings.");
+            }
+            else message = (checkingFolder ? new UiText("目录不可用，请重新选择：", "Folder unavailable. Choose another: ") : new UiText("未完成：", "Incomplete: ")) + UiText.Error(ex);
         }
         finally
         {
+            progressGeneration++;
+            if (outcome == Outcome.Running) outcome = Outcome.Stopped;
             firmware = null;
             active = null;
             current = null;

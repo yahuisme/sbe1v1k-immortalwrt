@@ -167,7 +167,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261227-r3" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261227-r4" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -389,7 +389,7 @@
             StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M26,48 L42,64 71,33"/>
      </Grid>
      <TextBlock x:Name="CompleteTitle" Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive">刷机完成</TextBlock>
-     <TextBlock Style="{StaticResource Note}" FontSize="16"><Run x:Name="CompleteHint">固件写入完成，勿断电、拔线。</Run><LineBreak/><Run x:Name="RebootHint">看到自动重启后再点「完成」。</Run></TextBlock>
+     <TextBlock Style="{StaticResource Note}" FontSize="16"><Run x:Name="CompleteHint">固件写入完成，勿断电、拔线。</Run><LineBreak/><Run x:Name="RebootHint">助手无法检测重启。看到设备自动重启后再点「完成」。</Run></TextBlock>
      <Expander x:Name="LoginDetails" IsExpanded="False" Margin="0,16,0,0" HorizontalAlignment="Center">
       <Expander.Header>
        <TextBlock x:Name="LoginTitle" Foreground="{StaticResource Muted}">首次登录</TextBlock>
@@ -409,9 +409,13 @@
   </DockPanel>
   <Border Grid.Row="1" Grid.Column="1" Background="{StaticResource Soft}" Padding="20,10">
    <Expander x:Name="Records" IsExpanded="False" Header="运行记录" FontSize="13" Foreground="{StaticResource Muted}">
-    <TextBox x:Name="LogBox" Height="96" Margin="0,8,0,0" AutomationProperties.Name="运行记录"
-             VerticalScrollBarVisibility="Auto" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
-             TextWrapping="Wrap" VerticalContentAlignment="Top" Foreground="#38383D"/>
+    <StackPanel>
+     <TextBox x:Name="LogBox" Height="96" Margin="0,8,0,0" AutomationProperties.Name="运行记录"
+              VerticalScrollBarVisibility="Auto" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+              TextWrapping="Wrap" VerticalContentAlignment="Top" Foreground="#38383D"/>
+     <Button x:Name="CopyDiagnostics" Click="CopySummary" Style="{StaticResource Plain}" HorizontalAlignment="Right"
+             MinHeight="30" Padding="8,3" FontSize="13" AutomationProperties.LiveSetting="Polite">复制诊断摘要</Button>
+    </StackPanel>
    </Expander>
   </Border>
  </Grid>

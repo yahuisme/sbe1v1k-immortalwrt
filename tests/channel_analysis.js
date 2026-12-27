@@ -1,4 +1,4 @@
-// Run with node and jsdom against the patched LuCI channel_analysis.js.
+// Run with node and jsdom against patched channel_analysis.js and network.js.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -15,10 +15,12 @@ function E(tag, attrs = {}, children = []) {
 }
 const freqs = [{ band: 2, channel: 1 }, { band: 5, channel: 36 }, { band: 6, channel: 37 }];
 async function page(configs, frequencies = freqs, board = {}) {
-    const devices = configs.map((cfg, i) => ({ getName: () => `radio${i}`, get: k => cfg[k], getScanList: cfg.scan }));
+    const network = fs.readFileSync(process.argv[3], 'utf8');
+    const device = network.slice(network.indexOf('WifiDevice = baseclass.extend(')).split('\n});')[0] + '\n});';
+    const { getRadioBand } = Function('baseclass', '_state', `let WifiDevice; ${device} return WifiDevice;`)({extend: v => v}, board);
+    const devices = configs.map((cfg, i) => ({ getName: () => `radio${i}`, get: k => cfg[k], getRadioBand, getScanList: cfg.scan }));
     const env = {
         view: { extend: v => v }, rpc: { declare: ({ method }) => async name => {
-            if (method === 'getBoardJSON') return board;
             if (method === 'info') return { bssid: '00:11:22:33:44:55', channel: 36, center_chan1: 36 };
             return frequencies;
         } },

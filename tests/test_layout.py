@@ -209,13 +209,16 @@ echo 'Upgrade completed'
                 (folder / 'start').write_text(f'{start}\n')
                 (folder / 'size').write_text(f'{size}\n')
 
-            def check(expected=None, marker='SBE1V1K_LAYOUTS=mainline,large', kernel=FIT, rootfs=ROOTFS):
+            def check(expected=None, marker='SBE1V1K_LAYOUTS=mainline,large', kernel=FIT, rootfs=ROOTFS, raw=False):
                 control = root / 'sysupgrade-askey_sbe1v1k/CONTROL'
                 control.parent.mkdir(exist_ok=True)
                 control.write_text('BOARD=askey_sbe1v1k\n' + (marker + '\n' if marker is not None else ''))
                 (control.parent / 'kernel').write_bytes(kernel)
                 (control.parent / 'root').write_bytes(rootfs)
                 subprocess.run(['tar', '--sort=name', '-cf', 'image.tar', control.parent.name], cwd=root, check=True)
+                if raw:
+                    (root / 'image.tar').write_bytes(kernel + bytes(4096) + rootfs + b'askey,sbe1v1k')
+
                 def invoke(action, fault='', mode='', backup='config'):
                     return subprocess.run([*shell, script, action], cwd=root, capture_output=True, text=True,
                                           env=dict(os.environ, fault=fault, mode=mode, UPGRADE_BACKUP=backup))
@@ -295,6 +298,7 @@ echo 'Upgrade completed'
             for i, invalid in enumerate(INVALID):
                 with self.subTest(invalid=i):
                     check(kernel=invalid.get('kernel', FIT), rootfs=invalid.get('root', ROOTFS))
+            check(raw=True)
             check((25, 27, 29), marker=None)
             check((25, 27, 29), marker='SBE1V1K_LAYOUT=mainline')
             check(marker='')
@@ -315,6 +319,7 @@ echo 'Upgrade completed'
             part(25, 'stock_hlos', 81954, 14336)
             for n in (25, 26, 40, 42):
                 (root / f'p{n}').write_bytes(b'untouched')
+            check(raw=True)
             check((28, 27, 29))
             check((28, 27, 29), marker=None, kernel=FIT + bytes(7 << 20))
             check((28, 27, 29), marker='SBE1V1K_LAYOUT=mainline')

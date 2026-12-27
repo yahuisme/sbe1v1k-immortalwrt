@@ -360,7 +360,7 @@ try
         var device = new FullDevice(images, truncate);
         using var client = new HttpClient(device) { BaseAddress = new Uri(Recovery.Home) };
         string folder = sandbox.CreateSubdirectory(Guid.NewGuid().ToString()).FullName;
-        var progress = new List<(int, int)>();
+        var progress = new List<(long, long)>();
         try
         {
             var saved = await Recovery.SavePartitions(client, folder, _ => { }, CancellationToken.None,
@@ -378,8 +378,11 @@ try
         {
             Check(Directory.GetDirectories(folder).Single().EndsWith(".partial"), "short final partition not published");
         }
-        Check(device.Calls == images.Length && progress.SequenceEqual(Enumerable.Range(1,
-            images.Length - (truncate ? 1 : 0)).Select(n => (n, images.Length))), "full backup GETs and progress");
+        long totalBytes = images.Sum(item => item.Size);
+        Check(device.Calls == images.Length && progress[0] == (512, totalBytes) &&
+            progress.All(p => p.Item2 == totalBytes && p.Item1 <= totalBytes) &&
+            progress.Zip(progress.Skip(1)).All(pair => pair.First.Item1 < pair.Second.Item1) &&
+            (progress[^1].Item1 == totalBytes) == !truncate, "full backup GETs and byte progress");
     }
     foreach (string variant in new[] { "tail", "gap", "compact" })
     {
@@ -454,7 +457,7 @@ try
         var device = new FakeDevice(about, json, routes, names, fault);
         using var client = new HttpClient(device) { BaseAddress = new Uri(Recovery.Home) };
         using var stop = new CancellationTokenSource();
-        var progress = new List<(int, int)>();
+        var progress = new List<(long, long)>();
         try
         {
             bool ready = false;
@@ -465,7 +468,11 @@ try
             }, () => ready = true, (completed, total) => progress.Add((completed, total)), stop.Token);
             string saved = backup.Folder;
             Check(ready && stop.IsCancellationRequested && Directory.Exists(saved), "cancellation after publish keeps success");
-            Check(progress.SequenceEqual(Enumerable.Range(1, 29).Select(i => (i, 29))), "progress after each saved partition");
+            long totalBytes = backup.Manifest.Where(row => row.FileName.EndsWith(".img")).Sum(row => row.Size);
+            Check(progress[0] == (131072, totalBytes) && progress[^1] == (totalBytes, totalBytes) &&
+                progress.All(p => p.Item2 == totalBytes) &&
+                progress.Zip(progress.Skip(1)).All(pair => pair.First.Item1 < pair.Second.Item1),
+                "progress inside first partition through final flush");
             Check(fault == "" && device.Calls == routes.Length && !saved.EndsWith(".partial"), "only expected GETs and atomic publish");
             var sums = File.ReadAllLines(Path.Combine(saved, "SHA256SUMS"));
             Check(sums.Length == 31 && Directory.GetFiles(saved, "*.img").Length == 29, "29 images plus two inventories");
@@ -494,22 +501,38 @@ try
                 {
                     var bytes = InstallChecks.Archive();
                     await Recovery.Install(client, backup, new Images.Package(bytes, Images.Inspect(bytes)),
-                        Recovery.Plan.Mainline, _ => { }, CancellationToken.None);
+                        Recovery.Plan.Mainline, (_, _, _) => { }, CancellationToken.None);
                     throw new Exception("accepted changed backup: " + file);
                 }
                 catch (Exception ex) when (ex is InvalidDataException or FileNotFoundException)
                 {
-                    Check(device.Calls == routes.Length && ex.Message.Contains(file), "changed backup blocked install: " + file);
+                    Check(device.Calls == routes.Length && ex.Message.Contains(file) &&
+                        (ex is FileNotFoundException || UiText.Error(ex).En.Contains("SHA-256")),
+                        "changed backup blocked install: " + file);
                 }
                 File.WriteAllBytes(path, data);
             }
+            // A matching, edited SHA256SUMS cannot authorize a same-length replacement.
+            string imagePath = Path.Combine(saved, names[0]);
+            string sumsPath = Path.Combine(saved, "SHA256SUMS");
+            byte[] imageBytes = File.ReadAllBytes(imagePath);
+            imageBytes[0] ^= 1;
+            File.WriteAllBytes(imagePath, imageBytes);
+            string forged = Convert.ToHexString(SHA256.HashData(imageBytes)).ToLowerInvariant();
+            File.WriteAllLines(sumsPath, sums.Select(line => line.EndsWith("  " + names[0]) ? $"{forged}  {names[0]}" : line));
+            try { await backup.VerifyAsync(); throw new Exception("trusted an edited checksum file"); }
+            catch (InvalidDataException ex) { Check(ex.Message.Contains(names[0]), "verify images against the in-memory manifest"); }
+            imageBytes[0] ^= 1;
+            File.WriteAllBytes(imagePath, imageBytes);
+            File.WriteAllLines(sumsPath, sums);
             await backup.VerifyAsync();
         }
         catch (InvalidDataException) when (fault != "" && fault != "cancel") { }
         catch (OperationCanceledException) when (fault == "cancel" && stop.IsCancellationRequested) { }
         if (fault != "")
             // Cancellation is requested at the start of the second partition, after the first flush.
-            Check(progress.Count == (fault == "cancel" ? 1 : 0) && device.Calls == 3 &&
+            Check((fault is "cancel" or "short" ? progress.Count > 0 && progress.All(p => p.Item1 <= 4194304 && p.Item1 < p.Item2)
+                    : progress.Count == 0) && device.Calls == 3 &&
                   Directory.GetDirectories(folder).Single().EndsWith(".partial"),
                 "failed backup not published: " + fault);
     }

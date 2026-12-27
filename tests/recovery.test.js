@@ -422,6 +422,9 @@ async function checkSafety() {
   await refuse('missing API', partitions(), image(), {sbe_api: undefined});
   await refuse('stale API', partitions(), image(), {sbe_api: 3});
   const valid = Buffer.from(await image().arrayBuffer());
+  const raw = Buffer.concat([fit(), Buffer.alloc(4096), squashfs()]);
+  const metadata = Buffer.concat([Buffer.alloc(8), Buffer.from('{"supported_devices":["askey,sbe1v1k"]}')]);
+  await refuse('same board, raw FIT + SquashFS', partitions(), new Blob([fwtool(raw, 1, metadata)]));
   const signed = fwtool(valid, 0, Buffer.from('signature'));
   const p = await page();
   await p.select(new Blob([signed]));
@@ -1007,6 +1010,7 @@ async function main() {
   hang.timers[500]();
   await flush();
   assert.match(hang.visible('status-message').textContent, /固件写入完成/);
+  assert.equal(hang.get('state').textContent, '等待重启');
   assert.equal(hang.posts.length, 2);
 
   for (const upload of [false, true]) {

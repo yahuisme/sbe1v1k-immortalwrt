@@ -61,9 +61,10 @@ public partial class Wizard
         Register(Write, "Full Install");
         Register(ShowBackup, "Open Backup Folder");
         Register(Stop, "Stop");
+        Register(CopyDiagnostics, "Copy Diagnostic Summary");
         Register(CompleteTitle, "Complete");
         Register(CompleteHint, "Firmware written. Keep power and Ethernet connected.");
-        Register(RebootHint, "Click Finish after you see the automatic reboot.");
+        Register(RebootHint, "The assistant cannot detect a reboot. Click Finish only after you see the router reboot automatically.");
         Register(LoginTitle, "First login");
         Register(RestoreTip, "After exit, manually set IP and DNS to automatic.");
         Register(LoginTip, "See the firmware release notes for the address and login details.");

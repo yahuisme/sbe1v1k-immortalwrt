@@ -122,7 +122,9 @@ internal static partial class Recovery
         if (response.StatusCode == HttpStatusCode.NotFound) throw new Incompatible(new UiText($"恢复页缺少 {path}。", $"Missing recovery endpoint: {path}."));
         if ((path == "/" || install) && GatewayError(response.StatusCode))
             response.EnsureSuccessStatusCode();
-        if (response.StatusCode != HttpStatusCode.OK) throw new InvalidDataException($"{path} HTTP {(int)response.StatusCode}");
+        if (response.StatusCode != HttpStatusCode.OK)
+            throw new UiText($"恢复页请求失败：{path} HTTP {(int)response.StatusCode}。",
+                $"Recovery request failed: {path} HTTP {(int)response.StatusCode}.").Invalid();
         return await response.Content.ReadAsStringAsync(token);
     }
 
@@ -145,14 +147,14 @@ internal static partial class Recovery
     }
 
     public static async Task<Backup> Save(Link link, string folder, Action<UiText> log, Action pageReady,
-        Action<int, int> progress, CancellationToken token, bool full = false)
+        Action<long, long> progress, CancellationToken token, bool full = false)
     {
         using var client = Client(link);
         return await Save(client, folder, log, pageReady, progress, token, full);
     }
 
     internal static async Task<Backup> Save(HttpClient client, string folder, Action<UiText> log, Action pageReady,
-        Action<int, int> progress, CancellationToken token, bool full = false)
+        Action<long, long> progress, CancellationToken token, bool full = false)
     {
         log(new UiText("正在识别 ", "Checking ") + Home);
         await WaitPage(client, token);
@@ -227,14 +229,14 @@ internal static partial class Recovery
                 using var input = File.OpenRead(path);
                 if (input.Length != size || Convert.ToHexString(await SHA256.HashDataAsync(input, token))
                     .ToLowerInvariant() != digest)
-                    throw new UiText("备份长度或摘要不符：" + name,
-                        $"Backup length or checksum mismatch: {name}").Invalid();
+                    throw new UiText("备份长度或 SHA-256 不符，请勿刷写：" + name,
+                        $"Backup size or SHA-256 mismatch. Do not flash: {name}").Invalid();
             }
         }
     }
 
     internal static async Task<Backup> SaveCritical(HttpClient client, string folder, Action<UiText> log,
-        CancellationToken token, Action<int, int>? progress = null, bool full = false)
+        CancellationToken token, Action<long, long>? progress = null, bool full = false)
     {
         static T Validate<T>(UiText endpoint, string data, Func<string, T> parse)
         {
@@ -255,8 +257,26 @@ internal static partial class Recovery
             (about, json, device, layout.CanMainline));
     }
 
+    // One counter per transfer, across partition boundaries. Report the first chunk
+    // promptly and the final count only after the caller has finished the stream.
+    sealed class ByteProgress(long total, Action<long, long>? report)
+    {
+        long bytes, next;
+
+        public void Add(int count)
+        {
+            bytes += count;
+            long now = Environment.TickCount64;
+            if (bytes == total || now < next) return;
+            next = now + 200;
+            report?.Invoke(bytes, total);
+        }
+
+        public void Finish() => report?.Invoke(bytes, total);
+    }
+
     internal static async Task<Backup> SavePartitions(HttpClient client, string folder, Action<UiText> log,
-        CancellationToken token, Action<int, int>? progress, bool full, IReadOnlyList<BackupImage> images,
+        CancellationToken token, Action<long, long>? progress, bool full, IReadOnlyList<BackupImage> images,
         (string About, string Json, Device Device, bool CanMainline) inventory)
     {
         token.ThrowIfCancellationRequested();
@@ -277,6 +297,7 @@ internal static partial class Recovery
         await SaveText("partitions.json", inventory.Json);
 
         // YYH serves a single backup stream at a time. Close it before the next GET.
+        var transferred = new ByteProgress(total, progress);
         var buffer = new byte[131072];
         int index = 0;
         foreach (var item in images)
@@ -286,11 +307,11 @@ internal static partial class Recovery
             token.ThrowIfCancellationRequested();
             using var file = new FileStream(Path.Combine(temp, item.FileName), FileMode.CreateNew,
                 FileAccess.Write, FileShare.None, buffer.Length, true);
-            string digest = await Download(client, file, item, buffer, token);
+            string digest = await Download(client, file, item, buffer, token, progress: transferred);
             file.Flush(flushToDisk: true);
             sums.Add((item.FileName, item.Size, digest));
-            progress?.Invoke(index, images.Count);
         }
+        transferred.Finish();
 
         log(new UiText("正在回读分区和清单，核对 SHA-256…", "Reading back partitions and manifest to verify SHA-256…"));
         await SaveText("SHA256SUMS", string.Concat(sums.Select(row => $"{row.Digest}  {row.FileName}{Environment.NewLine}")));
@@ -302,7 +323,7 @@ internal static partial class Recovery
     }
 
     static async Task<string> Download(HttpClient client, Stream file, BackupImage item, byte[] buffer, CancellationToken token,
-        bool install = false)
+        bool install = false, ByteProgress? progress = null)
     {
         using var response = await client.GetAsync(item.Route, HttpCompletionOption.ResponseHeadersRead, token);
         if (install && GatewayError(response.StatusCode)) response.EnsureSuccessStatusCode();
@@ -327,6 +348,7 @@ internal static partial class Recovery
                 "Download exceeds the size listed in the manifest.").Invalid();
             hash.AppendData(buffer, 0, n);
             await file.WriteAsync(buffer.AsMemory(0, n), token);
+            progress?.Add(n);
         }
         if (received != item.Size) throw new UiText("备份下载不完整：" + item.FileName,
             $"Incomplete backup download: {item.FileName}").Invalid();

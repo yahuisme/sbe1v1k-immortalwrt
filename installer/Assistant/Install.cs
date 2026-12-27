@@ -62,7 +62,36 @@ internal static partial class Recovery
         }
     }
 
-    public static async Task Install(Link link, Backup saved, Images.Package package, Plan plan, Action<Phase> report)
+    // Phase changes are synchronous safety barriers. Byte samples are display-only.
+    internal delegate void InstallReport(Phase phase, long bytes = 0, long total = 0);
+
+    // Keep the checked snapshot and fixed Content-Length. Never reopen the file,
+    // buffer another copy or infer a device acknowledgement from a socket write.
+    sealed class FirmwareContent(byte[] image, ByteProgress progress) : HttpContent
+    {
+        protected override bool TryComputeLength(out long length)
+        {
+            length = image.Length;
+            return true;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token)
+        {
+            for (int offset = 0; offset < image.Length; )
+            {
+                int size = Math.Min(131072, image.Length - offset);
+                await stream.WriteAsync(image.AsMemory(offset, size), token);
+                offset += size;
+                progress.Add(size);
+            }
+            progress.Finish();
+        }
+    }
+
+    public static async Task Install(Link link, Backup saved, Images.Package package, Plan plan, InstallReport report)
     {
         using var client = Client(link);
         client.Timeout = TimeSpan.FromMinutes(5);
@@ -73,7 +102,7 @@ internal static partial class Recovery
     // One session, no parallel readers or write retries. Only the exact status of
     // the previous POST can arm its successor. Never infer refusal from a lost reply.
     internal static async Task Install(HttpClient client, Backup saved, Images.Package package, Plan plan,
-        Action<Phase> report, CancellationToken token)
+        InstallReport report, CancellationToken token)
     {
         var source = saved.Device;
         byte[] image = package.Bytes;
@@ -216,7 +245,8 @@ internal static partial class Recovery
         await Post("/action/prepare/firmware" + (keep ? suffix : migration),
             new StringContent(image.Length.ToString(CultureInfo.InvariantCulture), Encoding.ASCII));
         await Expect(4);
-        var upload = new ByteArrayContent(image);
+        var upload = new FirmwareContent(image, new ByteProgress(image.Length,
+            (n, total) => report(keep ? Phase.UploadAndWrite : Phase.Upload, n, total)));
         upload.Headers.ContentType = new("application/octet-stream");
         // A full install stages the upload in RAM. System-only can erase on receipt.
         report(keep ? Phase.UploadAndWrite : Phase.Upload);

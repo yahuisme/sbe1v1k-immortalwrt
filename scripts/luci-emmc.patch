@@ -1,0 +1,112 @@
+--- a/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/25_storage.js
++++ b/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/25_storage.js
+@@ -12,6 +12,35 @@
+ 	method: 'getMountPoints',
+ 	expect: { result: [] }
+ });
++
++const callEmmcInfo = rpc.declare({ object: 'luci', method: 'getEmmcInfo' });
++
++function emmcRows(table, info) {
++	const unknown = _('Unknown');
++	const vendors = { 0x11: 'Kioxia', 0x13: 'Micron', 0x15: 'Samsung', 0x90: 'SK hynix' };
++	const vendor = vendors[Number(info.manfid)];
++	const size = Number(info.size);
++	const capacity = Number.isSafeInteger(size) && size > 0 ? (size * 512 / 1e9).toFixed(2) + ' GB' : null;
++	const model = [vendor, info.name].filter(Boolean).join(' ');
++	const wear = value => {
++		const n = Number(value);
++		if (n === 11)
++			return '>100%';
++		return Number.isInteger(n) && n >= 1 && n <= 10 ? `${(n-1)*10}–${n*10}%` : unknown;
++	};
++	const [a, b = unknown] = (info.life || '').split(/\s+/).map(wear);
++	const eol = [unknown, _('Normal'), _('Warning'), _('Critical')][Number(info.eol)];
++	const rows = [
++		['eMMC', [model, capacity].filter(Boolean).join(' · ') || unknown],
++		[_('Estimated wear'), a === b ? a : `A ${a} · B ${b}`],
++		[_('Pre-EOL status'), eol || unknown]
++	];
++	for (const [name, value] of rows)
++		table.appendChild(E('tr', { 'class': 'tr' }, [
++			E('td', { 'class': 'td left' }, [ name ]),
++			E('td', { 'class': 'td left' }, [ value ])
++		]));
++}
+ 
+ var MountSkipList = [
+ 	"/rom",
+@@ -38,9 +67,12 @@
+ 	title: _('Storage'),
+ 
+ 	load: function() {
++		if (!this.emmc)
++			this.emmc = L.resolveDefault(callEmmcInfo(), {});
+ 		return Promise.all([
+ 			L.resolveDefault(callSystemInfo(), {}),
+-			L.resolveDefault(callMountPoints(), {}),
++			L.resolveDefault(callMountPoints(), []),
++			this.emmc,
+ 		]);
+ 	},
+ 
+@@ -82,6 +114,7 @@
+ 			]));
+ 		});
+ 
++		emmcRows(table, data[2]);
+ 		return table;
+ 	}
+ });
+--- a/modules/luci-base/root/usr/share/rpcd/ucode/luci
++++ b/modules/luci-base/root/usr/share/rpcd/ucode/luci
+@@ -540,6 +540,23 @@
+ 		}
+ 	},
+ 
++	getEmmcInfo: {
++		call: function() {
++			const block = '/sys/class/block/mmcblk0/';
++			const dev = block + 'device/';
++			if (trim(readfile(dev + 'type') ?? '') != 'MMC')
++				return {};
++
++			return {
++				name: trim(readfile(dev + 'name') ?? ''),
++				manfid: trim(readfile(dev + 'manfid') ?? ''),
++				size: trim(readfile(block + 'size') ?? ''),
++				life: trim(readfile(dev + 'life_time') ?? ''),
++				eol: trim(readfile(dev + 'pre_eol_info') ?? '')
++			};
++		}
++	},
++
+ 	getMountPoints: {
+ 		call: function() {
+ 			const fd = open('/proc/mounts', 'r');
+--- a/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
++++ b/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
+@@ -23,7 +23,7 @@
+ 		"description": "Grant access to Storage and Mount status display",
+ 		"read": {
+ 			"ubus": {
+-				"luci": [ "getMountPoints" ],
++				"luci": [ "getMountPoints", "getEmmcInfo" ],
+ 				"system": [ "info" ]
+ 			}
+ 		}
+--- a/modules/luci-base/po/zh_Hans/base.po
++++ b/modules/luci-base/po/zh_Hans/base.po
+@@ -3776,6 +3776,12 @@
+ #: modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/25_storage.js:59
+ msgid "Disk space"
+ msgstr "磁盘空间"
++
++msgid "Estimated wear"
++msgstr "预计寿命损耗"
++
++msgid "Pre-EOL status"
++msgstr "寿命预警"
+ 
+ #: modules/luci-base/htdocs/luci-static/resources/form.js:651
+ #: modules/luci-base/htdocs/luci-static/resources/form.js:3641

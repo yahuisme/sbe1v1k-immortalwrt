@@ -267,13 +267,20 @@ public partial class Wizard
         BeginSession(false);
         Prompt(Tftp.Cue.Ready);
         PageReady(false);
-        BackupProgress(1, 29);
+        BackupProgress(3L << 30, 7L << 30);
+        await System.Windows.Threading.Dispatcher.Yield();
         LayoutPage();
-        if (Activity.IsIndeterminate || Activity.Value != 1 || Activity.Maximum != 29)
-            throw new InvalidOperationException("Missing partition progress");
-        BackupProgress(29, 29);
+        if (Activity.IsIndeterminate || Activity.Value != (3L << 30) || Activity.Maximum != (7L << 30) ||
+            !ProgressLabel.Text.Contains("3072") || Status.Text != "松开 Reset")
+            throw new InvalidOperationException("Missing backup byte progress or release cue");
+        SetLanguage(true);
+        if (!ProgressLabel.Text.Contains("MiB") || Status.Text != "Release Reset")
+            throw new InvalidOperationException("Lost transfer state on language change");
+        SetLanguage(false);
+        BackupProgress(7L << 30, 7L << 30);
+        await System.Windows.Threading.Dispatcher.Yield();
         CheckSteps(3);
-        if (!Activity.IsIndeterminate || InstallOptions.Visibility != Visibility.Collapsed ||
+        if (!Activity.IsIndeterminate || !ProgressLabel.Text.Contains("SHA-256") || InstallOptions.Visibility != Visibility.Collapsed ||
             ShowBackup.Visibility != Visibility.Collapsed || backup != null)
             throw new InvalidOperationException("Unverified backup");
         var sample = new Images.Package([1], new(Images.Mark.Unspecified, 512, 96, 4608));
@@ -404,6 +411,33 @@ public partial class Wizard
         if (InstallOptions.Visibility != Visibility.Collapsed || !Cue.Text.Contains("CRC") ||
             !LogBox.Text.Contains("原厂布局") || !LogBox.Text.Contains(Cue.Text))
             throw new InvalidOperationException("Missing read-only reason in the log");
+        ListAdapters([valid]);
+        Adapters.SelectedItem = valid;
+        NetworkResult(null);
+        Records.IsExpanded = true;
+        Log(@"C:\private\secret.key 172.16.252.252 001122334455 key=secret");
+        copyText = text => copied = text;
+        try
+        {
+            SetLanguage(true);
+            LayoutPage();
+            CopyDiagnostics.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            if (!Equals(CopyDiagnostics.Content, "Copied") || CopyDiagnostics.ActualWidth <= 0 ||
+                CopyDiagnostics.ActualWidth > Records.ActualWidth || !LogBox.Text.Contains("secret.key") ||
+                copied != $"SBE1V1K {ToolVersion.Text} | stage=Backup | result=Blocked | preflight=checked | source=factory | block=env_crc | reboot=unobserved" ||
+                InstallOptions.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Unsafe or missing diagnostic summary");
+            SetLanguage(false);
+            Verified(saved with { Device = new("mainline", false, false, Block: "key=secret") }, false);
+            CopyDiagnostics.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            if (copied == null || !copied.Contains("block=unknown") || copied.Contains("secret"))
+                throw new InvalidOperationException("Copied an unrecognized device field");
+            copyText = _ => throw new System.Runtime.InteropServices.ExternalException();
+            CopyDiagnostics.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            if (!Equals(CopyDiagnostics.Content, "复制失败，请重试") || !Records.IsExpanded)
+                throw new InvalidOperationException("Missing inline clipboard error");
+        }
+        finally { copyText = Clipboard.SetText; }
         BeginSession(false);
         Verified(saved, false);
         CheckSteps(4, true);
@@ -473,8 +507,27 @@ public partial class Wizard
                         Recovery.Phase.Confirm or Recovery.Phase.AwaitWrite) ||
                     writeRequestConfirmed != (phase == Recovery.Phase.AwaitWrite))
                     throw new InvalidOperationException("Unsafe install progress");
-                if (phase is Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite && Status.Text != "正在上传固件")
-                    throw new InvalidOperationException("Premature write acknowledgement");
+                if (phase is Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite)
+                {
+                    ReportInstall(phase, 1048576, 4194304);
+                    await System.Windows.Threading.Dispatcher.Yield();
+                    if (Activity.IsIndeterminate || Activity.Value != 1048576 || Activity.Maximum != 4194304 ||
+                        Status.Text != "正在上传固件" || writeRequestConfirmed || attempted != (route == system))
+                        throw new InvalidOperationException("Premature write acknowledgement");
+                    ReportInstall(phase, 4194304, 4194304);
+                    await System.Windows.Threading.Dispatcher.Yield();
+                    Write.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    if (!Activity.IsIndeterminate || !ProgressLabel.Text.Contains("等待设备") || writeRequestConfirmed ||
+                        RequestStop() || !installing || attempted != (route == system))
+                        throw new InvalidOperationException("Upload completion unlocked installation");
+                    ReportInstall(phase, 4194304, 4194304); // delayed UI work must not replace the next phase
+                }
+                else
+                {
+                    await System.Windows.Threading.Dispatcher.Yield();
+                    if (ProgressLabel.Text != "" || !Activity.IsIndeterminate)
+                        throw new InvalidOperationException("Stale upload progress");
+                }
                 if (phase == Recovery.Phase.AwaitWrite && Status.Text != "正在确认写入结果")
                     throw new InvalidOperationException("Missing write verification");
                 if (phase == last) break;
@@ -483,7 +536,8 @@ public partial class Wizard
             result.SetException(refused ? new Recovery.Refused() : new TimeoutException("offline"));
             await pendingWrite;
             CheckSteps(4);
-            if (attempted != unknown || writeRequestConfirmed != (!refused && last == Recovery.Phase.AwaitWrite) ||
+            if (ProgressLabel.Text != "" || Activity.Visibility != Visibility.Collapsed ||
+                Summary().Contains("result=Unconfirmed") != unknown || attempted != unknown || writeRequestConfirmed != (!refused && last == Recovery.Phase.AwaitWrite) ||
                 Cue.Text.Contains("退出核对版本") != writeRequestConfirmed ||
                 Cue.Text.Contains("未确认最终写入请求") != (unknown && !writeRequestConfirmed) ||
                 !Equals(Stop.Content, unknown ? "退出说明" : "退出助手"))
@@ -522,7 +576,8 @@ public partial class Wizard
         });
         LayoutPage();
         CheckSteps(5);
-        if (!completed || installing || firmware != null || !attempted || !writeRequestConfirmed || automatic.IsCompleted ||
+        if (!RebootHint.Text.Contains("无法检测") || !Summary().Contains("reboot=unobserved") ||
+            !Summary().Contains("result=Written") || !completed || installing || firmware != null || !attempted || !writeRequestConfirmed || automatic.IsCompleted ||
             Session.Visibility != Visibility.Collapsed || Notice.Visibility != Visibility.Collapsed ||
             LoginDetails.IsExpanded || !FinishInstall.IsEnabled || FinishInstall.Visibility != Visibility.Visible ||
             !Equals(FinishInstall.Content, "完成"))
@@ -537,6 +592,12 @@ public partial class Wizard
             FinishInstall.ActualWidth <= 0 || Success.ActualWidth > Viewport.ActualWidth)
             throw new InvalidOperationException("Invalid expanded login layout");
         LoginDetails.IsExpanded = false;
+        SetLanguage(true);
+        LayoutPage();
+        if (!RebootHint.Text.Contains("cannot detect") || FinishInstall.ActualWidth <= 0 ||
+            FinishInstall.ActualWidth > Success.ActualWidth || !completed || !attempted)
+            throw new InvalidOperationException("Missing English reboot boundary");
+        SetLanguage(false);
         done = null;
         ChooseDestination();
         CheckSteps(2);

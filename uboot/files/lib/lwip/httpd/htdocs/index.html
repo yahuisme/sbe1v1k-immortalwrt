@@ -488,7 +488,7 @@ button{touch-action:manipulation}
           </div>
         </section>
       </section>
-      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261227-r3</footer>
+      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261227-r4</footer>
     </div>
   </main>
 </div>
@@ -1256,7 +1256,7 @@ function finishWrite(){
   var title=updateMode?["Web U-Boot 更新完成","Web U-Boot Update Complete"]:["固件写入完成","Firmware Flash Complete"];
   show("view-title",title);
   show("view-copy",combine(["设备自动重启后，","After automatic reboot, "],afterReboot()));
-  setState(["已完成","Complete"],"success",combine(title,["，等待自动重启。勿断电或手动重启。",". Wait for automatic reboot. Do not power off or reboot manually."]));
+  setState(["等待重启","Awaiting reboot"],"success",combine(title,["，等待自动重启。勿断电或手动重启。",". Wait for automatic reboot. Do not power off or reboot manually."]));
 }
 
 // After a failed or interrupted write, keep this page locked against resubmission.

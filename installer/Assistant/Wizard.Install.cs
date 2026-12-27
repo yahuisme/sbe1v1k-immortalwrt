@@ -92,8 +92,17 @@ public partial class Wizard
         Caption(Impact, impact);
     }
 
-    void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>
+    void ReportInstall(Recovery.Phase phase, long bytes = 0, long total = 0)
     {
+        if (total != 0) TransferProgress(bytes, total, upload: true);
+        else Dispatcher.Invoke(() => InstallStage(phase));
+    }
+
+    void InstallStage(Recovery.Phase phase)
+    {
+        installPhase = phase;
+        Activity.IsIndeterminate = true;
+        Caption(ProgressLabel, "");
         attempted |= phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition;
         writeRequestConfirmed |= phase == Recovery.Phase.AwaitWrite;
         UiText text = phase switch
@@ -108,7 +117,7 @@ public partial class Wizard
         };
         Present(Press, text, new UiText("勿断电、拔线、重启或退出助手。", "Do not disconnect power or Ethernet, reboot or exit."));
         Log(text);
-    });
+    }
 
     async void InstallNow(object sender, RoutedEventArgs e)
     {
@@ -136,6 +145,7 @@ public partial class Wizard
         var previousCue = captions[Cue];
         bool retryUnlock = false;
         installing = true;
+        outcome = Outcome.Running;
         Notify("");
         Records.IsExpanded = false;
         InstallOptions.Visibility = ShowBackup.Visibility = Visibility.Collapsed;
@@ -150,6 +160,7 @@ public partial class Wizard
         {
             // No POST was sent. Keep the verified bytes and let the operator retry or switch away.
             retryUnlock = true;
+            outcome = Outcome.Locked;
             InstallOptions.Visibility = ShowBackup.Visibility = Visibility.Visible;
             Present(Check, previousStatus, previousCue);
             Notify(ex.Text);
@@ -161,6 +172,8 @@ public partial class Wizard
             bool refused = ex is Recovery.Refused;
             writeFailed = ex is Recovery.WriteFailed;
             if (refused) attempted = writeRequestConfirmed = false;
+            outcome = writeFailed ? Outcome.WriteFailed : refused ? Outcome.Refused :
+                attempted ? Outcome.Unconfirmed : ex is OperationCanceledException or TimeoutException ? Outcome.Timeout : Outcome.Failed;
             if (writeFailed)
                 Present("M48,25 V54 M48,68 V70", new UiText("设备报告写入失败", "Device reports a write failure"),
                     new UiText("保持供电和连接，勿改网、重启或重复提交。\n保留窗口、备份和运行记录，联系维护者。", "Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.\nKeep this window, your backup and the activity log. Contact the maintainer."));
@@ -181,10 +194,13 @@ public partial class Wizard
         {
             if (!retryUnlock) firmware = null;
             installing = false;
+            progressGeneration++;
+            Caption(ProgressLabel, "");
             Activity.Visibility = Visibility.Collapsed;
         }
         // Recovery.Install returns only after the final write length and reboot flag match.
         completed = true;
+        outcome = Outcome.Written;
         Records.IsExpanded = false;
         Navigate(Success);
         Log(new UiText("固件写入完成。等待设备自动重启，登录后核对系统版本。", "Firmware written. Wait for an automatic reboot, then sign in and verify the system version."));

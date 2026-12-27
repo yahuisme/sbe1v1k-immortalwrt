@@ -26,7 +26,7 @@ SBE1V1K Assistant detects firmware from the same release. You can also select a 
 - If the Assistant detects a compatible bootloader, it defaults to **Reinstall System Only**. **Full Install** also updates Web U-Boot.
 - One image supports Mainline (`mainline`, default) and Expanded (`expanded`), with 512 MiB and 1 GiB of writable system space respectively. Legacy Large (`large`) users can keep upgrading with this project’s firmware or [switch layouts](sbe1v1k-first-flash.en.md#layout) using the Assistant. Web U-Boot and the Assistant also recognize QWRT for compatible third-party firmware.
 - Software and hardware flow offloading are enabled by default. Results depend on the driver and traffic type.
-- Includes Simplified Chinese translations for LuCI and the Aurora theme.
+- Includes Simplified Chinese translations for LuCI and the Aurora theme. The Storage section on the overview page shows the eMMC model, capacity, estimated wear and pre-EOL status.
 
 ## Included apps
 
