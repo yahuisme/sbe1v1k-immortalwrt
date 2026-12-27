@@ -116,6 +116,26 @@ class BuildCache(unittest.TestCase):
                                               prefixes['cc']: cache.LIMITS['ccache'],
                                               prefixes['dl']: cache.LIMITS['dl']})
 
+    def test_parallel_download_hashes_preserve_snapshot(self):
+        from threading import Barrier
+        from scripts import dlcache
+
+        for name in ('b', 'a'):
+            (self.root / name).write_text(name)
+        pair = Barrier(2, timeout=5)
+        digest = dlcache.hashlib.file_digest
+
+        def concurrent(stream, algorithm):
+            pair.wait()
+            return digest(stream, algorithm)
+
+        with patch.object(dlcache.hashlib, 'file_digest', concurrent):
+            snapshot = dlcache.fingerprint(self.root)
+        self.assertEqual(snapshot, dlcache.fingerprint(self.root))
+        with patch.object(dlcache.hashlib, 'file_digest', side_effect=OSError('read failed')):
+            with self.assertRaisesRegex(OSError, 'read failed'):
+                dlcache.fingerprint(self.root)
+
     def test_cold_download_seed_and_oversize_warning(self):
         root = self.root / 'dlcache'
         root.mkdir()
