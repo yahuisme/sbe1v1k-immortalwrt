@@ -40,6 +40,15 @@ internal static class Images
         return File.Exists(path) ? path : null;
     }
 
+    // API 4 kernel padding and upload ceiling, in bytes. Total includes tar and fwtool.
+    internal static (int Kernel, int Root, int Total) Limits(string profile) => profile switch
+    {
+        "expanded" => (32 << 20, 512 << 20, 545 << 20),
+        "large" => (32 << 20, 1024 << 20, 1024 << 20),
+        "mainline" or "qwrt" => (7 << 20, 122 << 20, 129 << 20),
+        _ => default
+    };
+
     internal enum Mark { Unspecified, Mainline, Large, Dual, Spectrum, Qwrt }
     internal sealed record Contents(Mark Layout, int Kernel, int Root, int Total, bool HasFwtool = true)
     {
@@ -47,14 +56,13 @@ internal static class Images
         {
             bool allowed = profile switch
             {
-                "mainline" => Layout is Mark.Unspecified or Mark.Mainline or Mark.Dual or Mark.Spectrum,
+                "mainline" or "expanded" => Layout is Mark.Unspecified or Mark.Mainline or Mark.Dual or Mark.Spectrum,
                 "large" => Layout is Mark.Unspecified or Mark.Large or Mark.Dual,
                 "qwrt" => Layout is Mark.Spectrum or Mark.Qwrt,
                 _ => false
             };
-            return allowed && (profile == "large"
-                ? Kernel <= (32 << 20) && Root <= (1024 << 20) && Total <= (1024 << 20)
-                : Kernel <= (7 << 20) && Root <= (122 << 20) && Total <= (129 << 20));
+            var limits = Limits(profile);
+            return allowed && Kernel <= limits.Kernel && Root <= limits.Root && Total <= limits.Total;
         }
     }
 
@@ -180,8 +188,8 @@ internal static class Images
         // Only a complete, all-zero tar terminator can stand in for absent fwtool data.
         bool hasFwtool = !isSpectrum || bytes.Length % 512 != 0 || bytes.AsSpan(offset).ContainsAnyExcept((byte)0);
         var info = new Contents(layout, kernel.Length, root.Length, bytes.Length, hasFwtool);
-        if (!info.Accepts("mainline") && !info.Accepts("large") && !info.Accepts("qwrt")) throw new UiText("固件超过声明布局的容量。",
-            "Firmware exceeds the declared layout’s capacity.").Invalid();
+        if (!info.Accepts("mainline") && !info.Accepts("expanded") && !info.Accepts("large") && !info.Accepts("qwrt"))
+            throw new UiText("固件超过声明布局的容量。", "Firmware exceeds the declared layout’s capacity.").Invalid();
         if (hasFwtool) CheckFwtool(bytes, offset, isSpectrum);
         return info;
     }

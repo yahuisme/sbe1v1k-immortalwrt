@@ -280,11 +280,12 @@ public partial class Wizard
         imageName = new string('W', 200);
         var saved = new Recovery.Backup(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"),
             [(Images.First, BootPins.FirstSize, BootPins.FirstSha)], new("mainline", false, true));
-        foreach (bool large in new[] { false, true })
+        foreach (string profile in new[] { "mainline", "expanded", "large" })
         {
+            bool large = profile == "large";
             BeginSession(false);
             firmware = sample;
-            Verified(saved with { Device = new(large ? "large" : "mainline", true, true) }, false);
+            Verified(saved with { Device = new(profile, true, true) }, false);
             LayoutPage();
             if (Selection != Recovery.Plan.SystemOnly || KeepBoot.Visibility != Visibility.Visible ||
                 Standard.Visibility != Visibility.Visible || Expanded.Visibility != Visibility.Visible || Qwrt.Visibility != Visibility.Collapsed ||
@@ -294,18 +295,25 @@ public partial class Wizard
                 !FirmwareHint.Text.Contains(large ? "kernel" : "0:HLOS") || !CheckedFile.Text.Contains("手选"))
                 throw new InvalidOperationException("Missing target-specific upgrade warning");
             Expanded.IsChecked = true;
-            if (Selection != Recovery.Plan.Large || Impact.Text.Contains("重建") == large)
-                throw new InvalidOperationException("Wrong GPT impact");
+            if (Selection != Recovery.Plan.Expanded || Impact.Text.Contains("重建") != (profile != "expanded") ||
+                Impact.Text.Contains("改名") != (profile != "expanded") || !Impact.Text.Contains("stock_hlos") ||
+                Impact.Text.Contains("覆盖第 25 分区") || !Impact.Text.Contains("40") || !Impact.Text.Contains("1 GiB") ||
+                !Impact.Text.Contains("32 MiB") || !Impact.Text.Contains("512 MiB") || !Impact.Text.Contains("545 MiB") ||
+                !Impact.Text.Contains("4.70 GiB") || !Impact.Text.Contains("手动挂载") || !FirmwareHint.Text.Contains("p28 0:HLOS"))
+                throw new InvalidOperationException("Wrong expanded GPT impact or upgrade target");
             Standard.IsChecked = true;
-            if (Selection != Recovery.Plan.Mainline || Impact.Text.Contains("重建") != large ||
-                Impact.Text.Contains("第 25 分区") != large || Impact.Text.Contains("不恢复原厂") != large || !Impact.Text.Contains("40"))
+            if (Selection != Recovery.Plan.Mainline || Impact.Text.Contains("重建") != (profile != "mainline") ||
+                Impact.Text.Contains("覆盖第 25 分区") != (profile != "mainline") || Impact.Text.Contains("不恢复原厂") != large ||
+                Impact.Text.Contains("stock_hlos") != (profile == "expanded") || !Impact.Text.Contains("40"))
                 throw new InvalidOperationException("Wrong mainline target or reverse warning");
             firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Large } };
             UpdateImpact();
             if (Write.IsEnabled || !FirmwareHint.Text.Contains("不匹配")) throw new InvalidOperationException("Wrong target enabled");
             Expanded.IsChecked = true;
-            if (!Write.IsEnabled || FirmwareHint.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Stale refusal");
+            if (Write.IsEnabled) throw new InvalidOperationException("Large-only image accepted on expanded");
             firmware = sample;
+            UpdateImpact();
+            if (!Write.IsEnabled || FirmwareHint.Text.Contains("不匹配")) throw new InvalidOperationException("Stale refusal");
             KeepBoot.IsChecked = true;
             ReportInstall(Recovery.Phase.Prepare);
             if (attempted || !Status.Text.Contains("准备接收") || Status.Text.Contains("擦除"))
@@ -317,7 +325,7 @@ public partial class Wizard
         LayoutPage();
         if (Selection != Recovery.Plan.SystemOnly || !Cue.Text.Contains("QWRT") || !FirmwareHint.Text.Contains("CDT") ||
             !FirmwareHint.Text.Contains("10 秒") || !FirmwareHint.Text.Contains("5 次") || CheckedFile.Text.Contains("CRC32") ||
-            Expanded.Visibility != Visibility.Collapsed || Qwrt.Visibility != Visibility.Visible || Standard.Visibility != Visibility.Visible)
+            Expanded.Visibility != Visibility.Visible || Qwrt.Visibility != Visibility.Visible || Standard.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Missing QWRT reinstall safeguards");
         var lockedInstall = RunInstall(() =>
         {
@@ -333,6 +341,9 @@ public partial class Wizard
         if (!Write.IsEnabled || Notice.Visibility != Visibility.Collapsed || Impact.Text.Contains("重建") ||
             FirmwareHint.Text.Contains("Reset") || FirmwareHint.Text.Contains("CDT"))
             throw new InvalidOperationException("Leaving QWRT must not require unlock or rewrite GPT");
+        Expanded.IsChecked = true;
+        if (!Impact.Text.Contains("重建") || FirmwareHint.Text.Contains("Reset") || !Write.IsEnabled)
+            throw new InvalidOperationException("Leaving QWRT for expanded must change GPT without unlock");
         Qwrt.IsChecked = true;
         SetLanguage(true);
         LayoutPage();
@@ -341,7 +352,21 @@ public partial class Wizard
             throw new InvalidOperationException("Missing English QWRT warning");
         SetLanguage(false);
         BeginSession(false);
+        firmware = sample with { Info = new(Images.Mark.Mainline, 8 << 20, 123 << 20, 132 << 20) };
+        Verified(saved with { Device = new("large", true, true) }, false);
+        LayoutPage();
+        if (Selection != Recovery.Plan.Expanded || KeepBoot.Visibility != Visibility.Collapsed || Standard.Visibility != Visibility.Collapsed ||
+            Expanded.Visibility != Visibility.Collapsed || Qwrt.Visibility != Visibility.Collapsed || !Write.IsEnabled ||
+            !Write.Content.ToString()!.Contains("expanded") || !Impact.Text.Contains("改名") || !Impact.Text.Contains("不保证") ||
+            !FirmwareHint.Text.Contains("p28 0:HLOS"))
+            throw new InvalidOperationException("Oversized mainline pin must offer only expanded and warn about p25");
+        Verified(saved with { Device = new("expanded", true, true) }, false);
+        if (Selection != Recovery.Plan.SystemOnly || !Write.IsEnabled || Impact.Text.Contains("改名") || Impact.Text.Contains("重建"))
+            throw new InvalidOperationException("Expanded reinstall must keep the existing GPT");
         firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Qwrt } };
+        Verified(saved with { Device = new("expanded", true, true) }, false);
+        if (Selection != Recovery.Plan.Qwrt || !Impact.Text.Contains("覆盖第 25 分区") || !FirmwareHint.Text.Contains("CDT"))
+            throw new InvalidOperationException("Leaving expanded for QWRT must warn about p25 and CDT");
         Verified(saved, false);
         if (Selection != Recovery.Plan.Qwrt || Standard.Visibility != Visibility.Collapsed || Qwrt.Visibility != Visibility.Collapsed ||
             !Write.Content.ToString()!.Contains("QWRT") || Impact.Text.Contains("重建") || !FirmwareHint.Text.Contains("CDT"))
@@ -352,8 +377,20 @@ public partial class Wizard
         BeginSession(false);
         firmware = sample;
         Verified(saved with { Device = new("large", false, true) }, false);
-        if (Selection != Recovery.Plan.Large || KeepBoot.Visibility != Visibility.Collapsed || Impact.Text.Contains("重建"))
-            throw new InvalidOperationException("Never default to a layout change");
+        if (Selection != Recovery.Plan.Mainline || KeepBoot.Visibility != Visibility.Collapsed || !Impact.Text.Contains("重建") ||
+            !Impact.Text.Contains("第 25 分区") || !Cue.Text.Contains("旧版"))
+            throw new InvalidOperationException("Legacy large must migrate when boot is not ready");
+        Verified(saved with { Device = new("expanded", false, true) }, false);
+        if (Selection != Recovery.Plan.Expanded || KeepBoot.Visibility != Visibility.Collapsed || Impact.Text.Contains("重建"))
+            throw new InvalidOperationException("Never default away from expanded");
+        firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Large } };
+        Verified(saved with { Device = new("large", true, true), CanMainline = false }, false);
+        if (Selection != Recovery.Plan.SystemOnly || !Write.IsEnabled || !Write.Content.ToString()!.Contains("旧版") ||
+            Expanded.Visibility != Visibility.Collapsed || Standard.Visibility != Visibility.Collapsed || Impact.Text.Contains("重建"))
+            throw new InvalidOperationException("Legacy large-only image must keep existing boot and GPT");
+        Verified(saved with { Device = new("large", false, true) }, false);
+        if (InstallOptions.Visibility != Visibility.Collapsed || ShowBackup.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("No new large installation");
         BeginSession(false);
         firmware = sample;
         Verified(saved with { Device = new("mainline", false, false) }, false);
@@ -406,7 +443,8 @@ public partial class Wizard
         LayoutPage();
         if (!ReferenceEquals(firmware, selected) || Output.Text != folder || !CheckedFile.Text.Contains(imageName) ||
             !LogBox.Text.Contains("Keep this entry") || !Impact.Text.Contains("partition 27 onward") ||
-            Selection != Recovery.Plan.Large || !Write.IsEnabled || !Equals(Write.Content, "Full Install") ||
+            !Impact.Text.Contains("stock_hlos") || !Impact.Text.Contains("545 MiB") || !FirmwareHint.Text.Contains("p28 0:HLOS") ||
+            Selection != Recovery.Plan.Expanded || !Impact.Text.Contains("manual") || !Write.IsEnabled || !Equals(Write.Content, "Full Install") ||
             Write.ActualWidth <= 0 || Write.ActualWidth > Viewport.ActualWidth || automatic.IsCompleted)
             throw new InvalidOperationException("Language switch changed installation options");
         SetLanguage(false);

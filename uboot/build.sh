@@ -48,6 +48,7 @@ bash board/qualcomm/sbe1v1k-chainloader-fit/build-chainloader-fit.sh --payload u
 cp fit/sbe1v1k-chainloader.itb "$second"
 # A format identifier for in-place updates, not a signature. Tag once before sealing.
 fdtput -t s "$second" / sbe1v1k,update yahuisme,sbe1v1k-web-uboot-v1
+fdtput -t s "$second" / sbe1v1k,layout expanded-v1
 (cd "$licenses" && mkimage -f auto.its "$first")
 
 # Validate the FITs that will actually be served, including the compiled HTML.
@@ -100,6 +101,8 @@ expect('SBE1V1K 恢复中心'.encode() in html and b'172.16.252.1' in html and h
 expect(second.stat().st_size <= 4 << 20, 'rsvd_2 capacity')
 expect(prop(second, '/', 'sbe1v1k,update') == 'yahuisme,sbe1v1k-web-uboot-v1' and
        b'yahuisme,sbe1v1k-web-uboot-v1\0' in second.read_bytes()[:4096], 'web update format')
+expect(prop(second, '/', 'sbe1v1k,layout') == 'expanded-v1' and
+       b'expanded-v1\0' in second.read_bytes()[:4096], 'expanded layout support')
 check(second, {
     'fdt-1': ('flat_dt', Path('fit/sbe1v1k-chainloader-control.dtb').read_bytes()),
     'kernel-1': ('kernel', Path('fit/sbe1v1k-chainloader-shim.bin').read_bytes()),

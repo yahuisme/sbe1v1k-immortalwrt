@@ -486,7 +486,7 @@ button{touch-action:manipulation}
           </div>
         </section>
       </section>
-      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261227-r1</footer>
+      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261227-r2</footer>
     </div>
   </main>
 </div>
@@ -627,6 +627,14 @@ var mainlineRows=[
   [42,"user_data",5398562,9850846],
   [43,"ASKEYMFC",15249408,0]
 ];
+// P29 spans both original data slots; P31..P43 keep their GPT numbers.
+var expandedRows=mainlineRows.slice(0,24).concat([
+  [25,"stock_hlos",81954,14336],mainlineRows[25],
+  [27,"rootfs",110626,1048576],[28,"0:HLOS",1159202,65536],
+  [29,"rootfs_data",1224738,2097152],[31,"econfig",3321890,16384],
+  [32,"edata",3338274,32768],[33,"log",3371042,262144],
+  [34,"persist",3633186,32768],[35,"usr_app",3665954,1482752]
+],mainlineRows.slice(35));
 var largeRows=mainlineRows.slice(0,26).concat([
   [27,"chainloader",110626,8192],
   [28,"kernel",118818,65536],
@@ -816,12 +824,12 @@ function configureActiveLayout(data){
   backupActive=downloading;
   bootReady=ready;
   updateReady=eligible;
-  var large=data&&data.layout==="large",qwrt=data&&data.layout==="qwrt";
+  var large=data&&data.layout==="large",expanded=data&&data.layout==="expanded",qwrt=data&&data.layout==="qwrt";
   var sessionLocked=qwrt&&data.qwrt_unlocked===0&&data.firmware_locked===1;
-  var valid=data&&data.sbe_api===4&&(large||data.layout==="mainline"||qwrt)&&data.kernel_pad===(large?32:7)*MiB&&
+  var valid=data&&data.sbe_api===4&&(large||data.layout==="mainline"||expanded||qwrt)&&data.kernel_pad===(large||expanded?32:7)*MiB&&
     data.rootarg===(large?"PARTLABEL=rootfs":"/dev/mmcblk0p27")&&
     data.uboot_part===(large?"0#chainloader":"0#rsvd_2")&&
-    Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
+    Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:expanded?545:129)*MiB;
   if(valid&&partitionsLoaded&&partitionLayout!==diskLayout(data.layout))partitionMismatch=true;
   var block=data&&data.install_block;
   var reason=block==="gpt"?["分区表未通过写入校验。","Partition table failed write checks."]:
@@ -842,7 +850,8 @@ function configureActiveLayout(data){
   if(activeLayout!==layout&&confirmUpdate.open)confirmUpdate.close();
   activeLayout=layout;
   show("device-layout",lockReason||(qwrt?["当前布局：QWRT","Layout: QWRT"]:
-    large?["当前布局：大分区（large）","Layout: Large"]:["当前布局：默认（mainline）","Layout: Mainline"]));
+    activeLayout==="expanded"?["当前布局：大分区（expanded）","Layout: Expanded"]:
+    large?["当前布局：旧大分区（large）","Layout: Legacy Large"]:["当前布局：默认（mainline）","Layout: Mainline"]));
   profiles.firmware.target=lockReason?["已锁定","Locked"]:large?"kernel + rootfs":"0:HLOS + rootfs";
   profiles.firmware.limit=lockReason?["不可用","Unavailable"]:formatBytes(firmwareMax);
   profiles.uboot.target=lockReason||!updateReady?["已锁定","Locked"]:large?"P27 · chainloader":"P40 · rsvd_2";
@@ -920,6 +929,8 @@ function inspectUpdate(bytes){
   if(bytes.byteLength<40||header.getUint32(0)!==0xd00dfeed||header.getUint32(4)!==bytes.byteLength||
      !tarText(new Uint8Array(bytes,0,Math.min(4096,bytes.byteLength))).includes("yahuisme,sbe1v1k-web-uboot-v1\0"))
     throw new FileError("不是本项目支持的 Web U-Boot 更新文件。","Unsupported Web U-Boot update file.");
+  if(activeLayout==="expanded"&&!tarText(new Uint8Array(bytes,0,Math.min(4096,bytes.byteLength))).includes("expanded-v1\0"))
+    throw new FileError("此引导不支持新大分区。","This bootloader does not support Expanded.");
   return updateSha256(bytes);
 }
 
@@ -966,10 +977,12 @@ function fileError(){
   if(selectedFileFormat!==(updateMode?"itb":"tar"))return selectedFileFormat==="pending"?"":selectedFileFormat;
   if(updateMode)return "";
   var pin=firmwareInfo.layout;
-  if((pin&&pin!=="unknown"&&pin!==activeLayout)||
+  if((pin&&pin!=="unknown"&&pin!==(activeLayout==="expanded"?"mainline":activeLayout))||
      (firmwareInfo.spectrum?pin==="unknown"&&activeLayout==="large":activeLayout==="qwrt"))
     return ["固件与当前布局不符。","Firmware does not match this layout."];
-  if(activeLayout!=="large"&&(firmwareInfo.kernel>7*MiB||firmwareInfo.root>122*MiB))
+  if(activeLayout==="expanded"&&(firmwareInfo.kernel>32*MiB||firmwareInfo.root>512*MiB))
+    return ["大分区要求内核 ≤ 32 MiB，根文件系统 ≤ 512 MiB。","Expanded requires kernel ≤ 32 MiB and root filesystem ≤ 512 MiB."];
+  if(activeLayout!=="large"&&activeLayout!=="expanded"&&(firmwareInfo.kernel>7*MiB||firmwareInfo.root>122*MiB))
     return ["当前布局要求内核 ≤ 7 MiB，根文件系统 ≤ 122 MiB。","This layout requires kernel ≤ 7 MiB and root filesystem ≤ 122 MiB."];
   if(selectedFile.size>firmwareMax)return combine(["固件不能超过 ","Firmware limit: "],formatBytes(firmwareMax),["。","."]);
   return"";
@@ -1129,7 +1142,7 @@ async function loadPartitions(){
       option.textContent=(part.kind==="hardware"?part.name:"P"+part.number+" | "+part.name)+" | "+formatBytes(part.size);
       partitionSelect.appendChild(option);
     }
-    partitionLayout=matchesRows(mainlineRows)?"mainline":matchesRows(largeRows)?"large":"";
+    partitionLayout=matchesRows(mainlineRows)?"mainline":matchesRows(expandedRows)?"expanded":matchesRows(largeRows)?"large":"";
     if(!partitionLayout)partitionMismatch=true;
     partitionsLoaded=true;
     partitionSelect.disabled=busy||!partitions.length;
@@ -1412,7 +1425,8 @@ function upload(){
   var unknown=!updateMode&&firmwareInfo.layout==="unknown";
   var qwrt=activeLayout==="qwrt";
   var layout=qwrt?["QWRT（0:HLOS）","QWRT (0:HLOS)"]:
-    activeLayout==="large"?["大分区（kernel）","Large (kernel)"]:["默认布局（0:HLOS）","Mainline (0:HLOS)"];
+    activeLayout==="expanded"?["大分区（0:HLOS）","Expanded (0:HLOS)"]:
+    activeLayout==="large"?["旧大分区（kernel）","Legacy Large (kernel)"]:["默认布局（0:HLOS）","Mainline (0:HLOS)"];
   show("confirm-title",updateMode?["确认更新 Web U-Boot？","Update Web U-Boot?"]:["确认刷入固件？","Flash firmware?"]);
   document.getElementById("confirm-file").textContent=selectedFile.name;
   show("confirm-write",updateMode?["确认更新","Confirm Update"]:["确认刷入","Confirm Flash"]);

@@ -2,7 +2,7 @@
 
 [简体中文](sbe1v1k-first-flash.md) | English
 
-For the Spectrum / Askey SBE1V1K. One firmware image supports both Mainline and Large layouts.
+For the Spectrum / Askey SBE1V1K. One firmware image supports Mainline, Expanded and Legacy Large layouts.
 
 The Assistant follows the Windows display language; Web U-Boot follows the browser language. Both use Simplified Chinese for Chinese locales and English otherwise. Switch instantly at the top right, even offline.
 
@@ -32,10 +32,13 @@ Use a complete OpenWrt, ImmortalWrt or QWRT SquashFS sysupgrade image for this d
 
 | Target layout | Max kernel | Max root filesystem | Max image (Assistant or web) | Kernel partition for later upgrades |
 | --- | --- | --- | --- | --- |
-| Mainline (default) / QWRT | 7 MiB | 122 MiB | 129 MiB | `0:HLOS` |
-| Large | 32 MiB | 1 GiB | 1 GiB | `kernel` |
+| Mainline (default) / QWRT | 7 MiB | 122 MiB | 129 MiB | `0:HLOS` (P25) |
+| Expanded (`expanded`) | 32 MiB | 512 MiB | 545 MiB | `0:HLOS` (P28) |
+| Legacy Large (`large`) | 32 MiB | 1 GiB | 1 GiB | `kernel` |
 
-If the image doesn't specify a layout, confirm it can boot on the target layout and that later upgrades write to the partition shown above. **Model and size alone aren't enough. If unsure, stop.** Unmarked Spectrum images use Mainline or QWRT, not Large.
+If the image doesn't specify a layout, confirm it can boot on the target layout and that later upgrades write to the partition shown above. **Model and size alone aren't enough. If unsure, stop.** Do not use unmarked Spectrum images on Legacy Large.
+
+Expanded targets `0:HLOS` (P28), `rootfs` (P27) and `rootfs_data` (P29) by name. Do not use images that hard-code P25 for the kernel or require `rootfs_1` or `rootfs_data_1`. The upload limit includes archive overhead and metadata. Available RAM may further limit uploads. **Do not flash official images that upgrade `0:HLOS` directly on Legacy Large.**
 
 <a id="first"></a>
 
@@ -96,18 +99,20 @@ If the Assistant allows only backups and warns against flashing, check the layou
 
 After **Backup Complete**, check the filename and current layout. If only backups are allowed or the layout is wrong or unknown, stop and check **Activity Log**.
 
-This firmware supports Mainline (`mainline`, default) and Large (`large`). **Every option erases the system and settings.**
+This firmware supports Mainline (`mainline`, default), Expanded (`expanded`) and existing Legacy Large (`large`) installations. You cannot create a new Legacy Large layout. **Every option erases the system and settings.**
 
 | Option | Effect |
 | --- | --- |
 | Reinstall System Only | Default with a compatible bootloader. Keeps the layout, Web U-Boot and boot settings. |
 | Full Install · Mainline | Settings and packages share 512 MiB. Updates Web U-Boot on partition 40 and the boot settings. |
-| Full Install · Large | Settings and packages use the remaining space. Updates Web U-Boot on partition 27 and the boot settings. |
+| Full Install · Expanded | Settings and packages share 1 GiB. Updates Web U-Boot on partition 40 and the boot settings. |
 | Full Install · QWRT | For compatible Spectrum images. Shares the Mainline partition table. Updates Web U-Boot on partition 40 and the boot settings. |
 
 **QWRT only:** Some images may erase CDT and prevent boot. Check your backup and device authorization first. The Assistant and Web U-Boot do not issue authorization codes. When prompted, press Reset five times within 10 seconds. This unlocks flashing for this session only.
 
-**Migrating from stock or switching layouts in either direction:** Choose **Full Install** for the target layout. If the Assistant prompts you to rebuild the partition table, **all data from partition 27 onward will be lost**, even on Mainline. Moving from stock or Large to Mainline or QWRT also overwrites the old kernel on partition 25. It won't restore the stock OS or data. Repartitioning is not a secure erase.
+**Migrating from stock or switching layouts in either direction:** Choose **Full Install** for the target layout. If the Assistant prompts you to rebuild the partition table, **all data from partition 27 onward will be lost**, even on Mainline. Switching to Expanded renames partition 25 to `stock_hlos` without overwriting it. Switching to Mainline or QWRT overwrites that partition. Keeping the old kernel does not restore the stock OS. Repartitioning is not a secure erase.
+
+Expanded keeps `P42 · user_data` (about 4.70 GiB) separate. Before first use, check for data you need, format if necessary and mount it manually. Routine system upgrades do not write to this partition. Back it up separately before switching layouts.
 
 If partition 26 needs to be added, the Assistant first copies partition 25 to verified free space and reads it back to verify the copy.
 
@@ -168,12 +173,12 @@ For a single partition, select it under **Partition Backup**, click **Download P
 This updates only the bootloader. It keeps the partition table, boot settings, system and configuration. **Power loss can leave the router unable to boot. There is no automatic rollback.**
 
 1. Download `SBE1V1K-Web-U-Boot.itb` from the [project release](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest). [Open the recovery page](#open-recovery) without booting through the Assistant. Stop if updates are locked.
-2. Click **Update Web U-Boot → Back Up Bootloader**. Wait for the download to finish and check its size: Mainline `P40 · rsvd_2` (32 MiB), Large `P27 · chainloader` (4 MiB). If there's no backup button, download that partition under **Partition Backup**.
+2. Click **Update Web U-Boot → Back Up Bootloader**. Wait for the download to finish and check its size: Mainline, Expanded and QWRT `P40 · rsvd_2` (32 MiB), Legacy Large `P27 · chainloader` (4 MiB). If there's no backup button, download that partition under **Partition Backup**.
 3. Click **Choose Update**, select the `.itb` and wait for the automatic check. Never upload the `.itb` as system firmware.
 4. Click **Update Web U-Boot**, check the target partition and click **Confirm Update**. The device erases only after verification passes. Keep power and Ethernet connected. Don't refresh or resubmit.
 5. Wait for **Web U-Boot Update Complete** and the automatic reboot. Restore the adapter settings and check the system at its previous address. Check the bootloader version next time you open the recovery page.
 
-If verification failed and the page confirms nothing was written, nothing was erased. Check the device and file before refreshing. For other errors, see [Write errors](#write-error). If an older version has no update option, use the Assistant's [Full Install](#first) with the current layout. **This erases the system and settings.**
+If verification failed and the page confirms nothing was written, nothing was erased. Check the device and file before refreshing. For other errors, see [Write errors](#write-error). If an older version has no update option, use the Assistant's [Full Install](#first) instead. **This erases the system and settings.** Legacy Large requires a layout change; back up your data first.
 
 <a id="help"></a>
 

@@ -120,6 +120,12 @@ static bool recovery_board_is_sbe1v1k(void)
 #define RECOVERY_SBE1V1K_MAINLINE_ROOTFS_SIZE  249856ULL
 #define RECOVERY_SBE1V1K_MAINLINE_DATA_START   610338ULL
 #define RECOVERY_SBE1V1K_MAINLINE_DATA_SIZE    1048576ULL
+#define RECOVERY_SBE1V1K_ARCHIVE "stock_hlos"
+#define RECOVERY_SBE1V1K_EXPANDED_ROOTFS_SIZE  1048576ULL
+#define RECOVERY_SBE1V1K_EXPANDED_KERNEL_START 1159202ULL
+#define RECOVERY_SBE1V1K_EXPANDED_KERNEL_SIZE  65536ULL
+#define RECOVERY_SBE1V1K_EXPANDED_DATA_START   1224738ULL
+#define RECOVERY_SBE1V1K_EXPANDED_DATA_SIZE    2097152ULL
 #define RECOVERY_SBE1V1K_MAINLINE_UBOOT_START  5201954ULL
 #define RECOVERY_SBE1V1K_MAINLINE_UBOOT_SIZE   65536ULL
 #define RECOVERY_SBE1V1K_HLOS_START            81954ULL
@@ -280,6 +286,7 @@ enum recovery_sbe1v1k_layout {
 	RECOVERY_SBE1V1K_LAYOUT_MAINLINE,
 	RECOVERY_SBE1V1K_LAYOUT_QWRT,
 	RECOVERY_SBE1V1K_LAYOUT_LARGE,
+	RECOVERY_SBE1V1K_LAYOUT_EXPANDED,
 	RECOVERY_SBE1V1K_LAYOUT_FACTORY, /* migration source only */
 };
 
@@ -302,24 +309,40 @@ struct recovery_sbe1v1k_layout_desc {
 	size_t kernel_pad;
 };
 
+/* Same upstream PARTLABELs and loader, distinct physical kernel slots. */
+#define SBE1V1K_HLOS_FIELDS \
+	.kernel_part = "0#0:HLOS", \
+	.rootfs_part = "0#rootfs", \
+	.data_part = "0#rootfs_data", \
+	.uboot_part = "0#rsvd_2", \
+	.kernpart = "0:HLOS", \
+	.rootarg = "/dev/mmcblk0p27", \
+	.rootfs_start = RECOVERY_SBE1V1K_MAINLINE_ROOTFS_START, \
+	.uboot_start = RECOVERY_SBE1V1K_MAINLINE_UBOOT_START, \
+	.uboot_size = RECOVERY_SBE1V1K_MAINLINE_UBOOT_SIZE,
+
 static const struct recovery_sbe1v1k_layout_desc sbe1v1k_layout_mainline = {
 	.id = RECOVERY_SBE1V1K_LAYOUT_MAINLINE,
-	.kernel_part = "0#0:HLOS",
-	.rootfs_part = "0#rootfs",
-	.data_part = "0#rootfs_data",
-	.uboot_part = "0#rsvd_2",
-	.kernpart = "0:HLOS",
-	.rootarg = "/dev/mmcblk0p27",
+	SBE1V1K_HLOS_FIELDS
 	.kernel_start = RECOVERY_SBE1V1K_MAINLINE_KERNEL_START,
 	.kernel_size = RECOVERY_SBE1V1K_MAINLINE_KERNEL_SIZE,
-	.rootfs_start = RECOVERY_SBE1V1K_MAINLINE_ROOTFS_START,
 	.rootfs_size = RECOVERY_SBE1V1K_MAINLINE_ROOTFS_SIZE,
 	.data_start = RECOVERY_SBE1V1K_MAINLINE_DATA_START,
 	.data_size = RECOVERY_SBE1V1K_MAINLINE_DATA_SIZE,
-	.uboot_start = RECOVERY_SBE1V1K_MAINLINE_UBOOT_START,
-	.uboot_size = RECOVERY_SBE1V1K_MAINLINE_UBOOT_SIZE,
 	.kernel_pad = RECOVERY_SBE1V1K_MAINLINE_KERNEL_SIZE * 512,
 };
+
+static const struct recovery_sbe1v1k_layout_desc sbe1v1k_layout_expanded = {
+	.id = RECOVERY_SBE1V1K_LAYOUT_EXPANDED,
+	SBE1V1K_HLOS_FIELDS
+	.kernel_start = RECOVERY_SBE1V1K_EXPANDED_KERNEL_START,
+	.kernel_size = RECOVERY_SBE1V1K_EXPANDED_KERNEL_SIZE,
+	.rootfs_size = RECOVERY_SBE1V1K_EXPANDED_ROOTFS_SIZE,
+	.data_start = RECOVERY_SBE1V1K_EXPANDED_DATA_START,
+	.data_size = RECOVERY_SBE1V1K_EXPANDED_DATA_SIZE,
+	.kernel_pad = RECOVERY_SBE1V1K_EXPANDED_KERNEL_SIZE * 512,
+};
+#undef SBE1V1K_HLOS_FIELDS
 
 static const struct recovery_sbe1v1k_layout_desc sbe1v1k_layout_large = {
 	.id = RECOVERY_SBE1V1K_LAYOUT_LARGE,
@@ -1684,6 +1707,8 @@ recovery_sbe1v1k_layout_name(enum recovery_sbe1v1k_layout layout)
 		return "factory";
 	case RECOVERY_SBE1V1K_LAYOUT_MAINLINE:
 		return "mainline";
+	case RECOVERY_SBE1V1K_LAYOUT_EXPANDED:
+		return "expanded";
 	case RECOVERY_SBE1V1K_LAYOUT_QWRT:
 		return "qwrt";
 	case RECOVERY_SBE1V1K_LAYOUT_LARGE:
@@ -1986,6 +2011,8 @@ recovery_sbe1v1k_layout_desc(enum recovery_sbe1v1k_layout layout)
 	case RECOVERY_SBE1V1K_LAYOUT_MAINLINE:
 	case RECOVERY_SBE1V1K_LAYOUT_QWRT:
 		return &sbe1v1k_layout_mainline;
+	case RECOVERY_SBE1V1K_LAYOUT_EXPANDED:
+		return &sbe1v1k_layout_expanded;
 	case RECOVERY_SBE1V1K_LAYOUT_LARGE:
 		return &sbe1v1k_layout_large;
 	default:
@@ -2066,6 +2093,9 @@ static bool recovery_control_ok(const u8 *data, size_t len, bool *spectrum)
 		return !*spectrum || profile != RECOVERY_SBE1V1K_LAYOUT_LARGE;
 	if (!*spectrum && len == sizeof(dual) - 1 && !memcmp(data, dual, len))
 		return true;
+	/* CONTROL identifies the label-based upgrade writer, not a GPT offset. */
+	if (profile == RECOVERY_SBE1V1K_LAYOUT_EXPANDED)
+		profile = RECOVERY_SBE1V1K_LAYOUT_MAINLINE;
 	n = snprintf(pin, sizeof(pin), "SBE1V1K_LAYOUT=%s\n", recovery_sbe1v1k_layout_name(profile));
 	return len == n && n < sizeof(pin) && !memcmp(data, pin, len);
 }
@@ -2361,6 +2391,27 @@ static const struct recovery_sbe1v1k_gpt_part sbe1v1k_mainline_tail[] = {
 	{ "ASKEYMFC", 15249408, 0, "D45FCE56-5F25-410E-B914-87CB2C8318F4" },
 };
 
+/* Expanded consumes 300 MiB of usr_app capacity. P36..P43 retain
+ * their Mainline LBAs. The only 0:HLOS is P28; P25 keeps its OEM bytes. */
+static const struct recovery_sbe1v1k_gpt_part sbe1v1k_expanded_tail[] = {
+	{ "rootfs", RECOVERY_SBE1V1K_MAINLINE_ROOTFS_START, RECOVERY_SBE1V1K_EXPANDED_ROOTFS_SIZE, "98D2248D-7140-449F-A954-39D67BD6C3B4" },
+	{ "0:HLOS", RECOVERY_SBE1V1K_EXPANDED_KERNEL_START, RECOVERY_SBE1V1K_EXPANDED_KERNEL_SIZE, RECOVERY_GPT_TYPE_BASIC_DATA },
+	{ "rootfs_data", RECOVERY_SBE1V1K_EXPANDED_DATA_START, RECOVERY_SBE1V1K_EXPANDED_DATA_SIZE, "AB1760DA-A8BB-4D6F-98D2-9AD3AB9009CD" },
+	{ 0 }, /* P30 unused */
+	{ "econfig", 3321890, 16384, "E0AAF192-CAD4-4128-9F05-D2831CA67B58" },
+	{ "edata", 3338274, 32768, "A917AB5A-6C83-48AF-95DB-1004BC925C52" },
+	{ "log", 3371042, 262144, "2DD625CE-BC7A-4B6A-933A-57BC0D338E9C" },
+	{ "persist", 3633186, 32768, "2F4BBC39-E2DD-4882-87C9-8A402ACE35B2" },
+	{ "usr_app", 3665954, 1482752, "BD65288F-D717-4C23-8F2B-EAD6A8A229EB" },
+};
+
+static const struct recovery_sbe1v1k_gpt_part *recovery_hlos_tail(bool expanded, unsigned int index)
+{
+	if (expanded && index < ARRAY_SIZE(sbe1v1k_expanded_tail))
+		return &sbe1v1k_expanded_tail[index];
+	return &sbe1v1k_mainline_tail[index];
+}
+
 static int recovery_appendf(char *buf, size_t size, size_t *offp,
 			    const char *fmt, ...)
 {
@@ -2384,7 +2435,7 @@ static int recovery_appendf(char *buf, size_t size, size_t *offp,
 }
 
 static int recovery_check_sbe1v1k_prefix(struct blk_desc **descp,
-					  bool *has_hlos_1p)
+					  bool expanded, bool *has_hlos_1p)
 {
 	struct blk_desc *desc;
 	struct disk_partition part;
@@ -2432,7 +2483,8 @@ static int recovery_check_sbe1v1k_prefix(struct blk_desc **descp,
 			&sbe1v1k_factory_parts[i];
 
 		ret = part_get_info(desc, i + 1, &part);
-		if (ret || strcmp((const char *)part.name, expect->name) ||
+		if (ret || strcmp((const char *)part.name, expanded && i == 24 ?
+				  RECOVERY_SBE1V1K_ARCHIVE : expect->name) ||
 		    part.start != expect->start || part.size != expect->size) {
 			if (ret)
 				printf("SBE1V1K prefix partition P%zu is missing\n",
@@ -2478,6 +2530,7 @@ static int recovery_partition_count(enum recovery_sbe1v1k_layout id)
 {
 	switch (id) {
 	case RECOVERY_SBE1V1K_LAYOUT_FACTORY:
+	case RECOVERY_SBE1V1K_LAYOUT_EXPANDED: /* highest slot, not populated count */
 	case RECOVERY_SBE1V1K_LAYOUT_MAINLINE:
 	case RECOVERY_SBE1V1K_LAYOUT_QWRT:
 		return 26 + ARRAY_SIZE(sbe1v1k_mainline_tail);
@@ -2495,14 +2548,14 @@ static bool recovery_valid_end(bool factory, unsigned int number, u64 end, u64 l
 	return end <= last || (factory && number == 43 && end == last + 33);
 }
 
-/* Read a bounded primary GPT. A gap is allowed only with the exact OEM
- * suffix at its original LBAs, including rsvd_2. */
+/* Only OEM may omit HLOS_1. Expanded leaves slot 30 empty, not an LBA gap. */
 static int recovery_read_sbe1v1k_map(enum recovery_sbe1v1k_layout id,
 				     struct blk_desc **device, u8 **snapshot,
 				     bool probe)
 {
 	static const efi_guid_t unused = { 0 };
 	bool large = id == RECOVERY_SBE1V1K_LAYOUT_LARGE;
+	bool expanded = id == RECOVERY_SBE1V1K_LAYOUT_EXPANDED;
 	bool factory = id == RECOVERY_SBE1V1K_LAYOUT_FACTORY;
 	bool gap = false, compact = false;
 	unsigned int count = recovery_partition_count(id), slots;
@@ -2571,6 +2624,12 @@ static int recovery_read_sbe1v1k_map(enum recovery_sbe1v1k_layout id,
 			compact = true;
 			slot++;
 		}
+		/* Expanded omits p30 without renumbering p31..p43. */
+		if (expanded && slot == 29) {
+			if (memchr_inv(entry, 0, sizeof(*entry)))
+				goto out;
+			continue;
+		}
 		if (slot >= count) {
 			if (!empty) /* includes stale p40 after Large p30 */
 				goto out;
@@ -2580,7 +2639,8 @@ static int recovery_read_sbe1v1k_map(enum recovery_sbe1v1k_layout id,
 		    !recovery_valid_end(factory, slot + 1, end, last))
 			goto out;
 		if (i < ARRAY_SIZE(sbe1v1k_factory_parts)) {
-			name = sbe1v1k_factory_parts[i].name;
+			name = expanded && i == 24 ? RECOVERY_SBE1V1K_ARCHIVE :
+				sbe1v1k_factory_parts[i].name;
 			lba = sbe1v1k_factory_parts[i].start;
 			blocks = sbe1v1k_factory_parts[i].size;
 		} else if (slot == 25) {
@@ -2592,9 +2652,12 @@ static int recovery_read_sbe1v1k_map(enum recovery_sbe1v1k_layout id,
 			lba = sbe1v1k_large_tail[i - 26].start;
 			blocks = sbe1v1k_large_tail[i - 26].size;
 		} else {
-			name = sbe1v1k_mainline_tail[slot - 26].name;
-			lba = sbe1v1k_mainline_tail[slot - 26].start;
-			blocks = sbe1v1k_mainline_tail[slot - 26].size;
+			const struct recovery_sbe1v1k_gpt_part *part =
+				recovery_hlos_tail(expanded, slot - 26);
+
+			name = part->name;
+			lba = part->start;
+			blocks = part->size;
 		}
 		if (start != lba || (blocks && end - start + 1 != blocks) ||
 		    (!blocks && large && (end != last || end - start + 1 < 1048576)))
@@ -2607,7 +2670,7 @@ static int recovery_read_sbe1v1k_map(enum recovery_sbe1v1k_layout id,
 		}
 		next = end + 1;
 	}
-	if (slots + compact < count)
+	if (slots + compact < count || (expanded && next != last + 1))
 		goto out;
 	if (factory) {
 		u8 digest[SHA256_SUM_LEN];
@@ -2673,10 +2736,25 @@ static int recovery_copy_factory_slot(struct blk_desc *desc, u8 *buf)
 	return 0;
 }
 
-/* Preserve the disk GUID and every existing prefix entry through HLOS_1. */
+static int recovery_invalidate_fit(struct blk_desc *desc, u64 start, u8 *verify)
+{
+	storage_touched = true;
+	memset(verify, 0, 512);
+	if (blk_dwrite(desc, start, 1, verify) != 1)
+		return -EIO;
+	blkcache_invalidate(desc->uclass_id, desc->devnum);
+	memset(verify + 512, 0xff, 512);
+	if (blk_dread(desc, start, 1, verify + 512) != 1 ||
+	    memcmp(verify, verify + 512, 512))
+		return -EIO;
+	return 0;
+}
+
+/* Preserve prefix GUIDs and extents. Only the P25 label changes for Expanded. */
 static int recovery_write_sbe1v1k_gpt(const struct recovery_sbe1v1k_layout_desc *layout)
 {
 	bool large = layout->id == RECOVERY_SBE1V1K_LAYOUT_LARGE;
+	bool expanded = layout->id == RECOVERY_SBE1V1K_LAYOUT_EXPANDED;
 	bool fill = active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY && factory_gap;
 	const struct recovery_sbe1v1k_gpt_part *tail = large ?
 		sbe1v1k_large_tail : sbe1v1k_mainline_tail;
@@ -2717,11 +2795,22 @@ static int recovery_write_sbe1v1k_gpt(const struct recovery_sbe1v1k_layout_desc 
 		for (j = 0; j < sizeof("0:HLOS_1") - 1; j++)
 			slot->partition_name[j] = cpu_to_le16("0:HLOS_1"[j]);
 	}
+	if (expanded || active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_EXPANDED) {
+		const char *name = expanded ? RECOVERY_SBE1V1K_ARCHIVE : "0:HLOS";
+
+		memset(entries[24].partition_name, 0, sizeof(entries[24].partition_name));
+		for (j = 0; name[j]; j++)
+			entries[24].partition_name[j] = cpu_to_le16(name[j]);
+	}
 	for (i = 0; i < count; i++) {
-		const struct recovery_sbe1v1k_gpt_part *part = &tail[i];
+		const struct recovery_sbe1v1k_gpt_part *part = large ? &tail[i] :
+			recovery_hlos_tail(expanded, i);
 		gpt_entry *entry = &entries[26 + i];
 		char uuid[UUID_STR_LEN + 1];
 
+		/* entries[29] stays zero. The first sector of p31 still follows p29. */
+		if (expanded && i + 27 == 30)
+			continue;
 		if (part->start != next || strlen(part->name) >= ARRAY_SIZE(entry->partition_name))
 			goto out;
 		next = part->size ? next + part->size : desc->lba - 33;
@@ -2745,18 +2834,17 @@ static int recovery_write_sbe1v1k_gpt(const struct recovery_sbe1v1k_layout_desc 
 		if (ret)
 			goto out;
 	}
-	/* Large boots P28. Before publishing a map that boots P25 again,
-	 * retire its stale FIT header; P27 does not yet contain a rootfs. */
-	if (!large && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE) {
-		ret = -EIO;
-		storage_touched = true;
-		memset(verify, 0, 512);
-		if (blk_dwrite(desc, RECOVERY_SBE1V1K_HLOS_START, 1, verify) != 1)
+	/* The new P28 starts inside Large's live rootfs. Disable the old
+	 * kernel first so an interruption cannot boot that rootfs mid-write. */
+	if (expanded && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE) {
+		ret = recovery_invalidate_fit(desc, RECOVERY_SBE1V1K_KERNEL_START, verify);
+		if (ret)
 			goto out;
-		blkcache_invalidate(desc->uclass_id, desc->devnum);
-		memset(verify + 512, 0xff, 512);
-		if (blk_dread(desc, RECOVERY_SBE1V1K_HLOS_START, 1, verify + 512) != 1 ||
-		    memcmp(verify, verify + 512, 512))
+	}
+	/* Reject a stale destination FIT after the GPT switch. */
+	if (expanded || (!large && active_sbe1v1k_layout != RECOVERY_SBE1V1K_LAYOUT_FACTORY)) {
+		ret = recovery_invalidate_fit(desc, layout->kernel_start, verify);
+		if (ret)
 			goto out;
 	}
 	/* Native writer computes both CRCs and leaves the backup header in memory. */
@@ -2785,6 +2873,7 @@ static int recovery_verify_sbe1v1k_gpt(
 {
 	struct disk_partition part;
 	struct blk_desc *desc;
+	bool expanded = layout->id == RECOVERY_SBE1V1K_LAYOUT_EXPANDED;
 	bool has_hlos_1;
 	int ret;
 
@@ -2792,23 +2881,24 @@ static int recovery_verify_sbe1v1k_gpt(
 		ret = recovery_check_sbe1v1k_map(layout->id);
 		if (ret)
 			return ret;
-		ret = recovery_check_sbe1v1k_prefix(&desc, &has_hlos_1);
+		ret = recovery_check_sbe1v1k_prefix(&desc, expanded, &has_hlos_1);
 		if (ret || !has_hlos_1)
 			return ret ?: -EINVAL;
 	}
 
-	ret = recovery_get_mmc_part_ex("0#0:HLOS", &desc, &part, true);
+	ret = recovery_get_mmc_part_ex(expanded ? "0#" RECOVERY_SBE1V1K_ARCHIVE : "0#0:HLOS",
+				       &desc, &part, true);
 	if (ret || part.start != RECOVERY_SBE1V1K_HLOS_START ||
 	    part.size != RECOVERY_SBE1V1K_HLOS_SIZE)
 		return ret ?: -EINVAL;
-	if (require_hlos_1 || layout->id == RECOVERY_SBE1V1K_LAYOUT_MAINLINE) {
+	if (require_hlos_1 || layout->id != RECOVERY_SBE1V1K_LAYOUT_LARGE) {
 		ret = recovery_get_mmc_part_ex("0#0:HLOS_1", &desc, &part,
 						   true);
 		if (ret || part.start != RECOVERY_SBE1V1K_HLOS_1_START ||
 		    part.size != RECOVERY_SBE1V1K_HLOS_1_SIZE)
 			return ret ?: -EINVAL;
 	}
-	if (layout->id == RECOVERY_SBE1V1K_LAYOUT_MAINLINE) {
+	if (layout->id != RECOVERY_SBE1V1K_LAYOUT_LARGE) {
 		ret = part_get_info(desc, 27, &part);
 		if (ret || strcmp((const char *)part.name, "rootfs"))
 			return ret ?: -EINVAL;
@@ -2883,6 +2973,8 @@ static int recovery_detect_sbe1v1k_layout(void)
 		active_sbe1v1k_layout = RECOVERY_SBE1V1K_LAYOUT_FACTORY;
 		return 0;
 	}
+	if (!recovery_verify_sbe1v1k_gpt(&sbe1v1k_layout_expanded, false))
+		return recovery_apply_sbe1v1k_layout(RECOVERY_SBE1V1K_LAYOUT_EXPANDED);
 	if (!recovery_verify_sbe1v1k_gpt(&sbe1v1k_layout_mainline, false))
 		return recovery_apply_sbe1v1k_layout(RECOVERY_SBE1V1K_LAYOUT_MAINLINE);
 	printf("SBE1V1K partition profile is unknown; writes disabled\n");
@@ -3404,11 +3496,17 @@ static bool recovery_previous_boot(struct blk_desc *desc, u8 *data, size_t size,
 
 	if ((!strcmp(marker, "mainline") || !strcmp(marker, "qwrt")) &&
 	    (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE ||
+	     active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_EXPANDED ||
 	     (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY && !factory_gap)))
 		previous = !strcmp(marker, "qwrt") ? RECOVERY_SBE1V1K_LAYOUT_QWRT :
 			RECOVERY_SBE1V1K_LAYOUT_MAINLINE;
+	else if (!strcmp(marker, "expanded") &&
+		 (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE ||
+		  active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE))
+		previous = RECOVERY_SBE1V1K_LAYOUT_EXPANDED;
 	else if (!strcmp(marker, "large") &&
-		 active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
+		 (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE ||
+		  active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_EXPANDED))
 		previous = RECOVERY_SBE1V1K_LAYOUT_LARGE;
 	else
 		return false;
@@ -3505,6 +3603,12 @@ out:
 	return ret;
 }
 
+static bool recovery_loader_supports(enum recovery_sbe1v1k_layout profile, const void *fit)
+{
+	return profile != RECOVERY_SBE1V1K_LAYOUT_EXPANDED ||
+		recovery_fit_string(fit, 0, "sbe1v1k,layout", "expanded-v1");
+}
+
 static bool recovery_is_web_update(const void *fit)
 {
 	return recovery_fit_string(fit, 0, "sbe1v1k,update", "yahuisme,sbe1v1k-web-uboot-v1");
@@ -3546,6 +3650,8 @@ static bool recovery_boot_ready(void)
 	    recovery_read_installed_chainloader_fit(layout, &fit, &size))
 		return false;
 	ret = recovery_validate_chainloader_fit(fit, size);
+	if (!ret && !recovery_loader_supports(active_sbe1v1k_layout, fit))
+		ret = -EINVAL;
 	web_update_ready = !ret && recovery_is_web_update(fit);
 	free(fit);
 	return !ret;
@@ -3609,6 +3715,10 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 	ret = recovery_boot_image(&fit, &size);
 	if (ret)
 		return ret;
+	if (!recovery_loader_supports(layout_id, fit)) {
+		ret = -EINVAL;
+		goto out;
+	}
 	ret = recovery_profile_env(layout_id, ENV_PREFLIGHT_BOOT, NULL, 0);
 	if (ret)
 		goto out;
@@ -3666,7 +3776,8 @@ static unsigned long recovery_firmware_limit(enum recovery_sbe1v1k_layout profil
 {
 	unsigned long limit = env_get_hex("recovery_max", 0);
 	unsigned long max_size = profile == RECOVERY_SBE1V1K_LAYOUT_LARGE ?
-		1024UL << 20 : 129UL << 20;
+		1024UL << 20 : profile == RECOVERY_SBE1V1K_LAYOUT_EXPANDED ?
+		545UL << 20 : 129UL << 20; /* 32 + 512 MiB plus archive overhead */
 
 	return limit ? min(limit, max_size) : max_size;
 }
@@ -3778,6 +3889,16 @@ static int recovery_backup_source_from_partition(struct blk_desc *desc,
 			return -EINVAL;
 	} else {
 		ret = part_get_info(desc, number, &part);
+		/* A profile probe alone cannot prove slot 30 is unused. Surface
+		 * populated entries; only skip a hole confirmed by the live GPT. */
+		if (ret && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_EXPANDED && number == 30) {
+			struct blk_desc *device = NULL;
+			u8 *buf = NULL;
+
+			ret = recovery_read_sbe1v1k_map(active_sbe1v1k_layout, &device, &buf, false);
+			free(buf);
+			return ret || device != desc ? -EIO : -ENOENT;
+		}
 		if (ret || !part.size)
 			return number <= recovery_partition_count(active_sbe1v1k_layout) ? -EIO : -ENOENT;
 	}
@@ -4443,6 +4564,8 @@ static bool recovery_firmware_query(const char *query, enum recovery_sbe1v1k_lay
 {
 	if (profile == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
 		return !strcmp(query, "?format=tar&profile=mainline&board=askey_sbe1v1k");
+	if (profile == RECOVERY_SBE1V1K_LAYOUT_EXPANDED)
+		return !strcmp(query, "?format=tar&profile=expanded&board=askey_sbe1v1k");
 	if (profile == RECOVERY_SBE1V1K_LAYOUT_LARGE)
 		return !strcmp(query, "?format=tar&profile=large&board=askey_sbe1v1k");
 	if (profile == RECOVERY_SBE1V1K_LAYOUT_QWRT && qwrt_button_unlocked)
@@ -4459,6 +4582,8 @@ static int recovery_layout_from_uri(const char *uri,
 	/* Bind a destructive choice to the observed source. No implicit target. */
 	if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
 		prefix = "?from=mainline&layout=";
+	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_EXPANDED)
+		prefix = "?from=expanded&layout=";
 	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_QWRT)
 		prefix = "?from=qwrt&layout=";
 	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE)
@@ -4472,8 +4597,8 @@ static int recovery_layout_from_uri(const char *uri,
 	value += strlen(prefix);
 	if (!strcmp(value, "mainline"))
 		*layout = RECOVERY_SBE1V1K_LAYOUT_MAINLINE;
-	else if (!strcmp(value, "large"))
-		*layout = RECOVERY_SBE1V1K_LAYOUT_LARGE;
+	else if (!strcmp(value, "expanded"))
+		*layout = RECOVERY_SBE1V1K_LAYOUT_EXPANDED;
 	else if (!strcmp(value, "qwrt") && qwrt_button_unlocked)
 		*layout = RECOVERY_SBE1V1K_LAYOUT_QWRT;
 	else
@@ -4500,6 +4625,8 @@ static bool recovery_begin_update(const char *query, size_t size)
 		return false;
 	if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
 		prefix = "?layout=mainline&sha256=";
+	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_EXPANDED)
+		prefix = "?layout=expanded&sha256=";
 	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_QWRT)
 		prefix = "?layout=qwrt&sha256=";
 	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE)
@@ -4727,7 +4854,8 @@ static int recovery_update_boot(struct recovery_status_led_ctrl *status_leds)
 	if (strcmp(hex, update_sha256) || fdt_check_header(update_fit) ||
 	    fit_get_size(update_fit) != recv_total ||
 	    recovery_validate_chainloader_fit(update_fit, recv_total) ||
-	    !recovery_is_web_update(update_fit))
+	    !recovery_is_web_update(update_fit) ||
+	    !recovery_loader_supports(active_sbe1v1k_layout, update_fit))
 		return -EBADMSG;
 
 	readback = recovery_alloc_loader_buffer(recv_total);

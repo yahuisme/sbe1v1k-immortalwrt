@@ -39,15 +39,15 @@ internal static class InstallChecks
     }
 
     internal static byte[] Archive(string layout = Dual, string? metadata = Metadata, Action<byte[]>? alter = null,
-        int kernelSize = 512, string board = Board, string prefix = "askey", string order = "dckr")
+        int kernelSize = 512, string board = Board, string prefix = "askey", string order = "dckr", int rootSize = 96)
     {
-        using var data = new MemoryStream();
+        using var data = new MemoryStream(kernelSize + rootSize + 8192);
         string dir = $"sysupgrade-{prefix}_sbe1v1k/";
         using (var tar = new TarWriter(data, TarEntryFormat.Ustar, true))
         {
             void Add(string name, byte[] bytes) => tar.WriteEntry(new UstarTarEntry(
                 TarEntryType.RegularFile, dir + name) { DataStream = new MemoryStream(bytes) });
-            byte[] fit = new byte[kernelSize], root = new byte[96];
+            byte[] fit = new byte[kernelSize], root = new byte[rootSize];
             WriteUInt32BigEndian(fit, 0xd00dfeed);
             WriteUInt32BigEndian(fit.AsSpan(4), 40);
             "hsqs"u8.CopyTo(root);
@@ -88,7 +88,9 @@ internal static class InstallChecks
             string manual = Path.Combine(temp.FullName, "任意文件名");
             File.WriteAllBytes(manual, archive);
             check(Images.AdjacentFirmware(temp.FullName) == null, "do not guess another file");
-            check(Images.Firmware(manual).Info.Layout == Images.Mark.Dual, "manual without a pin or extension");
+            var manualPackage = Images.Firmware(manual);
+            manualPackage.Recheck("expanded");
+            check(manualPackage.Info.Layout == Images.Mark.Dual, "manual without a pin or extension");
             string path = Path.Combine(temp.FullName, BootPins.FirmwareName);
             File.WriteAllBytes(path, archive);
             check(Images.AdjacentFirmware(temp.FullName) == path, "exact same-folder firmware");
@@ -104,7 +106,7 @@ internal static class InstallChecks
         finally { temp.Delete(true); }
 
         var unmarked = Images.Inspect(Archive("", """{"supported_devices":["compat warning"],"new_supported_devices":["askey,sbe1v1k","spectrum,sbe1v1k"]}"""));
-        check(unmarked.Layout == Images.Mark.Unspecified && unmarked.Accepts("mainline") && unmarked.Accepts("large"), "BOARD only, exact new device");
+        check(unmarked.Layout == Images.Mark.Unspecified && unmarked.Accepts("mainline") && unmarked.Accepts("expanded") && unmarked.Accepts("large"), "BOARD only, exact new device");
         foreach (string layout in new[] { "", Dual, "SBE1V1K_LAYOUT=mainline\n", "SBE1V1K_LAYOUT=large\n" })
             check(!Images.Inspect(Archive(layout)).Accepts("qwrt"), "Askey excludes QWRT: " + layout);
         Reject(() => Images.Inspect(Archive(Qwrt)), "Askey QWRT pin");
@@ -118,7 +120,7 @@ internal static class InstallChecks
         {
             var bytes = Archive("", null, board: Spectrum, prefix: prefix, order: order);
             var info = Images.Inspect(bytes);
-            check(!info.HasFwtool && info.Accepts("mainline") && info.Accepts("qwrt") && !info.Accepts("large"),
+            check(!info.HasFwtool && info.Accepts("mainline") && info.Accepts("expanded") && info.Accepts("qwrt") && !info.Accepts("large"),
                 $"Spectrum {prefix} {order}, no fwtool");
             bytes[^1] = 1;
             Reject(() => Images.Inspect(bytes), "nonzero tail without metadata");
@@ -132,21 +134,29 @@ internal static class InstallChecks
         var damaged = Archive(Qwrt, board: Spectrum);
         damaged[2056] ^= 1;
         Reject(() => Images.Inspect(damaged), "Spectrum CRC");
-        string[] profiles = ["mainline", "large", "qwrt"];
+        string[] profiles = ["mainline", "expanded", "large", "qwrt"];
+        check(profiles.Where(Images.Inspect(Archive()).Accepts).SequenceEqual(new[] { "mainline", "expanded", "large" }),
+            "unchanged dual CONTROL on expanded");
         foreach (string target in profiles)
         {
-            bool large = target == "large";
-            string pin = $"SBE1V1K_LAYOUT={target}\n";
+            string marker = target == "expanded" ? "mainline" : target;
+            string[] accepted = marker == "mainline" ? ["mainline", "expanded"] : [target];
+            string pin = $"SBE1V1K_LAYOUT={marker}\n";
             if (target != "qwrt")
-                check(profiles.Where(Images.Inspect(Archive(pin)).Accepts).SequenceEqual(new[] { target }), "Askey pin " + target);
+                check(profiles.Where(Images.Inspect(Archive(pin)).Accepts).SequenceEqual(accepted), "Askey pin " + target);
             var info = Images.Inspect(Archive(pin, spectrumMeta, board: "BOARD=spectrum,sbe1v1k\n", prefix: "spectrum"));
-            check(info.HasFwtool && profiles.Where(info.Accepts).SequenceEqual(new[] { target }), "Spectrum pin " + target);
-            int kernel = (large ? 32 : 7) << 20, root = (large ? 1024 : 122) << 20, total = (large ? 1024 : 129) << 20;
+            check(info.HasFwtool && profiles.Where(info.Accepts).SequenceEqual(accepted), "Spectrum pin " + target);
+            var (kernel, root, total) = target switch
+            {
+                "expanded" => (32 << 20, 512 << 20, 545 << 20),
+                "large" => (32 << 20, 1024 << 20, 1024 << 20),
+                _ => (7 << 20, 122 << 20, 129 << 20)
+            };
             var limit = info with { Kernel = kernel, Root = root, Total = total };
             check(limit.Accepts(target) && !(limit with { Kernel = kernel + 1 }).Accepts(target) &&
                 !(limit with { Root = root + 1 }).Accepts(target) && !(limit with { Total = total + 1 }).Accepts(target), target + " limits");
         }
-        foreach (string bad in new[] { "\n", "SBE1V1K_LAYOUT=other\n", "SBE1V1K_LAYOUT=large", Dual + "SBE1V1K_LAYOUT=large\n" })
+        foreach (string bad in new[] { "\n", "SBE1V1K_LAYOUT=other\n", "SBE1V1K_LAYOUT=expanded\n", "SBE1V1K_LAYOUT=large", Dual + "SBE1V1K_LAYOUT=large\n" })
             Reject(() => Images.Inspect(Archive(bad)), "CONTROL " + bad.Trim());
         foreach (string bad in new[] { "{", "{}", """{"supported_devices":["askey,sbe1v1k-other"]}""",
             """{"supported_devices":"askey,sbe1v1k"}""", """{"supported_devices":[],"supported_devices":["askey,sbe1v1k"]}""" })
@@ -186,6 +196,9 @@ internal static class InstallChecks
         Reject(() => Images.Inspect(Append(valid, 0, [1])), "inner CRC despite valid outer CRC");
     }
 
+    public static string Expanded(string about) => about.Replace("mainline", "expanded").Replace("7340032", "33554432")
+        .Replace("135266304", "571473920");
+
     public static string Large(string about) => about.Replace("mainline","large").Replace("7340032","33554432")
         .Replace("135266304", "1073741824").Replace("/dev/mmcblk0p27","PARTLABEL=rootfs").Replace("0#rsvd_2","0#chainloader");
 
@@ -201,7 +214,19 @@ internal static class InstallChecks
         firmware_max = 0, rootarg = "", uboot_part = "", firmware_locked = 1, web_update = 0
     });
 
-    public static async Task FactoryInstall(Recovery.Backup saved, string factoryMap, string map, string largeMap,
+    internal sealed record Maps(string Mainline, string Expanded, string Large);
+
+    // Independent wire expectations, not Recovery.Target.
+    static string Destination(Recovery.Plan plan, string source) => plan switch
+    {
+        Recovery.Plan.SystemOnly => source,
+        Recovery.Plan.Mainline => "mainline",
+        Recovery.Plan.Expanded => "expanded",
+        Recovery.Plan.Qwrt => "qwrt",
+        _ => throw new Exception("Unexpected installation choice")
+    };
+
+    public static async Task FactoryInstall(Recovery.Backup saved, string factoryMap, Maps maps,
         string about, Action<bool, string> check)
     {
         foreach (var plan in Enum.GetValues<Recovery.Plan>())
@@ -210,8 +235,8 @@ internal static class InstallChecks
             bool qwrt = plan == Recovery.Plan.Qwrt;
             var bytes = qwrt ? Archive(Qwrt, null, board: Spectrum) : Archive();
             var package = new Images.Package(bytes, Images.Inspect(bytes));
-            var fake = new Protocol(false, plan == Recovery.Plan.Large, false, "", map, largeMap, about,
-                bytes, () => { }, saved.Device.Factory, factoryMap, stale, toQwrt: qwrt);
+            var fake = new Protocol("factory", Destination(plan, "factory"), false, "", maps, about,
+                bytes, () => { }, saved.Device.Factory, factoryMap, stale);
             using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
             bool success = false;
             try
@@ -226,7 +251,7 @@ internal static class InstallChecks
         }
     }
 
-    public static async Task QwrtInstall(Recovery.Backup saved, string map, string largeMap, string about, Action<bool, string> check)
+    public static async Task QwrtInstall(Recovery.Backup saved, Maps maps, string about, Action<bool, string> check)
     {
         bool fromQwrt = saved.Device.Profile == "qwrt";
         foreach (var plan in Enum.GetValues<Recovery.Plan>())
@@ -243,8 +268,8 @@ internal static class InstallChecks
                 var bytes = fault == "wrongTarget" ? qwrt ? Archive() : Archive(Qwrt, board: Spectrum)
                     : qwrt ? Archive("", null, board: Spectrum, prefix: "spectrum", order: "krc") : Archive();
                 var package = new Images.Package(bytes, Images.Inspect(bytes));
-                var fake = new Protocol(saved.Device.Large, plan == Recovery.Plan.Large, keep, fault, map, largeMap,
-                    about, bytes, () => { }, fromQwrt: fromQwrt, toQwrt: qwrt);
+                var fake = new Protocol(saved.Device.Profile, Destination(plan, saved.Device.Profile), keep, fault,
+                    maps, about, bytes, () => { });
                 using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
                 var source = fault == "small" ? saved with { CanMainline = false } : saved;
                 bool success = false;
@@ -262,10 +287,23 @@ internal static class InstallChecks
         }
     }
 
-    public static async Task Run(Recovery.Backup saved, string map, string largeMap, string about, Action<bool, string> check)
+    public static async Task Run(Recovery.Backup saved, Maps maps, string about, Action<bool, string> check)
     {
-        if (!saved.Device.Large) CheckArchive(check);
-        await QwrtInstall(saved, map, largeMap, about, check);
+        string origin = saved.Device.Profile;
+        if (origin == "mainline") CheckArchive(check);
+        if (origin == "large")
+        {
+            // Exercise the parser and actual migration with a tar that fits only expanded.
+            var bytes = Archive("", null, kernelSize: 8 << 20, board: Spectrum, rootSize: 123 << 20);
+            var package = new Images.Package(bytes, Images.Inspect(bytes));
+            check(package.Info.Accepts("expanded") && !package.Info.Accepts("mainline") && !package.Info.Accepts("qwrt") &&
+                !package.Info.Accepts("large") && package.Info.Total > (129 << 20), "expanded-only Spectrum archive");
+            var fake = new Protocol(origin, "expanded", false, "", maps, about, bytes, () => { });
+            using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
+            await Recovery.Install(client, saved, package, Recovery.Plan.Expanded, _ => { }, CancellationToken.None);
+            check(fake.Posts == 4 && fake.FinalReads == 1, "large to expanded above both mainline limits");
+        }
+        await QwrtInstall(saved, maps, about, check);
         byte[] original = Archive();
         string pin = Convert.ToHexString(SHA256.HashData(original));
         Images.VerifyFirmware(original, pin);
@@ -274,7 +312,7 @@ internal static class InstallChecks
         // Faults only need the two real files used to identify the device.
         var identity = saved with { Manifest = saved.Manifest.Where(row =>
             row.FileName is "partitions.json" or "p20-0_ART.img").ToArray() };
-        foreach (var plan in new[] { Recovery.Plan.SystemOnly, Recovery.Plan.Mainline, Recovery.Plan.Large })
+        foreach (var plan in new[] { Recovery.Plan.SystemOnly, Recovery.Plan.Mainline, Recovery.Plan.Expanded })
         foreach (var (fault, step) in new[] { ("",4), ("initial",4), ("old",0), ("device",0), ("busy",0),
             ("corrupt",0), ("wrongTarget",0), ("pin",0), ("changed",0), ("webIdle",0), ("staleIdle",0),
             ("badArtHeader",0), ("prepare",1), ("stalePrepare",1), ("refusePrepare",1), ("beforeBody",2),
@@ -282,7 +320,8 @@ internal static class InstallChecks
             ("badRefusal",2), ("missingError",2), ("afterErase",2), ("afterEraseLoss",2),
             ("refuseBoot",3), ("refuseBootPlanned",3), ("badBootRefusal",3), ("lateRefusal",3),
             ("failedBoot",3), ("badBootFailure",3), ("failedGpt",3),
-            ("validation",2), ("migration",3), ("capacity",3), ("profile",3), ("staleLayout",3),
+            ("validation",2), ("migration",3), ("capacity",3), ("profile",3), ("staleLayout",3), ("staleMap",3),
+            ("sourceProfile",0), ("small",0), ("changedMap",0), ("changedAfter",3),
             ("map",3), ("noBoot",3), ("shortBoot",3), ("wrongBootTotal",3), ("staleBoot",3),
             ("webBoot",3), ("bootReset",3), ("lostPlan",3), ("commit",4), ("shortErase",4), ("wrongProgress",4),
             ("unexpectedErase",1), ("webId",4), ("wrongPlan",4), ("progress",4),
@@ -296,19 +335,23 @@ internal static class InstallChecks
             if (keep && (step == 3 || fault is "initial" or "validation" or "commit" or "refuseCommit")) continue;
             if (!keep && fault is "afterErase" or "afterEraseLoss") continue;
             int expected = keep && step == 4 ? 2 : step;
-            bool large = keep ? saved.Device.Large : plan == Recovery.Plan.Large;
-            if (fault == "staleLayout" && saved.Device.Large == large) continue;
+            string target = Destination(plan, origin);
+            if ((fault is "staleLayout" or "staleMap") && origin == target) continue;
+            if (fault == "changedAfter" && origin != target) continue;
+            bool legacyOnly = fault == "small" && target == "large";
+            if (legacyOnly) expected = 2;
             bool initial = fault == "initial";
             var source = initial ? saved with { Device = saved.Device with { Ready = false } }
-                : fault == "" ? saved : identity;
+                : fault == "small" ? identity with { CanMainline = false } : fault == "" ? saved : identity;
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            var fake = new Protocol(saved.Device.Large, large, keep, fault, map, largeMap, about, original, limit.Cancel);
+            var upload = legacyOnly ? Archive("SBE1V1K_LAYOUT=large\n") : original;
+            var fake = new Protocol(origin, target, keep, fault, maps, about, upload, limit.Cancel);
             using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
             bool success = false, refused = false, failed = false, cancelled = false;
             var phases = new List<Recovery.Phase>();
             try
             {
-                var bytes = fault == "wrongTarget" ? Archive(large ? "SBE1V1K_LAYOUT=mainline\n" : "SBE1V1K_LAYOUT=large\n") : original;
+                var bytes = fault == "wrongTarget" ? Archive(target == "large" ? "SBE1V1K_LAYOUT=mainline\n" : "SBE1V1K_LAYOUT=large\n") : upload;
                 var package = new Images.Package(bytes, Images.Inspect(bytes));
                 if (fault == "corrupt")
                 {
@@ -327,23 +370,25 @@ internal static class InstallChecks
             catch (Recovery.WriteFailed) { failed = true; }
             catch (OperationCanceledException) when (limit.IsCancellationRequested) { cancelled = true; }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
-            check(success == (initial || fault is "" or "transient" or "progress") && fake.Posts == expected &&
+            check(success == (initial || legacyOnly || fault is "" or "transient" or "progress") && fake.Posts == expected &&
                 failed == (fault is "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
                 refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot" or "refuseBootPlanned") &&
                 phases.Contains(Recovery.Phase.UploadAndWrite) == (keep && expected >= 2) &&
-                phases.Contains(Recovery.Phase.Repartition) == (expected >= 3), $"{saved.Device.Large} {plan} {fault}: POST sequence");
+                phases.Contains(Recovery.Phase.Repartition) == (expected >= 3), $"{origin} {plan} {fault}: POST sequence");
             if (fault == "afterErase") check(fake.FinalReads == 2, "refusal after erase indication remains unsafe");
             if (fault == "afterEraseLoss") check(fake.FinalReads == 3, "lost GET must not reset erase evidence");
             if (fault == "transient") check(fake.Interrupted.Count == 4 && fake.ArtInterrupted, "retry status, identity and partial ART");
-            if (step == 4)
+            if (step == 4 || legacyOnly)
             {
                 bool acknowledged = fault != "commit";
                 int reads = !acknowledged ? 0 : fault == "progress" ? 4 : fault is "lostStatus" or "transient" ? 3 : 1;
                 check(phases.Contains(keep ? Recovery.Phase.UploadAndWrite : Recovery.Phase.Upload) &&
                     phases.Contains(Recovery.Phase.AwaitWrite) == acknowledged &&
-                    fake.FinalReads == reads, $"{large} {fault}: final write request acknowledgement");
+                    fake.FinalReads == reads, $"{target} {fault}: final write request acknowledgement");
             }
         }
+        // Neither successful migration nor a failed recheck may replace the source inventory.
+        await saved.VerifyAsync();
     }
 
     sealed class InterruptedArt(byte[] data) : MemoryStream(data)
@@ -352,9 +397,8 @@ internal static class InstallChecks
             Position == 0 ? base.ReadAsync(buffer, token) : throw new IOException("interrupted ART stream");
     }
 
-    sealed class Protocol(bool fromLarge, bool large, bool keep, string fault, string map, string largeMap, string about,
-        byte[] file, Action cancel, string factory = "", string factoryMap = "", bool stale = false,
-        bool fromQwrt = false, bool toQwrt = false) : HttpMessageHandler
+    sealed class Protocol(string origin, string layout, bool keep, string fault, Maps maps, string about,
+        byte[] file, Action cancel, string factory = "", string factoryMap = "", bool stale = false) : HttpMessageHandler
     {
         int Step => keep && Posts == 2 ? 4 : Posts;
         public int Posts { get; private set; }
@@ -366,8 +410,7 @@ internal static class InstallChecks
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             string path = req.RequestUri!.PathAndQuery;
-            string origin = factory != "" ? "factory" : fromQwrt ? "qwrt" : fromLarge ? "large" : "mainline";
-            string layout = toQwrt ? "qwrt" : large ? "large" : "mainline";
+            bool toQwrt = layout == "qwrt";
             string suffix = $"?format=tar&profile={layout}&board=askey_sbe1v1k";
             static HttpResponseMessage Text(string s) => new(HttpStatusCode.OK) { Content = new StringContent(s) };
             if (req.Method == HttpMethod.Post)
@@ -408,28 +451,38 @@ internal static class InstallChecks
                 if (path == "/about") return Text(Session(Factory(factory), false, toQwrt));
                 if (path == "/partitions") return Text(factoryMap);
             }
-            bool liveLarge = Step == 0 || fault == "staleLayout" ? fromLarge : large;
             if (path == "/partitions")
             {
-                string rows = liveLarge ? largeMap : map;
+                string rows = (Step == 0 || fault == "staleMap" ? origin : layout) switch
+                {
+                    "expanded" => maps.Expanded,
+                    "large" => maps.Large,
+                    _ => maps.Mainline
+                };
+                // Valid geometry, different source snapshot.
+                if (Step == 0 ? fault == "changedMap" : fault == "changedAfter") rows += " ";
                 return Text(Step != 0 && fault == "map" ? rows.Replace("0:HLOS", "bad") : rows);
             }
             if (path == "/about")
             {
-                string profile = liveLarge ? Large(about) : about;
+                string live = Step == 0 || fault == "staleLayout" ? origin : layout;
+                if (Step == 0 && fault == "sourceProfile") live = origin == "expanded" ? "mainline" : "expanded";
+                string profile = live switch
+                {
+                    "expanded" => Expanded(about),
+                    "large" => Large(about),
+                    _ => about
+                };
                 if (fault == "pin") profile = profile.Replace(BootPins.SecondSha, "wrong");
                 if (fault == "changed" || (Posts != 0 && fault == "noBoot") || (Posts == 0 && fault == "initial"))
                     profile = profile.Replace("boot_ready\":1", "boot_ready\":0");
                 if (fault == "old") profile = profile.Replace("sbe_api\":4", "sbe_api\":3");
-                // Simulate a smaller source ceiling without allocating a 130 MiB test image.
-                if (Posts == 0 && fault == "initial" && !fromLarge && large)
-                    profile = profile.Replace("135266304", "4096");
-                if (Posts != 0 && fault == "capacity")
-                    profile = profile.Replace(liveLarge ? "1073741824" : "135266304", "4095");
+                // Only the target ceiling applies on geometry changes.
+                if (Posts == 0 && fault == "initial" && origin != layout || Posts != 0 && fault == "capacity")
+                    profile = profile.Replace(live switch { "expanded" => "571473920", "large" => "1073741824", _ => "135266304" }, "4095");
                 if (Posts != 0 && fault == "profile") profile = profile.Replace("locked\":0", "locked\":1");
-                bool liveQwrt = Step == 0 || fault == "staleLayout" ? fromQwrt : toQwrt;
-                bool unlocked = (fromQwrt || toQwrt) && fault != "locked" && !(Step != 0 && fault == "relocked");
-                return Text(fault == "missingGrant" ? profile : Session(profile, liveQwrt, unlocked));
+                bool unlocked = (origin == "qwrt" || toQwrt) && fault != "locked" && !(Step != 0 && fault == "relocked");
+                return Text(fault == "missingGrant" ? profile : Session(profile, live == "qwrt", unlocked));
             }
             if (path == "/backup/partition-20.bin")
             {

@@ -214,7 +214,7 @@ function checkNativeLayouts() {
   assert.doesNotMatch(update, /write_sbe1v1k_gpt|profile_env|ENV_WRITE_BOOT|change_sbe1v1k_profile/);
   const gates = ['recovery_verify_sbe1v1k_gpt(layout, true)', 'recovery_boot_ready()',
     'recovery_fit_digest(', 'strcmp(hex, update_sha256)', 'recovery_validate_chainloader_fit(',
-    'recovery_is_web_update(', 'recovery_install_chainloader_fit('];
+    'recovery_is_web_update(', 'recovery_loader_supports(', 'recovery_install_chainloader_fit('];
   let last = -1;
   for (const gate of gates) {
     assert.ok(update.indexOf(gate) > last, `pre-erase guard: ${gate}`);
@@ -240,6 +240,7 @@ function checkNativeLayouts() {
   for (const [route, size] of [[migration, 'size'], [update, 'recv_total']]) {
     const reserve = route.indexOf(`readback = recovery_alloc_loader_buffer(${size})`);
     const firstWrite = route.indexOf(route === migration ? 'recovery_write_sbe1v1k_gpt(' : 'recovery_install_chainloader_fit(');
+    assert.ok(route.indexOf('recovery_loader_supports(') > 0 && route.indexOf('recovery_loader_supports(') < reserve);
     assert.ok(reserve > 0 && reserve < firstWrite, 'reserve loader readback before GPT or erase');
     assert.match(route.slice(reserve, firstWrite), /if \(!readback\)[^}]*-ENOMEM/);
     assert.match(route.slice(firstWrite), /recovery_install_chainloader_fit\([^;]+, readback\);[\s\S]*free\(readback\);/);
@@ -250,6 +251,10 @@ function checkNativeLayouts() {
     assert.ok(install.includes(gate) && install.indexOf(gate) < install.indexOf('recovery_mmc_erase_resolved('));
   assert.match(install, /blk_dwrite[\s\S]*blk_dread[\s\S]*memcmp\(readback, fit, fit_size\)[\s\S]*recovery_validate_chainloader_fit\(readback/);
   const source = src.split('static int recovery_backup_source_from_partition(')[1].split('\n}')[0];
+  // A loose profile probe is not proof that p30 is empty. Never hide an actual p30.
+  const slot = source.indexOf('if (ret && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_EXPANDED && number == 30)');
+  assert.ok(source.indexOf('part_get_info(desc, number, &part)') > 0 && slot > source.indexOf('part_get_info(desc, number, &part)'));
+  assert.match(source.slice(slot), /recovery_read_sbe1v1k_map\(active_sbe1v1k_layout, &device, &buf, false\)[\s\S]*return ret \|\| device != desc \? -EIO : -ENOENT;/);
   assert.match(source, /part_get_info\([\s\S]*if \(ret \|\| !part.size\)\s*return number <= recovery_partition_count\(active_sbe1v1k_layout\) \? -EIO : -ENOENT;/);
   const count = src.split('static int recovery_partition_count(')[1].split('\n}')[0];
   for (const layout of ['mainline', 'large']) {
@@ -262,20 +267,79 @@ function checkNativeLayouts() {
   assert.match(src, /recv_off != recv_total[\s\S]*flash_request = -1;/);
   const macros = new Map([...src.matchAll(/^#define (RECOVERY_\w+)\s+(\S+)/gm)].map(m => [m[1], m[2]]));
   const value = key => parseInt(macros.get(key) || key, 10);
-  for (const [layout, rows] of [['mainline', partitions()], ['large', largeRows()]]) {
+  for (const [layout, rows] of [['mainline', partitions()], ['large', largeRows()], ['expanded', expandedRows()]]) {
     const tail = src.split(`sbe1v1k_${layout}_tail[] = {`)[1].split('};')[0];
-    const entries = [...tail.matchAll(/\{\s*"(\w+)",\s*(\w+),\s*(\w+),\s*([\w"-]+)\s*\}/g)];
-    assert.equal(entries.length, rows.length - 28);
+    const entries = [...tail.matchAll(/\{\s*"([\w:]+)",\s*(\w+),\s*(\w+),\s*([\w"-]+)\s*\}/g)];
+    if (layout === 'expanded') {
+      assert.equal(macros.get('RECOVERY_SBE1V1K_ARCHIVE'), '"stock_hlos"');
+      assert.equal(entries.length, 8);
+      assert.match(tail, /rootfs_data[^}]+},\s*\{ 0 \},/);
+      assert.deepEqual(rows.filter(p => p.number >= 36), partitions().filter(p => p.number >= 36));
+    } else assert.equal(entries.length, rows.length - 28);
     for (const [i, [, name, start, blocks, guid]] of entries.entries()) {
       const row = rows[i + 28];
       assert.deepEqual([name, value(start), value(blocks)],
-        [row.name, row.start, i === entries.length - 1 ? 0 : row.blocks]);
+        [row.name, row.start, layout !== 'expanded' && i === entries.length - 1 ? 0 : row.blocks]);
       assert.match(macros.get(guid) || guid, /^"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}"$/);
     }
   }
 }
 
+const expandedInfo = {layout: 'expanded', kernel_pad: 32 * MiB, firmware_max: 545 * MiB};
+function expandedRows() {
+  const rows = partitions().filter(p => p.number !== 30);
+  const resized = {25:['stock_hlos',7], 27:['rootfs',512], 28:['0:HLOS',32], 29:['rootfs_data',1024], 35:['usr_app',724]};
+  let start = 34;
+  for (const p of rows.slice(2)) {
+    if (resized[p.number]) {
+      const [name, mib] = resized[p.number];
+      Object.assign(p, {name, blocks: mib * 2048, size: mib * MiB});
+    }
+    p.start = start;
+    start += p.blocks;
+  }
+  assert.equal(rows.find(p => p.number === 40).start, 5201954);
+  return rows;
+}
+async function checkExpanded() {
+  const info = expandedInfo;
+  for (const control of [board, board + pin, board + dual, spectrum]) {
+    const p = await page(info, expandedRows());
+    await p.select(image(control), 'third-party.bin');
+    assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
+    flashFirmware(p);
+    assert.equal(p.posts[0].url, '/action/prepare/firmware?format=tar&profile=expanded&board=askey_sbe1v1k');
+  }
+  const wide = await page(info, expandedRows());
+  await wide.select(image(board, squashfs(), Buffer.concat([fit(), Buffer.alloc(7 * MiB)])));
+  assert.equal(wide.get('upload-button').disabled, false, wide.get('file-help').textContent);
+  // Exercise the actual limit checks without allocating a half-GiB Blob in CI.
+  const ctx = wide.context;
+  ctx.firmwareInfo = {...ctx.firmwareInfo, kernel:32*MiB, root:512*MiB};
+  ctx.selectedFile = {size:545*MiB};
+  assert.equal(ctx.fileError(), '');
+  ctx.firmwareInfo.root++;
+  assert.match(ctx.fileError()[1], /512 MiB/);
+  ctx.firmwareInfo.root--;
+  ctx.selectedFile.size++;
+  assert.ok(ctx.fileError() && !wide.posts.length);
+  const stale = expandedRows();
+  stale.splice(stale.findIndex(p => p.number === 31), 0, partitions().find(p => p.number === 30));
+  for (const parts of [partitions(), largeRows(), stale,
+                        expandedRows().map(p => p.number === 25 ? {...p, name:'0:HLOS'} : p),
+                        expandedRows().map(p => p.number === 28 ? {...p, name:'kernel'} : p),
+                        expandedRows().filter(p => p.number !== 42),
+                        expandedRows().map(p => p.number === 42 ? {...p, start:p.start+1} : p)]) {
+    const p = await page(info, parts);
+    await p.select(image());
+    assert.ok(p.get('upload-button').disabled && !p.posts.length);
+  }
+  const p = await page(info, expandedRows());
+  await p.select(image(board + pin.replace('mainline', 'large')));
+  assert.ok(p.get('upload-button').disabled && !p.posts.length);
+}
 async function checkLarge() {
+  await checkExpanded();
   checkNativeLayouts();
   const largeQuery = '?format=tar&profile=large&board=askey_sbe1v1k';
   for (const bad of ['chainloader', 'kernel', 'rootfs', 'rootfs_data', '0:HLOS', '0:HLOS_1']) {
@@ -397,14 +461,21 @@ async function checkUpdate() {
   const file = process.argv[4] || (path.basename(process.argv[2]) === 'recovery.html' &&
     path.join(path.dirname(process.argv[2]), name));
   const bytes = file ? fs.readFileSync(file) : Buffer.concat([fit(256), Buffer.alloc(216)]);
-  if (!file) bytes.write('yahuisme,sbe1v1k-web-uboot-v1\0', 76);
+  if (!file) bytes.write('yahuisme,sbe1v1k-web-uboot-v1\0expanded-v1\0', 76);
   const digest = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
   const ready = {boot_sha256: '', web_update: 1};
   async function select(p, data = bytes) {
     await p.select(new Blob([data]), name);
     return p.visible('upload-button');
   }
+  const old = Buffer.from(bytes);
+  const capability = old.subarray(0, 4096).indexOf('expanded-v1\0');
+  assert.ok(capability > 0);
+  old[capability] = 0;
+  const expanded = await page({...ready, ...expandedInfo}, expandedRows(), '#uboot');
+  assert.ok((await select(expanded, old)).disabled && !expanded.posts.length);
   const lost = await page(ready, partitions(), '#uboot');
+  assert.equal((await select(lost, old)).disabled, false);
   for (const size of [0, 55, 56, 63, 64, 65, 4 * MiB]) {
     const input = new Uint8Array(size).fill(0xa5);
     assert.equal(lost.context.updateSha256(input.buffer),
@@ -435,7 +506,7 @@ async function checkUpdate() {
     assert.match(p.get('view-copy').textContent, /自动重启.*网卡.*原设置.*原管理地址/);
     assert.equal(p.posts.length, 1);
   }
-  for (const [state, rows] of [[ready, partitions()], [{...ready, ...largeInfo}, largeRows()],
+  for (const [state, rows] of [[ready, partitions()], [{...ready, ...expandedInfo}, expandedRows()], [{...ready, ...largeInfo}, largeRows()],
                                [{...ready, ...lockedQwrt}, partitions()]]) {
     const p = await page(state, rows, '#uboot');
     const save = p.visible('backup-boot'), urls = [], doc = p.context.document;
@@ -1252,6 +1323,6 @@ async function main() {
   assert.doesNotMatch(html, /data-view="layout"|<option[^>]+value="qwrt"/);
   for (const text of ['U-Boot', '/partitions', '/about', '擦除', '上传', '写入'])
     assert.ok(html.includes(text), text);
-  console.log('OK: full mainline + large GPT, QWRT session lock, Spectrum and Askey images, fwtool CRC32, refusals, live layout/lock, in-place Web U-Boot, timeout/late events, single backup and offline zh/en UI');
+  console.log('OK: full mainline + expanded + legacy large GPT, QWRT session lock, Spectrum and Askey images, fwtool CRC32, refusals, live layout/lock, in-place Web U-Boot, timeout/late events, single backup and offline zh/en UI');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -11,12 +11,12 @@ namespace Assistant;
 
 internal static partial class Recovery
 {
-    internal enum Plan { SystemOnly, Mainline, Large, Qwrt }
+    internal enum Plan { SystemOnly, Mainline, Expanded, Qwrt }
     internal static string Target(Plan plan, Device source) => plan switch
     {
         Plan.SystemOnly => source.Profile,
         Plan.Mainline => "mainline",
-        Plan.Large => "large",
+        Plan.Expanded => "expanded",
         Plan.Qwrt => "qwrt",
         _ => throw new UiText("未知安装方式。", "Unknown installation mode.").Invalid()
     };
@@ -98,11 +98,11 @@ internal static partial class Recovery
                 throw new UiText("QWRT 解锁已失效，未提交固件。", "QWRT unlock lost. Firmware not committed.").Invalid();
             }
             string json = await InstallRead(ct => Read(client, "/partitions", ct, install: true), token);
-            var live = Layout.Parse(json, large: device.Large, factory: device.Factory);
+            var live = Layout.Parse(json, profile: device.Profile, factory: device.Factory);
             string Expected(string name) => saved.Manifest.Single(row => row.FileName == name).Digest;
             if (!large && !live.CanMainline) throw new UiText("容量不足，无法使用目标布局。",
                 "Not enough storage for the target layout.").Invalid();
-            if (source.Factory == device.Factory && source.Large == device.Large && !string.Equals(Expected("partitions.json"),
+            if ((!migrated || !source.ChangesGeometry(target)) && !string.Equals(Expected("partitions.json"),
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))), StringComparison.OrdinalIgnoreCase))
                 throw new UiText("当前分区表与备份不符。",
                     "The partition table no longer matches the backup.").Invalid();

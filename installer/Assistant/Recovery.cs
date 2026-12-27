@@ -27,7 +27,9 @@ internal static partial class Recovery
     internal sealed record Device(string Profile, bool Ready, bool Paired, string Factory = "", string Block = "")
     {
         public bool Large => Profile == "large";
-        public bool ChangesGeometry(string target) => Factory != "" || Large != (target == "large");
+        // Only QWRT and mainline share a GPT. Profile identity still differs.
+        static string Geometry(string profile) => profile == "qwrt" ? "mainline" : profile;
+        public bool ChangesGeometry(string target) => Factory != "" || Geometry(Profile) != Geometry(target);
     }
 
     // GetProperty otherwise accepts the last occurrence of a conflicting field.
@@ -77,9 +79,10 @@ internal static partial class Recovery
             "Layout conflicts with migration status.").Invalid();
         // Backup-only also works with earlier project recovery pages. Never write to those.
         long max = data.GetProperty("firmware_max").GetInt64();
-        if (string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()) || max <= 0 || max < bytes || max > ((large ? 1024L : 129L) << 20) ||
-            layout is not ("mainline" or "large" or "qwrt") ||
-            data.GetProperty("kernel_pad").GetInt64() != ((large ? 32L : 7L) << 20) ||
+        var limits = Images.Limits(layout ?? "");
+        if (string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()) || max <= 0 || max < bytes || max > limits.Total ||
+            layout is not ("mainline" or "expanded" or "large" or "qwrt") ||
+            data.GetProperty("kernel_pad").GetInt64() != limits.Kernel ||
             data.GetProperty("rootarg").GetString() != (large ? "PARTLABEL=rootfs" : "/dev/mmcblk0p27") ||
             data.GetProperty("uboot_part").GetString() != (large ? "0#chainloader" : "0#rsvd_2") ||
             data.GetProperty("firmware_locked").GetInt32() != (blocked || layout == "qwrt" && !qwrtUnlocked ? 1 : 0))
@@ -246,7 +249,7 @@ internal static partial class Recovery
         string about = await Read(client, "/about", token);
         var device = Validate(new UiText("恢复环境 /about", "Recovery environment /about"), about, value => CheckProfile(value));
         string json = await Read(client, "/partitions", token);
-        var layout = Validate(new UiText("分区清单 /partitions", "Partition list /partitions"), json, value => Layout.Parse(value, full, device.Large, device.Factory,
+        var layout = Validate(new UiText("分区清单 /partitions", "Partition list /partitions"), json, value => Layout.Parse(value, full, device.Profile, device.Factory,
             criticalOnly: device.Block == "gpt" && !device.Paired && !full));
         return await SavePartitions(client, folder, log, token, progress, full, layout.Images,
             (about, json, device, layout.CanMainline));

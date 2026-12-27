@@ -89,7 +89,20 @@ sbe1v1k_ranges() {
 sbe1v1k_targets() {
 	local part
 	sbe1v1k_ranges || return 1
-	sbe1v1k_part 25 0:HLOS 81954 14336 && sbe1v1k_part 26 0:HLOS_1 96290 14336 || return 1
+	sbe1v1k_part 26 0:HLOS_1 96290 14336 || return 1
+	# Never let a failed Expanded image check fall through to another writer.
+	if sbe1v1k_part 25 stock_hlos 81954 14336; then
+		sbe1v1k_part 27 rootfs 110626 1048576 && sbe1v1k_part 28 0:HLOS 1159202 65536 &&
+			sbe1v1k_part 29 rootfs_data 1224738 2097152 && [ ! -e /sys/class/block/mmcblk0p30 ] &&
+			sbe1v1k_part 31 econfig 3321890 16384 && sbe1v1k_part 40 rsvd_2 5201954 65536 &&
+			sbe1v1k_part 42 user_data 5398562 9850846 || return 1
+		EMMC_KERN_DEV=/dev/mmcblk0p28
+		EMMC_ROOT_DEV=/dev/mmcblk0p27
+		EMMC_DATA_DEV=/dev/mmcblk0p29
+		sbe1v1k_image "$1" mainline 32 512
+		return $?
+	fi
+	sbe1v1k_part 25 0:HLOS 81954 14336 || return 1
 	if sbe1v1k_part 27 rootfs 110626 249856 && sbe1v1k_part 28 rootfs_1 360482 249856 &&
 	   sbe1v1k_part 29 rootfs_data 610338 1048576 && sbe1v1k_part 40 rsvd_2 5201954 65536; then
 		EMMC_KERN_DEV=/dev/mmcblk0p25

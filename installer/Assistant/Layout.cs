@@ -23,6 +23,15 @@ internal sealed class Layout
         ("rsvd_3",131072), ("user_data",9850846), ("ASKEYMFC",0)
     ];
 
+    // p25 keeps its bytes under a new name. The active kernel is p28.
+    // /partitions omits p30. A smaller usr_app keeps p36..43 at their original LBAs.
+    static readonly (string Name, long Blocks)[] Expanded = [
+        .. Mainline.Take(24), ("stock_hlos",14336), ("0:HLOS_1",14336),
+        ("rootfs",1048576), ("0:HLOS",65536), ("rootfs_data",2097152), ("",0),
+        ("econfig",16384), ("edata",32768), ("log",262144), ("persist",32768),
+        ("usr_app",1482752), .. Mainline.Skip(35)
+    ];
+
     static readonly (string Name, long Blocks)[] Large = [
         .. Mainline.Take(26), ("chainloader",8192), ("kernel",65536), ("rootfs",2097152), ("rootfs_data",0)
     ];
@@ -41,21 +50,28 @@ internal sealed class Layout
     static InvalidDataException Bad(UiText what) =>
         (new UiText("备份核对失败：", "Backup verification failed: ") + what).Invalid();
 
-    public static Layout Parse(string json, bool full = false, bool large = false, string factory = "", bool criticalOnly = false)
+    public static Layout Parse(string json, bool full = false, string profile = "mainline", string factory = "", bool criticalOnly = false)
     {
         using var doc = JsonDocument.Parse(json);
         Recovery.RequireUniqueFields(doc.RootElement);
         var rows = doc.RootElement.GetProperty("partitions");
-        var map = large ? Large : Mainline;
-        if (factory is not ("" or "tail" or "gap" or "compact") || (large && factory != ""))
+        var map = profile switch
+        {
+            "mainline" or "qwrt" or "factory" => Mainline,
+            "expanded" => Expanded,
+            "large" => Large,
+            _ => throw Bad(new UiText("未知布局", "unknown layout"))
+        };
+        bool large = profile == "large";
+        if (factory is not ("" or "tail" or "gap" or "compact") || (profile == "factory") != (factory != ""))
             throw Bad(new UiText("原厂迁移状态不符", "unexpected stock migration state"));
-        bool missing = factory is "gap" or "compact";
+        int omitted = profile == "expanded" ? 30 : factory is "gap" or "compact" ? 26 : 0;
         // Only a GPT-locked, unpaired device can use the reduced inventory.
         // Verify the prefix and the boot slot at their canonical offsets, never
         // derive a filename, download target or install capacity from other rows.
         int boot = large ? 27 : 40;
         if (criticalOnly && (full || factory != "")) throw Bad(new UiText("仅限关键分区备份", "critical partitions only"));
-        if (criticalOnly ? rows.GetArrayLength() < 29 : rows.GetArrayLength() != map.Length + 2 - (missing ? 1 : 0))
+        if (criticalOnly ? rows.GetArrayLength() < 29 : rows.GetArrayLength() != map.Length + 2 - (omitted != 0 ? 1 : 0))
             throw Bad(new UiText("分区数量不符", "unexpected partition count"));
         var files = new List<BackupImage>();
         long next = 34;
@@ -74,7 +90,8 @@ internal sealed class Layout
             string? name = row.GetProperty("name").GetString();
             // Never use a device-provided URL or filename as a download target.
             // A gap keeps physical GPT numbering; compact omits the empty entry.
-            int number = i - 1 + (missing && i >= 27 ? 1 : 0);
+            int number = i - 1;
+            if (omitted != 0 && number >= omitted) number++;
             if (criticalOnly && i >= 2)
             {
                 number = row.GetProperty("number").GetInt32();
@@ -96,7 +113,7 @@ internal sealed class Layout
                 files.Add(new(route, $"emmc-boot{i}.img", size));
                 continue;
             }
-            if (missing && number == 27) next += Mainline[25].Blocks;
+            if (omitted == 26 && number == 27) next += Mainline[25].Blocks;
             var expected = map[number - 1];
             if (kind != "gpt" || id != $"partition-{actual}" || row.GetProperty("number").GetInt32() != actual ||
                 name != expected.Name || (!criticalOnly && start != next) || (expected.Blocks != 0 && expected.Blocks != blocks))

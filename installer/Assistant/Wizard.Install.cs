@@ -6,14 +6,15 @@ namespace Assistant;
 public partial class Wizard
 {
     Recovery.Plan Selection => KeepBoot.IsChecked == true ? Recovery.Plan.SystemOnly
-        : Expanded.IsChecked == true ? Recovery.Plan.Large
+        : Expanded.IsChecked == true ? Recovery.Plan.Expanded
         : Qwrt.IsChecked == true ? Recovery.Plan.Qwrt : Recovery.Plan.Mainline;
 
     static UiText ProfileName(string profile) => profile switch
     {
         "factory" => new("原厂布局", "Stock layout"),
         "mainline" => new("默认布局", "Mainline"),
-        "large" => new("大分区", "Large"),
+        "expanded" => new("大分区（expanded）", "Expanded"),
+        "large" => new("旧版大分区（large）", "Legacy Large"),
         "qwrt" => new UiText("QWRT", "QWRT"),
         _ => throw new InvalidOperationException()
     };
@@ -30,12 +31,12 @@ public partial class Wizard
         var choices = new List<RadioButton>();
         if (source.Ready && Fits(source.Profile)) choices.Add(KeepBoot);
         if (Fits("mainline")) choices.Add(Standard);
-        if (Fits("large")) choices.Add(Expanded);
+        if (Fits("expanded")) choices.Add(Expanded);
         if (Fits("qwrt")) choices.Add(Qwrt);
         foreach (var option in new[] { KeepBoot, Standard, Expanded, Qwrt })
             option.Visibility = choices.Count > 1 && choices.Contains(option) ? Visibility.Visible : Visibility.Collapsed;
         if (choices.Count == 0) return false;
-        var currentProfile = source.Profile switch { "large" => Expanded, "qwrt" => Qwrt, _ => Standard };
+        var currentProfile = source.Profile switch { "expanded" => Expanded, "qwrt" => Qwrt, _ => Standard };
         var preferred = choices.Contains(KeepBoot) ? KeepBoot : choices.Contains(currentProfile) ? currentProfile : choices[0];
         preferred.IsChecked = true;
         return true;
@@ -47,8 +48,12 @@ public partial class Wizard
         if (profile == "qwrt") return new UiText(
             "QWRT 可能擦除 CDT，导致无法启动。\n本次解锁：10 秒内短按 Reset 5 次。",
             "QWRT may erase CDT and prevent booting.\nSession unlock: press Reset 5 times within 10 seconds.");
+        if (profile == "expanded") return new UiText(
+            "请确认固件支持大分区布局，升级时写入 p28 0:HLOS 和 p27 rootfs，否则勿写入。",
+            "Only flash firmware that supports Expanded and upgrades p28 0:HLOS and p27 rootfs.");
         if (info.Layout is not (Images.Mark.Unspecified or Images.Mark.Spectrum)) return "";
-        UiText target = profile == "large" ? new UiText("大分区（升级写入 kernel）", "Large (kernel)") : new UiText("默认布局（升级写入 0:HLOS）", "Mainline (0:HLOS)");
+        UiText target = ProfileName(profile) + (profile == "large"
+            ? new UiText("（升级写入 kernel）", " (kernel)") : new UiText("（升级写入 0:HLOS）", " (0:HLOS)"));
         return new UiText($"固件未声明布局。请确认支持{target.Zh}，否则勿写入。",
             $"No layout specified. Confirm upgrades support {target.En} before flashing.");
     }
@@ -59,7 +64,6 @@ public partial class Wizard
         if (Notice.Visibility == Visibility.Visible) Notify("");
         bool keep = Selection == Recovery.Plan.SystemOnly;
         string profile = Recovery.Target(Selection, saved.Device);
-        bool large = profile == "large";
         UiText action = keep ? new UiText("重装系统", "Reinstall System") : new UiText("完整安装", "Full Install");
         Caption(Write, Standard.Visibility == Visibility.Collapsed && Expanded.Visibility == Visibility.Collapsed &&
             Qwrt.Visibility == Visibility.Collapsed ? action + " · " + ProfileName(profile) : action);
@@ -67,11 +71,25 @@ public partial class Wizard
         UiText warning = Compatibility(package.Info, profile);
         Caption(FirmwareHint, warning);
         FirmwareHint.Visibility = warning.Zh.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        Caption(Impact, keep ? new UiText("保留 Web U-Boot、启动设置和分区表。", "Keeps Web U-Boot, boot settings and the partition table.") :
+        UiText impact = keep ? new UiText("保留 Web U-Boot、启动设置和分区表。", "Keeps Web U-Boot, boot settings and the partition table.") :
             (saved.Device.Factory is "gap" or "compact" ? new UiText("复制第 25 分区到空闲区，补建第 26 分区。", "Copies partition 25 to free space to recreate partition 26. ") : "") +
             (!saved.Device.ChangesGeometry(profile) ? new UiText("保留分区表。", "Keeps the partition table. ") : new UiText("重建分区表，第 27 分区起的数据将丢失。", "Rebuilds the partition table. All data from partition 27 onward will be lost. ")) +
-            new UiText($"更新 Web U-Boot（第 {(large ? 27 : 40)} 分区）和启动设置。", $"Updates Web U-Boot (partition {(large ? 27 : 40)}) and boot settings. ") +
-            ((saved.Device.Large || saved.Device.Factory != "") && !large ? new UiText("覆盖第 25 分区的旧内核，不恢复原厂系统和数据。", "Overwrites the old kernel on partition 25. Does not restore the stock system or data.") : ""));
+            new UiText("更新 Web U-Boot（第 40 分区）和启动设置。", "Updates Web U-Boot (partition 40) and boot settings.");
+        if (profile == "expanded")
+        {
+            impact += saved.Device.ChangesGeometry(profile)
+                ? new UiText("第 25 分区改名为 stock_hlos，保留原内容，但不保证可恢复系统。",
+                    " Renames partition 25 to stock_hlos and keeps its contents. Recovery is not guaranteed.")
+                : new UiText("保留第 25 分区 stock_hlos 的内容，但不保证可恢复系统。",
+                    " Keeps partition 25 (stock_hlos). Recovery is not guaranteed.");
+            impact += new UiText("\n内核 32 MiB，根文件系统 512 MiB，固件包上限 545 MiB（含封装）。\np29 系统可写空间 1 GiB；独立的 p42 user_data（4.70 GiB）需手动挂载。",
+                "\nKernel: 32 MiB. Rootfs: 512 MiB. Package limit: 545 MiB including overhead.\np29: 1 GiB writable overlay. Mount the separate p42 user_data (4.70 GiB) manually.");
+        }
+        else if (saved.Device.Profile == "expanded")
+            impact += new UiText("将覆盖第 25 分区 stock_hlos 的原内容。", " Overwrites the contents of partition 25 (stock_hlos).");
+        else if (!keep && (saved.Device.Large || saved.Device.Factory != ""))
+            impact += new UiText("覆盖第 25 分区的旧内核，不恢复原厂系统和数据。", " Overwrites the old kernel on partition 25. Does not restore the stock system or data.");
+        Caption(Impact, impact);
     }
 
     void ReportInstall(Recovery.Phase phase) => Dispatcher.Invoke(() =>

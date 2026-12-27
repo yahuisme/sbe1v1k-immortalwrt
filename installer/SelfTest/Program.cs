@@ -196,6 +196,13 @@ const string profileJson = """{"sbe_api":4,"backup_active":0,"u_boot":"U-Boot te
 Check(!Recovery.CheckProfile(profileJson).Paired, "older recovery is backup only");
 string about = profileJson[..^1] + ",\"boot_ready\":1,\"boot_sha256\":\"" + BootPins.SecondSha + "\"}";
 Check(Recovery.CheckProfile(about) == new Recovery.Device("mainline", true, true), "paired mainline");
+string expandedAbout = InstallChecks.Expanded(about);
+Check(Recovery.CheckProfile(expandedAbout, 545 << 20) == new Recovery.Device("expanded", true, true), "paired expanded");
+Reject(() => Recovery.CheckProfile(expandedAbout, (545 << 20) + 1), "expanded device capacity");
+Reject(() => Recovery.CheckProfile(expandedAbout.Replace("571473920", "571473921")), "expanded advertised maximum");
+Reject(() => Recovery.CheckProfile(expandedAbout.Replace("0#rsvd_2", "0#chainloader")), "expanded loader");
+Reject(() => Recovery.CheckProfile(expandedAbout.Replace("33554432", "7340032")), "expanded kernel pad");
+Reject(() => Recovery.CheckProfile(expandedAbout.Replace("/dev/mmcblk0p27", "PARTLABEL=rootfs")), "expanded rootarg");
 string qwrtLocked = InstallChecks.Session(about, true, false);
 string qwrtOpen = InstallChecks.Session(about, true, true);
 Check(Recovery.CheckProfile(qwrtLocked) == new Recovery.Device("qwrt", true, true) &&
@@ -224,7 +231,40 @@ string[] routes = ["/about", "/partitions", "/backup/boot0.bin", "/backup/boot1.
 string[] names = ["emmc-boot0.img", "emmc-boot1.img",
     .. Layout.Mainline.Take(26).Select((p, i) => $"p{i+1:00}-{p.Name.Replace(':', '_')}.img"), "p40-rsvd_2.img"];
 Check(live.Images.Select(p => p.FileName).SequenceEqual(names), "canonical image names");
-Reject(() => Layout.Parse(json, large: true), "wrong post-migration map");
+// Independent physical LBAs; p30 is absent, p36 onwards match mainline.
+object Partition(int number, string name, long start, long blocks) => new {
+    id = $"partition-{number}", kind = "gpt", path = $"/backup/partition-{number}.bin", number,
+    name, start, blocks, block_size = 512, size = blocks * 512
+};
+object[] expandedRows = [.. rows.Take(26), Partition(25, "stock_hlos", 81954, 14336), rows[27],
+    Partition(27, "rootfs", 110626, 1048576), Partition(28, "0:HLOS", 1159202, 65536),
+    Partition(29, "rootfs_data", 1224738, 2097152), Partition(31, "econfig", 3321890, 16384),
+    Partition(32, "edata", 3338274, 32768), Partition(33, "log", 3371042, 262144),
+    Partition(34, "persist", 3633186, 32768), Partition(35, "usr_app", 3665954, 1482752), .. rows.Skip(37)];
+string expandedJson = Table(expandedRows);
+var fullExpanded = Layout.Parse(expandedJson, full: true, profile: "expanded");
+Check(fullExpanded.CanMainline && fullExpanded.Images.Count == 44 && fullExpanded.TotalBytes == all.TotalBytes &&
+    fullExpanded.Images[26] == new BackupImage("/backup/partition-25.bin", "p25-stock_hlos.img", 7L << 20) &&
+    fullExpanded.Images[28] == new BackupImage("/backup/partition-27.bin", "p27-rootfs.img", 512L << 20) &&
+    fullExpanded.Images[29] == new BackupImage("/backup/partition-28.bin", "p28-0_HLOS.img", 32L << 20) &&
+    fullExpanded.Images[30] == new BackupImage("/backup/partition-29.bin", "p29-rootfs_data.img", 1L << 30) &&
+    fullExpanded.Images.Skip(36).SequenceEqual(all.Images.Skip(37)) && fullExpanded.Images[42].Size == 9850846L * 512,
+    "expanded full map skips p30 and preserves p42 user_data");
+string[] expandedNames = [.. names];
+expandedNames[26] = "p25-stock_hlos.img";
+var criticalExpanded = Layout.Parse(expandedJson, profile: "expanded");
+Check(criticalExpanded.Images.Select(p => p.FileName).SequenceEqual(expandedNames) && criticalExpanded.TotalBytes == live.TotalBytes &&
+    Layout.Parse(expandedJson, profile: "expanded", criticalOnly: true).Images.SequenceEqual(criticalExpanded.Images), "expanded critical p25 and p40");
+Reject(() => Layout.Parse(expandedJson), "expanded is not mainline");
+Reject(() => Layout.Parse(expandedJson.Replace("stock_hlos", "0:HLOS"), profile: "expanded"), "expanded stale p25");
+Reject(() => Layout.Parse(expandedJson.Replace("\"0:HLOS\"", "\"kernel\""), profile: "expanded"), "expanded wrong kernel");
+Reject(() => Layout.Parse(Table(expandedRows.Take(31).Append(rows[31]).Concat(expandedRows.Skip(31))), profile: "expanded"), "expanded must omit p30");
+Reject(() => Layout.Parse(Table(expandedRows.Take(30).Append(Partition(29, "rootfs_data", 1224738, 1048576))
+    .Concat(expandedRows.Skip(31))), profile: "expanded"), "expanded short p29");
+Reject(() => Layout.Parse(expandedJson.Replace("partition-31", "partition-30"), profile: "expanded"), "expanded compact route");
+Reject(() => Layout.Parse(expandedJson.Replace("\"number\":31,", "\"number\":30,"), profile: "expanded"), "expanded compact number");
+Reject(() => Layout.Parse(expandedJson.Replace("user_data", "other"), profile: "expanded"), "expanded p42 label");
+Reject(() => Layout.Parse(json, profile: "large"), "wrong post-migration map");
 var largeRows = rows.Take(28).ToList();
 sector = 110626;
 foreach (var (label, blocks) in new[] { ("chainloader",8192L), ("kernel",65536L), ("rootfs",2097152L), ("rootfs_data",12988349L) })
@@ -235,13 +275,14 @@ foreach (var (label, blocks) in new[] { ("chainloader",8192L), ("kernel",65536L)
     sector += blocks;
 }
 string largeJson = Table(largeRows);
-var fullLarge = Layout.Parse(largeJson, full: true, large: true);
+var fullLarge = Layout.Parse(largeJson, full: true, profile: "large");
 Check(fullLarge.Images.Count == 32 && fullLarge.CanMainline, "full YYH large map");
 long tooSmall = Layout.Mainline.Sum(p => p.Blocks) + 34 - 2281506;
 string smallMap = largeJson.Replace("12988349", tooSmall.ToString())
     .Replace((12988349L * 512).ToString(), (tooSmall * 512).ToString());
-Check(!Layout.Parse(smallMap, large: true).CanMainline, "no space for p43");
-Reject(() => Layout.Parse(Table(largeRows.Append(rows[^1])), large: true), "large stale GPT tail");
+Check(!Layout.Parse(smallMap, profile: "large").CanMainline, "no space for p43");
+Reject(() => Layout.Parse(Table(largeRows.Append(rows[^1])), profile: "large"), "large stale GPT tail");
+var maps = new InstallChecks.Maps(json, expandedJson, largeJson);
 var sandbox = Directory.CreateTempSubdirectory();
 try
 {
@@ -281,6 +322,7 @@ try
         about.Replace("135266304", "1.5"),
         about.Replace("135266304", "135266305"), about.Replace("135266304", "\"135266304\"")];
     foreach (var (profile, table, calls) in invalidProfiles.Select(value => (value, json, 1))
+        .Append((expandedAbout, json, 2)).Append((about, expandedJson, 2))
         .Append((about, "[", 2)).Append((about, json.Replace("rsvd_2", "other"), 2)))
     {
         var device = new FakeDevice(profile, table, routes, names, "");
@@ -310,7 +352,8 @@ try
         Directory.Delete(snapshot.Folder, true);
     }
     // Keep every full-layout route and filename, but serve one sector per image.
-    foreach (var (layout, profile, table) in new[] { (all, about, json), (fullLarge, InstallChecks.Large(about), largeJson) })
+    foreach (var (layout, profile, table) in new[] { (all, about, json), (fullExpanded, expandedAbout, expandedJson),
+        (fullLarge, InstallChecks.Large(about), largeJson) })
     foreach (bool truncate in new[] { false, true })
     {
         var images = layout.Images.Select(item => item with { Size = 512 }).ToArray();
@@ -356,10 +399,10 @@ try
             start += blocks;
         }
         string table = Table(factoryRows);
-        Check(start == 15269888 && Layout.Parse(table, full: true, factory: variant).Images.Count == factoryRows.Count,
+        Check(start == 15269888 && Layout.Parse(table, full: true, profile: "factory", factory: variant).Images.Count == factoryRows.Count,
             "OEM factory inventory " + variant);
-        Reject(() => Layout.Parse(table.Replace("110626", "110625"), factory: variant), "overlapping factory rootfs");
-        Reject(() => Layout.Parse(table, factory: missingSlot ? "tail" : "gap"), "changed factory variant");
+        Reject(() => Layout.Parse(table.Replace("110626", "110625"), profile: "factory", factory: variant), "overlapping factory rootfs");
+        Reject(() => Layout.Parse(table, profile: "factory", factory: missingSlot ? "tail" : "gap"), "changed factory variant");
         Reject(() => Recovery.CheckProfile(profile.Replace("locked\":1", "locked\":0")), "unlocked factory");
         Check(!Recovery.CheckProfile(profile.Replace(BootPins.SecondSha, "wrong")).Paired, "unpaired factory backup only");
         if (variant == "tail")
@@ -377,7 +420,7 @@ try
         using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
         var saved = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
         Check(saved.Device == new Recovery.Device("factory", false, true, variant), "paired OEM source");
-        await InstallChecks.FactoryInstall(saved, table, json, largeJson, about, Check);
+        await InstallChecks.FactoryInstall(saved, table, maps, about, Check);
     }
     var qwrtDevice = new FakeDevice(qwrtLocked, json, routes, names, "");
     using (var client = new HttpClient(qwrtDevice) { BaseAddress = new Uri(Recovery.Home) })
@@ -385,7 +428,16 @@ try
         var saved = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
         Check(saved.Device.Profile == "qwrt" && saved.Device.Ready && saved.Manifest.Any(r => r.FileName == "p40-rsvd_2.img"),
             "locked QWRT critical backup");
-        await InstallChecks.QwrtInstall(saved, json, largeJson, about, Check);
+        await InstallChecks.QwrtInstall(saved, maps, about, Check);
+    }
+    var expandedDevice = new FakeDevice(expandedAbout, expandedJson, routes, expandedNames, "");
+    using (var client = new HttpClient(expandedDevice) { BaseAddress = new Uri(Recovery.Home) })
+    {
+        var saved = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
+        Check(saved.Device == new Recovery.Device("expanded", true, true) &&
+            saved.Manifest.Single(r => r.FileName == "p25-stock_hlos.img").Size == 7 << 20 &&
+            saved.Manifest.Single(r => r.FileName == "p40-rsvd_2.img").Size == 32 << 20, "expanded critical backup");
+        await InstallChecks.Run(saved, maps, about, Check);
     }
     var largeDevice = new FakeDevice(InstallChecks.Large(about), largeJson,
         [.. routes[..^1], "/backup/partition-27.bin"], [.. names[..^1], "p27-chainloader.img"], "");
@@ -394,7 +446,7 @@ try
         var saved = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
         Check(saved.Device == new Recovery.Device("large", true, true) &&
             saved.Manifest.Single(r => r.FileName == "p27-chainloader.img").Size == 4194304, "large critical backup");
-        await InstallChecks.Run(saved, json, largeJson, about, Check);
+        await InstallChecks.Run(saved, maps, about, Check);
     }
     foreach (string fault in new[] { "status", "filename", "encoding", "length", "short", "cancel", "" })
     {
@@ -425,7 +477,7 @@ try
             }
             await backup.VerifyAsync();
             Check(true, "published backup verifies");
-            await InstallChecks.Run(backup, json, largeJson, about, Check);
+            await InstallChecks.Run(backup, maps, about, Check);
             foreach (string file in new[] { "about.json", "partitions.json", names[0], names[^1], "SHA256SUMS" })
             {
                 string path = Path.Combine(saved, file);

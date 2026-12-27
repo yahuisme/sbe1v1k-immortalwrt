@@ -110,11 +110,14 @@ bootm() { echo "boot $kernpart $rootpart"; }
 http_recovery() { echo recovery; }
 labels=([25]=0:HLOS [27]=rootfs [28]=rootfs_1 [29]=rootfs_data)
 if [[ $layout == large ]]; then labels[27]=chainloader; labels[28]=kernel; labels[29]=rootfs; fi
+if [[ $layout == expanded ]]; then labels[25]=stock_hlos; labels[28]=0:HLOS; fi
+if [[ $fault == badprefix ]]; then labels[25]=other; fi
 if [[ $fault == mixed ]]; then labels[27]=other; fi
 run bootcmd
 """
-        for layout, target in [('mainline', '25 /dev/mmcblk0p27'), ('large', '28 /dev/mmcblk0p29')]:
-            for fault in ('', 'dev', 'name25', 'name27', 'name28', 'name29', 'mixed', 'start', 'size', 'read'):
+        for layout, target in [('mainline', '25 /dev/mmcblk0p27'), ('expanded', '28 /dev/mmcblk0p27'),
+                               ('large', '28 /dev/mmcblk0p29')]:
+            for fault in ('', 'dev', 'name25', 'name27', 'name28', 'name29', 'mixed', 'badprefix', 'start', 'size', 'read'):
                 with self.subTest(layout=layout, fault=fault):
                     log = subprocess.check_output(['bash', '-c', stub], text=True,
                                                   env=dict(env, layout=layout, fault=fault)).splitlines()
@@ -302,6 +305,32 @@ echo 'Upgrade completed'
                     check(marker=marker)
             with self.subTest(oversize=True):
                 check(kernel=FIT + bytes((7 << 20) + 1 - len(FIT)))
+            # Expanded boots the only 0:HLOS (p28), not the archived p25.
+            part(27, 'rootfs', 110626, 1048576)
+            part(28, '0:HLOS', 1159202, 65536)
+            part(29, 'rootfs_data', 1224738, 2097152)
+            part(31, 'econfig', 3321890, 16384)
+            part(42, 'user_data', 5398562, 9850846)
+            check()  # duplicate HLOS
+            part(25, 'stock_hlos', 81954, 14336)
+            for n in (25, 26, 40, 42):
+                (root / f'p{n}').write_bytes(b'untouched')
+            check((28, 27, 29))
+            check((28, 27, 29), marker=None, kernel=FIT + bytes(7 << 20))
+            check((28, 27, 29), marker='SBE1V1K_LAYOUT=mainline')
+            check(marker='SBE1V1K_LAYOUT=large')
+            check(marker='SBE1V1K_LAYOUT=qwrt')
+            check(marker=None, kernel=FIT + bytes((32 << 20) + 1 - len(FIT)))
+            part(30, 'other', 5098706, 512)
+            check()
+            shutil.rmtree(root / 'mmcblk0p30')
+            part(42, 'user_data', 5398562, 9850845)
+            check()
+            for n in (25, 26, 40, 42):
+                self.assertEqual((root / f'p{n}').read_bytes(), b'untouched')
+            part(25, '0:HLOS', 81954, 14336)
+            for n in (31, 42):
+                shutil.rmtree(root / f'mmcblk0p{n}')
             part(27, 'chainloader', 110626, 8192)
             check()
             part(28, 'kernel', 118818, 65536)

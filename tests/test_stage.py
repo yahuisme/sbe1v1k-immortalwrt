@@ -340,23 +340,41 @@ class PublishTests(unittest.TestCase):
         ready = src.split('static bool recovery_boot_ready(void)\n{', 1)[1].split('\n}', 1)[0]
         self.assertIn('recovery_validate_chainloader_fit(fit, size)', ready)
 
+    def test_large_to_expanded_interrupted_before_gpt(self):
+        src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        lba = {k: int(v) for k, v in re.findall(r'^#define RECOVERY_SBE1V1K_(\w+)\s+(\d+)ULL', src, re.M)}
+        # P28 changes location. Under the old GPT its new header is inside P29.
+        self.assertEqual(lba['KERNEL_START'], 118818)
+        self.assertIn(lba['EXPANDED_KERNEL_START'], range(lba['ROOTFS_START'], lba['DATA_START']))
+        gpt = src.split('static int recovery_write_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
+        before = gpt.split('write_gpt_table(', 1)[0]
+        calls = re.findall(r'recovery_invalidate_fit\(desc, ([^,]+), verify\)', before)
+        self.assertEqual(calls, ['RECOVERY_SBE1V1K_KERNEL_START', 'layout->kernel_start'],
+                         'Disable Large boot before touching its rootfs')
+        self.assertRegex(before, r'if \(expanded && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE\) \{\s+'
+                         r'ret = recovery_invalidate_fit\(desc, RECOVERY_SBE1V1K_KERNEL_START, verify\);\s+'
+                         r'if \(ret\)\s+goto out;\s+\}')
+        self.assertLess(before.index('recovery_copy_factory_slot('), before.index('recovery_invalidate_fit('))
+        self.assertNotIn('blk_dwrite(', before)
+
     def test_reverse_kernel_guard(self):
         src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         gpt = src.split('static int recovery_write_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
-        condition = 'if (!large && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE) {'
+        condition = 'if (expanded || (!large && active_sbe1v1k_layout != RECOVERY_SBE1V1K_LAYOUT_FACTORY)) {'
         self.assertIn(condition, gpt)
-        self.assertEqual(gpt.count('blk_dwrite(desc, RECOVERY_SBE1V1K_HLOS_START,'), 1)
         guard = gpt.split(condition)[1].split('\n\t}')[0]
+        self.assertRegex(guard, r'^\s*ret = recovery_invalidate_fit\(desc, layout->kernel_start, verify\);\s+'
+                         r'if \(ret\)\s+goto out;\s*$')
+        invalidate = src.split('static int recovery_invalidate_fit(', 1)[1].split('\n}', 1)[0]
         order = ['storage_touched = true;', 'memset(verify, 0, 512)',
-                 'blk_dwrite(desc, RECOVERY_SBE1V1K_HLOS_START, 1, verify) != 1',
-                 'blkcache_invalidate(', 'blk_dread(desc, RECOVERY_SBE1V1K_HLOS_START, 1, verify + 512) != 1',
-                 'memcmp(verify, verify + 512, 512)']
-        self.assertEqual(guard.count('goto out;'), 2)
-        self.assertLess(guard.index('goto out;'), guard.index('blkcache_invalidate('))
-        self.assertTrue(guard.rstrip().endswith('goto out;'))
-        for token in order:
-            self.assertIn(token, guard)
-        self.assertEqual(sorted(order, key=guard.index), order)
+                 'blk_dwrite(desc, start, 1, verify) != 1', 'blkcache_invalidate(',
+                 'memset(verify + 512, 0xff, 512)', 'blk_dread(desc, start, 1, verify + 512) != 1',
+                 'memcmp(verify, verify + 512, 512)', 'return 0;']
+        self.assertEqual(invalidate.count('blk_dwrite('), 1)
+        self.assertEqual(invalidate.count('return -EIO;'), 2)
+        self.assertLess(invalidate.index('return -EIO;'), invalidate.index('blkcache_invalidate('))
+        self.assertLess(invalidate.index('memcmp('), invalidate.rindex('return -EIO;'))
+        self.assertEqual(sorted(order, key=invalidate.index), order)
         self.assertLess(gpt.index('recovery_read_sbe1v1k_map('), gpt.index(guard))
         self.assertLess(gpt.index(guard), gpt.index('write_gpt_table('))
         self.assertIn('第 25 分区', Path('installer/Assistant/Wizard.Install.cs').read_text())
@@ -385,7 +403,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('!boot_sha256[0]', route)
         gpt = source.split('static int recovery_write_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
         order = ['recovery_read_sbe1v1k_map(', 'header->last_usable_lba = cpu_to_le64(desc->lba - 34)',
-                 'if (fill)', 'recovery_copy_factory_slot(', 'if (!large && active_sbe1v1k_layout', 'write_gpt_table(']
+                 'if (fill)', 'recovery_copy_factory_slot(', 'if (expanded || (!large && active_sbe1v1k_layout', 'write_gpt_table(']
         self.assertEqual(sorted(order, key=gpt.index), order)
         copy = source.split('static int recovery_copy_factory_slot(', 1)[1].split('\n}', 1)[0]
         order = ['blk_dread(desc, src', 'storage_touched = true', 'blk_dwrite(desc, dst',
@@ -397,9 +415,11 @@ class PublishTests(unittest.TestCase):
         self.assertIn('"?from=factory&layout="', source)
         self.assertIn('source.Factory', Path('installer/Assistant/Install.cs').read_text())
         parser = source.split('static int recovery_layout_from_uri(', 1)[1].split('\n}', 1)[0]
-        for layout in ('mainline', 'large', 'qwrt'):
+        for layout in ('mainline', 'expanded', 'large', 'qwrt'):
             self.assertIn(f'"?from={layout}&layout="', parser)
-            self.assertIn(f'strcmp(value, "{layout}")', parser)
+            if layout != 'large':
+                self.assertIn(f'strcmp(value, "{layout}")', parser)
+        self.assertNotIn('strcmp(value, "large")', parser)
         self.assertIn('return -EINVAL;', parser)
         self.assertIn('desc->lba - 34 <', source)
         self.assertIn('双向切换', Path(GUIDE).read_text())
@@ -437,7 +457,7 @@ class PublishTests(unittest.TestCase):
         # On the stock 43-partition unit p26 is present, p43 ends at 15269887.
         # The upstream geometry probe must not depend on APPSBLENV or raw GPT policy.
         self.assertNotIn('read_sbe1v1k_layout_marker', detect)
-        for layout in ('large', 'mainline'):
+        for layout in ('large', 'mainline', 'expanded'):
             self.assertIn(f'recovery_verify_sbe1v1k_gpt(&sbe1v1k_layout_{layout}, false)', detect)
         verify = source.rsplit('static int recovery_verify_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
         self.assertLess(verify.index('if (require_hlos_1)'), verify.index('recovery_check_sbe1v1k_map('))
@@ -482,7 +502,7 @@ class PublishTests(unittest.TestCase):
         for check in ('DriveType.Fixed', 'AvailableFreeSpace', 'FileMode.CreateNew', 'Flush(', 'Delete('):
             self.assertIn(check, probe)
         publish = recovery.split('Task<Backup> SaveCritical(')[1]
-        self.assertIn('Layout.Parse(value, full, device.Large, device.Factory,', publish)
+        self.assertIn('Layout.Parse(value, full, device.Profile, device.Factory,', publish)
         self.assertIn('criticalOnly: device.Block == "gpt"', publish)
         self.assertIn('if (blocked) Log(', source)
         self.assertIn('progress, full, layout.Images', publish)
@@ -587,7 +607,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('install_block = "gpt"', source)
         self.assertIn('header->alternate_lba = cpu_to_le64(desc->lba - 1)', source)
         self.assertIn('header->num_partition_entries = cpu_to_le32(128)', source)
-        for layout in ('mainline', 'large'):
+        for layout in ('mainline', 'expanded', 'large'):
             self.assertIn(f'"?format=tar&profile={layout}&board=askey_sbe1v1k"', source)
         self.assertIn('recovery_stream.total_expected != content_len', source)
         self.assertIn('recv_off != recv_total', source)
@@ -662,7 +682,7 @@ class PublishTests(unittest.TestCase):
         self.assertNotRegex(hint, '选择布局|预检固件|上传同一份固件')
         order = ['备份关键分区（推荐）', '256 MiB', '备份所有分区（耗时较长）', '9 GiB', '选择目录',
                  '引导并备份', '仅备份，不刷入固件', '备份准备', '打开备份文件夹',
-                 '### 04　刷入固件', '备份已完成', '默认（mainline）', '大分区（large）',
+                 '### 04　刷入固件', '备份已完成', '默认（mainline）', '大分区（expanded）',
                  '仅重装系统', '完整安装', '### 05　刷机完成', '固件写入完成', '首次登录']
         self.assertEqual(sorted(order, key=guide.index), order)
         self.assertEqual(nodes['Write'].get('Click'), 'InstallNow')
