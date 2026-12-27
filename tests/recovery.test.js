@@ -439,6 +439,10 @@ async function checkSafety() {
   const size = valid.readUInt32BE(valid.length - 4);
   await refuse('wrong metadata', partitions(), new Blob([fwtool(wrong.subarray(0, valid.length - size), 1,
     wrong.subarray(valid.length - size))]));
+  const malformed = Buffer.from(await spectrumImage().arrayBuffer());
+  // The last checksum byte is padding, not part of the checksum itself.
+  malformed[155] = 49;
+  await refuse('junk after tar checksum', partitions(), new Blob([malformed]));
   await refuse('no metadata', partitions(), image().slice(0, -26));
   await refuse('oversized trailer', partitions(), flipped(valid, valid.length - 4));
   await refuse('bad CRC', partitions(), flipped(valid, valid.length - 12));
@@ -1118,6 +1122,11 @@ async function main() {
   assert.equal(missed.posts.length, 2);
 
   const p = await page();
+  p.nav[2].emit('click');
+  assert.equal(p.context.activeView, 'backup');
+  p.context.location.hash = ''; // Back to the original URL with no fragment.
+  p.context.window.emit('hashchange');
+  assert.equal(p.context.activeView, 'firmware');
   assert.match(p.get('view-copy').textContent, /兼容引导.*直接恢复.*助手/);
   await p.select(candidate);
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
@@ -1178,7 +1187,16 @@ async function main() {
   await pending;
   assert.equal(staleCopies, 0);
   assert.equal(lost.context.selectedFile, newest);
+  await lost.select(new Blob(['not firmware']));
+  assert.equal(staleCopies, 0, 'invalid files must not be copied into upload snapshots');
+  assert.ok(lost.get('upload-button').disabled && !lost.posts.length);
+  await lost.select(image());
   assert.equal(lost.get('upload-button').disabled, false);
+  lost.context.filePicker.emit('drop', {preventDefault() {}, dataTransfer: {files: [image(), image()]}});
+  await flush();
+  assert.ok(lost.get('upload-button').disabled && !lost.posts.length, 'do not guess which image to use');
+  assert.match(lost.get('file-help').textContent, /一个文件/);
+  await lost.select(image());
   const submit = lost.get('upload-button');
   flashFirmware(lost);
   assert.equal(lost.get('progress-section').hidden, false);

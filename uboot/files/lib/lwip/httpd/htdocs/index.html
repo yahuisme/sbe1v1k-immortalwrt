@@ -247,10 +247,10 @@ button{touch-action:manipulation}
 .file-help.error{color:var(--danger)}
 .warning{
   display:grid;
-  grid-template-columns:28px minmax(0,1fr);
-  gap:11px;
-  margin-top:22px;
-  padding:14px 16px;
+  grid-template-columns:24px minmax(0,1fr);
+  gap:12px;
+  margin-top:16px;
+  padding:12px 16px;
   border:1px solid var(--warn-line);
   border-radius:12px;
   background:var(--amber-soft);
@@ -268,7 +268,7 @@ button{touch-action:manipulation}
 }
 .warning strong{display:block;color:var(--warn-head);font-size:14px}
 .warning p{margin:4px 0 0;color:var(--warn-body);font-size:13px}
-.actions{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:22px}
+.actions{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:16px}
 #backup-button{margin-left:auto}
 .action-note{margin:0;color:var(--muted);font-size:12px}
 .primary-button{
@@ -415,7 +415,7 @@ button{touch-action:manipulation}
 
         <div class="facts" id="facts">
           <div class="fact"><span class="fact-label" data-en="Target">目标</span><span class="fact-value" id="target-value" data-en="Pending">待核对</span></div>
-          <div class="fact"><span class="fact-label" id="method-label" data-en="Method">方式</span><span class="fact-value" id="method-value" data-en="Verify before flashing">先校验，再擦写</span></div>
+          <div class="fact"><span class="fact-label" id="method-label" data-en="Method">方式</span><span class="fact-value" id="method-value" data-en="Verify before flashing">校验后写入</span></div>
           <div class="fact"><span class="fact-label" id="limit-label" data-en="Size">大小</span><span class="fact-value" id="limit-value" data-en="Pending">待核对</span></div>
         </div>
 
@@ -488,7 +488,7 @@ button{touch-action:manipulation}
           </div>
         </section>
       </section>
-      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261227-r4</footer>
+      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261227-r5</footer>
     </div>
   </main>
 </div>
@@ -556,18 +556,18 @@ var profiles={
     copy:["兼容引导可直接恢复，否则用刷机助手。","Requires a compatible bootloader. Otherwise use Flash Assistant."],
     target:["待核对","Pending"],
     methodLabel:["方式","Method"],
-    method:["先校验，再擦写","Verify before flashing"],
+    method:["校验后写入","Verify before flashing"],
     limitLabel:["固件上限","Firmware limit"],
     limit:["待核对","Pending"],
-    help:["选择匹配当前布局的 sysupgrade 固件。","Choose a sysupgrade image for this layout."],
-    warning:["擦除内核、rootfs 和 rootfs_data，不可回滚。勿断电、拔线或重启。CRC32 不验证来源，仅用可信固件。","Erases kernel, rootfs and rootfs_data. No rollback. Keep power and Ethernet connected; do not reboot. CRC32 cannot verify origin. Use trusted firmware."],
+    help:["选择匹配布局的 sysupgrade 固件。","Choose a sysupgrade image for this layout."],
+    warning:["擦除内核、rootfs、rootfs_data，不可回滚。勿断电、拔线或重启。CRC32 不验证来源，仅用可信固件。","Erases kernel, rootfs and rootfs_data. No rollback. Keep power and LAN connected. Do not reboot. CRC32 cannot verify origin. Use trusted firmware."],
     action:["上传并刷入固件","Upload and Flash Firmware"]
   },
   uboot:{
     title:["更新 Web U-Boot","Update Web U-Boot"],
     copy:["保留分区布局、系统和配置。","Keeps the layout, system and settings."],
     target:["待核对","Pending"],methodLabel:["方式","Method"],method:["原位更新","In-place update"],limitLabel:["文件上限","File limit"],limit:"4 MiB",
-    help:["请选择发布页的 SBE1V1K-Web-U-Boot.itb。","Choose SBE1V1K-Web-U-Boot.itb from the project release."],
+    help:["选择发布页的 SBE1V1K-Web-U-Boot.itb。","Choose SBE1V1K-Web-U-Boot.itb from the project release."],
     warning:["先备份。断电可能导致设备无法启动。","Back up first. Power loss may prevent booting."],
     action:["更新 Web U-Boot","Update Web U-Boot"]
   },
@@ -705,8 +705,8 @@ function tarField(bytes,offset,length){
 }
 
 function tarOctal(bytes,offset,length){
-  var value=tarField(bytes,offset,length).trim();
-  return /^[0-7]+$/.test(value)?parseInt(value,8):-1;
+  var field=tarText(bytes.subarray(offset,offset+length));
+  return /^[0-7]+[\0 ]*$/.test(field)?parseInt(field,8):-1;
 }
 
 // fwtool covers everything before each FWx0 trailer, including the metadata.
@@ -948,12 +948,10 @@ async function inspectSelectedFile(file){
     if(!updateMode&&file.size>(firmwareMax||1024*MiB))throw new FileError("固件超过当前容量上限。","Firmware exceeds the current size limit.");
     var bytes=await file.arrayBuffer();
     if(epoch!==fileInspection)return;
-    var snapshot=new Blob([bytes]);
-    snapshot.name=file.name;
-    selectedFile=snapshot;
     firmwareInfo=updateMode?inspectUpdate(bytes):inspectSysupgrade(bytes);
+    selectedFile=new Blob([bytes]);
+    selectedFile.name=file.name;
     if(updateMode)updateDigest=firmwareInfo.digest;
-    if(epoch!==fileInspection)return;
     selectedFileFormat=updateMode?"itb":"tar";
   }catch(error){
     if(epoch!==fileInspection)return;
@@ -966,7 +964,7 @@ function writeLock(){
   if(lockReason)return lockReason;
   if(!updateMode&&firmwareLocked)return ["10 秒内短按 Reset 5 次，仅本次有效。","Press Reset 5 times within 10 seconds to unlock this session."];
   if(updateMode&&(!window.crypto||!window.crypto.getRandomValues))return ["请换用支持安全随机数的浏览器。","Use a browser with secure random number support."];
-  if(updateMode&&!updateReady)return ["仅限已安装的兼容 Web U-Boot，临时引导不可更新。","Requires a compatible installed Web U-Boot. Updates are blocked during temporary boot."];
+  if(updateMode&&!updateReady)return ["临时引导不可更新，需已安装兼容的 Web U-Boot。","Requires a compatible installed Web U-Boot. Updates are blocked during temporary boot."];
   return bootReady?"":["未核实兼容引导，请使用刷机助手。","Compatible bootloader not verified. Use the Flash Assistant."];
 }
 
@@ -1517,7 +1515,12 @@ filePicker.addEventListener("drop",function(event){
   filePicker.classList.remove("dragover");
   if(!canSelectFile())return;
   var files=event.dataTransfer&&event.dataTransfer.files;
-  if(files&&files[0])inspectSelectedFile(files[0]);
+  if(!files||!files.length)return;
+  if(files.length===1)return inspectSelectedFile(files[0]);
+  clearSelection();
+  validateFile();
+  show(fileHelp,["请一次只拖入一个文件。","Drop one file at a time."]);
+  fileHelp.classList.add("error");
 });
 uploadButton.addEventListener("click",upload);
 document.getElementById("cancel-update").addEventListener("click",function(){confirmUpdate.close()});
@@ -1536,8 +1539,8 @@ window.addEventListener("beforeunload",function(event){
   event.returnValue="";
 });
 window.addEventListener("hashchange",function(){
-  var view=location.hash.substring(1);
-  if(!busy&&profiles[view]&&view!==activeView)setView(view);
+  var view=location.hash.substring(1)||"firmware";
+  if(view!==activeView)setView(view);
 });
 
 var readingAbout=null;

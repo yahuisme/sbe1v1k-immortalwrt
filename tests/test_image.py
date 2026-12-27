@@ -1,5 +1,6 @@
 import io
 import tarfile
+import tempfile
 import unittest
 from scripts.image import inspect_archive, check_metadata, check_sizes
 
@@ -45,6 +46,18 @@ class Image(unittest.TestCase):
                        dict(extra=('../root', b'bad')), *INVALID]:
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 inspect_archive(self.archive(**kwargs))
+
+    def test_mainline_upload_limit(self):
+        # Even matching partitions need room for the tar headers and fwtool.
+        with tempfile.TemporaryFile() as stream:
+            stream.write(self.archive().getvalue())
+            stream.truncate(129 << 20)
+            stream.seek(0)
+            self.assertEqual(inspect_archive(stream), (512, 96))
+            stream.truncate((129 << 20) + 1)
+            stream.seek(0)
+            with self.assertRaisesRegex(ValueError, 'upload limit'):
+                inspect_archive(stream)
 
     def test_tar_end(self):
         data = self.archive().getvalue()

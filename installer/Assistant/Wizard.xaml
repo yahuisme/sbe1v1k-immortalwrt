@@ -167,7 +167,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261227-r4" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261227-r5" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -339,7 +339,7 @@
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock x:Name="FolderNote" Style="{StaticResource Note}">本地非同步目录 · 备份仅限本机，勿公开。</TextBlock>
+     <TextBlock x:Name="FolderNote" Style="{StaticResource Note}">本地目录，勿同步或分享 · 仅限本机</TextBlock>
      <CheckBox x:Name="BackupOnly" Margin="0,16,0,0" HorizontalAlignment="Center">仅备份，不刷入固件</CheckBox>
      <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0"/>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
@@ -376,7 +376,7 @@
       <TextBlock x:Name="Impact" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="14"/>
       <TextBlock x:Name="FirmwareHint" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#944600" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
       <TextBlock x:Name="InstallHint" Style="{StaticResource Note}" Foreground="#944600"
-                 Margin="0,16,0,0" FontWeight="SemiBold">将清空系统和配置。</TextBlock>
+                 Margin="0,8,0,0" FontWeight="SemiBold">将清空系统和配置。</TextBlock>
       <Button x:Name="Write" Click="InstallNow" Margin="0,8,0,0" Style="{StaticResource Primary}">完整安装</Button>
      </StackPanel>
      <Button x:Name="ShowBackup" Style="{StaticResource Plain}" Click="OpenBackup" Margin="0,8,0,0" Visibility="Collapsed">打开备份文件夹</Button>

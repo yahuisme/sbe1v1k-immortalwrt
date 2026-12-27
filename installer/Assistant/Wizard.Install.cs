@@ -49,12 +49,12 @@ public partial class Wizard
             "QWRT 可能擦除 CDT，导致无法启动。\n本次解锁：10 秒内短按 Reset 5 次。",
             "QWRT may erase CDT and prevent booting.\nSession unlock: press Reset 5 times within 10 seconds.");
         if (profile == "expanded") return new UiText(
-            "仅刷支持大分区的固件：升级须写入 p28 0:HLOS 和 p27 rootfs。",
-            "Only flash firmware that supports Expanded and upgrades p28 0:HLOS and p27 rootfs.");
+            "仅用支持大分区的固件：升级写入 p28 0:HLOS 和 p27 rootfs。",
+            "Use Expanded firmware that upgrades p28 0:HLOS and p27 rootfs.");
         if (info.Layout is not (Images.Mark.Unspecified or Images.Mark.Spectrum)) return "";
         UiText target = ProfileName(profile) + (profile == "large"
             ? new UiText("（升级写入 kernel）", " (kernel)") : new UiText("（升级写入 0:HLOS）", " (0:HLOS)"));
-        return new UiText($"固件未声明布局。请确认支持{target.Zh}，否则勿写入。",
+        return new UiText($"固件未声明布局，确认支持{target.Zh}后再写入。",
             $"No layout specified. Confirm upgrades support {target.En} before flashing.");
     }
 
@@ -131,10 +131,10 @@ public partial class Wizard
         string action = plan == Recovery.Plan.SystemOnly ? T("仅重装系统", "Reinstall System") : T("完整安装", "Full Install");
         if (MessageBox.Show(this,
              $"SBE1V1K · {ProfileName(profile).Get(english)}\n{imageName}\n\n" +
-            InstallHint.Text + T("备份不保证整机还原。", " A backup cannot guarantee full recovery.") + $"\n{Impact.Text}\n\n" +
+            InstallHint.Text + T("备份不保证整机还原。", " Backups cannot guarantee full recovery.") + $"\n{Impact.Text}\n\n" +
             (package.Pin == null ? T("来源未验证，仅使用可信固件。\n", "Source unverified. Use only trusted firmware.\n") : "") +
             (warning.Zh.Length == 0 ? "" : warning.Get(english) + "\n") +
-            T($"底层引导已更换或不明，请选「否」。\n\n确认{action}？", $"Select No if the low-level bootloader was replaced or its origin is unknown.\n\nProceed with {action}?"), T("确认写入", "Confirm Flash"), MessageBoxButton.YesNo, MessageBoxImage.Warning,
+            T($"底层引导已更换或不明，选「否」。\n\n确认{action}？", $"Choose No for a replaced or unknown low-level bootloader.\n\nProceed with {action}?"), T("确认写入", "Confirm Flash"), MessageBoxButton.YesNo, MessageBoxImage.Warning,
             MessageBoxResult.No) != MessageBoxResult.Yes) return;
         await RunInstall(() => Task.Run(() => Recovery.Install(link, saved, package, plan, ReportInstall)));
     }

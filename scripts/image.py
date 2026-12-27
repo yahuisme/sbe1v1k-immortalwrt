@@ -62,6 +62,10 @@ def check_metadata(data):
 
 
 def inspect_archive(stream, dest=None):
+    # The Mainline upload includes tar padding, metadata and signatures.
+    if stream.seek(0, 2) > 129 << 20:
+        raise ValueError('Exceeds Mainline upload limit')
+    stream.seek(0)
     files = {}
     with tarfile.open(fileobj=stream, mode='r:') as tar:
         entries = iter(tar)

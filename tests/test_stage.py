@@ -139,6 +139,9 @@ class PublishTests(unittest.TestCase):
         spec = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())
         steps = spec['jobs']['installer']['steps']
         prepare, = (i for i, step in enumerate(steps) if step.get('run') == 'python scripts/boot_bundle.py prepare')
+        sdk = json.loads(Path('global.json').read_text())['sdk']
+        self.assertEqual(sdk, {'version': '8.0.100', 'rollForward': 'latestFeature'})
+        self.assertFalse(any('dotnet new' in step.get('run', '') for step in steps))
         publish, protocols, window, package, upload = steps[prepare + 1:]
         self.assertIn('dotnet publish', publish['run'])
         self.assertEqual(publish['id'], 'publish')

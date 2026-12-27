@@ -39,8 +39,8 @@ public partial class Wizard
         Register(IpLabel, "PC IPv4");
         Register(MaskLabel, "Subnet mask");
         Register(CopyHint, "Click to copy");
-        Register(SetupHint, " · Set IP manually. Leave gateway and DNS blank. Save and refresh.");
-        Register(ConfirmLabel, "IP set manually and connected directly to LAN1");
+        Register(SetupHint, " · Manual IP, no gateway or DNS. Save and refresh.");
+        Register(ConfirmLabel, "Manual IP set · Connected directly to LAN1");
         Register(Next, "Continue");
         Register(Back, "〈 Back");
         Register(PrepTitle, "Preparation");
@@ -48,7 +48,7 @@ public partial class Wizard
         Register(FullBackup, "All partitions (slower)");
         Register(Pick, "Choose Folder");
         Register(EmptyPath, "Backup folder");
-        Register(FolderNote, "Local, unsynced folder. Private backup for this device only.");
+        Register(FolderNote, "Local folder · This device only. Never sync or share.");
         Register(BackupOnly, "Backup Only");
         Register(Start, "Boot & Back Up");
         Register(ChooseImage, "Choose Other Firmware…");
