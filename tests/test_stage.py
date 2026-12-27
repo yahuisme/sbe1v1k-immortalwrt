@@ -717,7 +717,10 @@ class PublishTests(unittest.TestCase):
         self.assertIn('未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。', page)
         self.assertIn('.file-name.selected{color:var(--ink);font-weight:640;white-space:normal;overflow-wrap:break-word;word-break:normal;', page)
         self.assertIn('@media(max-width:620px)', page)
-        self.assertIn('.workspace{padding:22px 19px 32px}', page)
+        mobile = page.split('@media(max-width:620px)')[1].split('@media')[0]
+        self.assertIn('.workspace{padding:16px 20px 24px}', mobile)
+        self.assertIn('.file-picker{grid-template-columns:minmax(0,1fr)}', mobile)
+        self.assertIn('#choose-button{min-height:44px;', mobile)
 
     def test_adapter_preflight(self):
         src = Path('installer/Assistant')

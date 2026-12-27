@@ -257,8 +257,8 @@ public partial class Wizard : Window
             ? Visibility.Visible : Visibility.Collapsed;
         Caption(PrepTitle, BackupMode ? new UiText("备份准备", "Backup Preparation") : new UiText("安装准备", "Preparation"));
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
-        Caption(BootHint, retryBackup ? new UiText("仅备份，保持供电和连接。", "Backup only. Keep power and Ethernet connected.")
-            : BackupMode ? new UiText("按提示通电。已在恢复页请保持供电。", "Power on when prompted. If already in recovery, keep power connected.") : new UiText("路由器先断电，等提示再通电。", "Leave the router off until prompted."));
+        Caption(BootHint, retryBackup ? new UiText("保持供电和连接。", "Keep power and Ethernet connected.")
+            : BackupMode ? new UiText("按提示通电。已在恢复页请保持供电。", "Power on when prompted. If already in recovery, keep power connected.") : new UiText("路由器断电，提示后通电。", "Leave the router off until prompted."));
         if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
     }
 
@@ -416,7 +416,7 @@ public partial class Wizard : Window
                 _ => saved.Device.Paired ? new UiText("缺少已校验的固件。", "No verified firmware. ") : new UiText("恢复环境与助手不匹配。", "Recovery environment does not match the assistant. ")
             }) + new UiText("仅可备份，请勿刷写。", "Backup only. Do not flash.")
             : incompatible ? new UiText("固件与可用布局不符。请保留备份并更换固件。", "No compatible layout. Keep your backup and choose different firmware.")
-            : backupOnly ? new UiText("未刷入固件。退出后手动恢复网卡原设置。", "No firmware written. After exiting, restore the original adapter settings manually.")
+            : backupOnly ? new UiText("未刷入固件。退出后手动恢复网卡设置。", "No firmware written. Restore adapter settings after exit.")
             : layout + " · " + (saved.Device.Ready ? new UiText("已识别 Web U-Boot", "Web U-Boot detected") : new UiText("需安装 Web U-Boot", "Web U-Boot required"));
         if (blocked) Log(layout + new UiText("：", ": ") + hint);
         Present(Check, backupOnly ? new UiText("备份完成", "Backup Complete") : new UiText("备份已完成", "Backup Complete"), hint);

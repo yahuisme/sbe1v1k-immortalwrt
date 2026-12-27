@@ -804,6 +804,19 @@ async function checkQwrt() {
 }
 
 async function main() {
+  const hiddenFile = await page();
+  await hiddenFile.select(image());
+  assert.equal(hiddenFile.get('upload-button').disabled, false);
+  hiddenFile.context.setView('backup');
+  Object.assign(hiddenFile.info, {install_block: 'gpt', boot_ready: 0, firmware_locked: 1});
+  await hiddenFile.timers[1000]();
+  assert.equal(hiddenFile.context.selectedFile, null, 'backup-only must discard even a hidden selection');
+  Object.assign(hiddenFile.info, about, {install_block: ''});
+  await hiddenFile.timers[1000]();
+  hiddenFile.context.setView('firmware');
+  flashFirmware(hiddenFile);
+  assert.ok(hiddenFile.get('upload-button').disabled && !hiddenFile.posts.length);
+  assert.match(html, /id="status-message"[\s\S]*id="upload-button"/, 'show layout warnings before flash');
   await checkQwrt();
   await checkLanguages();
   const preview = await page();

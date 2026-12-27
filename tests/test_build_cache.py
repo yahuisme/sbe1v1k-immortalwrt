@@ -58,6 +58,40 @@ class BuildCache(unittest.TestCase):
                 if not fail:
                     self.assertEqual(output.read_text(), 'matched-key=dl\n')
 
+    def test_parallel_cache_preparation(self):
+        steps = yaml.safe_load(Path('.github/actions/maintain-caches/action.yml').read_text())['runs']['steps']
+        block = next(s['run'] for s in steps if s.get('id') == 'cc_budget')
+        self.assertIn('dlcache.py check', block)
+        stub = """
+        docker_exec() {
+            if [ "$4" = ccache ]; then
+                read -r < sync
+                [ "$FAIL" != ccache ] || return 17
+            fi
+            touch "$4"
+        }
+        sudo() {
+            if [ "$1" = chown ]; then test -e ccache; return; fi
+            echo ready > sync
+            [ "$FAIL" != check ] || return 1
+            echo save=true
+        }
+        python3() { touch admitted; }
+        """
+        for fail in ('', 'check', 'ccache'):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                os.mkfifo(root / 'sync')
+                output = root / 'output'
+                result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=root,
+                                        env=dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output)),
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 17 if fail == 'ccache' else 0, result.stderr)
+                self.assertEqual((root / 'admitted').exists(), fail != 'ccache')
+                if fail != 'ccache':
+                    self.assertEqual((root / 'dl').exists(), not fail)
+                    self.assertEqual(output.read_text(), f'dl_save={str(not fail).lower()}\n')
+
     def test_native_rust_wrappers_round_trip(self):
         root = self.root / 'rust-tree'
         for parent in ('build_dir', 'staging_dir'):

@@ -14,7 +14,7 @@ public partial class Wizard
         "factory" => new("原厂布局", "Stock layout"),
         "mainline" => new("默认布局", "Mainline"),
         "large" => new("大分区", "Large"),
-        "qwrt" => "QWRT",
+        "qwrt" => new UiText("QWRT", "QWRT"),
         _ => throw new InvalidOperationException()
     };
 
@@ -45,8 +45,8 @@ public partial class Wizard
     {
         if (!info.Accepts(profile)) return new UiText("布局或大小不匹配，请更换固件。", "Wrong layout or size. Choose different firmware.");
         if (profile == "qwrt") return new UiText(
-            "QWRT 可能擦除 CDT，导致无法启动。\n本次会话解锁：10 秒内短按 Reset 5 次。",
-            "QWRT may erase CDT and prevent booting.\nTo unlock for this session, press Reset 5 times within 10 seconds.");
+            "QWRT 可能擦除 CDT，导致无法启动。\n本次解锁：10 秒内短按 Reset 5 次。",
+            "QWRT may erase CDT and prevent booting.\nSession unlock: press Reset 5 times within 10 seconds.");
         if (info.Layout is not (Images.Mark.Unspecified or Images.Mark.Spectrum)) return "";
         UiText target = profile == "large" ? new UiText("大分区（升级写入 kernel）", "Large (kernel)") : new UiText("默认布局（升级写入 0:HLOS）", "Mainline (0:HLOS)");
         return new UiText($"固件未声明布局。请确认支持{target.Zh}，否则勿写入。",

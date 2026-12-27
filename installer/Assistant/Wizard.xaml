@@ -310,7 +310,7 @@
      </Border>
      <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
                IsEnabled="False" Checked="UpdateNext" Unchecked="UpdateNext">
-      <TextBlock x:Name="ConfirmLabel" Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已手动设置 IP，已直连 LAN1。</TextBlock>
+      <TextBlock x:Name="ConfirmLabel" Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已手动设置 IP 并直连 LAN1</TextBlock>
      </CheckBox>
      <Button x:Name="Next" Style="{StaticResource Primary}" Click="ContinueSetup" IsEnabled="False">继续</Button>
     </StackPanel>
