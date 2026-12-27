@@ -7,7 +7,7 @@
  TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
  WindowStartupLocation="CenterScreen" Closing="OnClosing">
  <Window.Resources>
-  <SolidColorBrush x:Key="Accent" Color="#0066CC"/>
+  <SolidColorBrush x:Key="Accent" Color="#0066D6"/>
   <SolidColorBrush x:Key="SuccessGreen" Color="#167345"/>
   <SolidColorBrush x:Key="Muted" Color="#616167"/>
   <SolidColorBrush x:Key="Line" Color="#D2D2D7"/>
@@ -15,7 +15,7 @@
   <Style x:Key="TitleText" TargetType="TextBlock">
    <Setter Property="TextAlignment" Value="Center"/>
    <Setter Property="TextWrapping" Value="Wrap"/>
-   <Setter Property="FontSize" Value="29"/>
+   <Setter Property="FontSize" Value="26"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
    <Setter Property="Margin" Value="0,16,0,6"/>
   </Style>
@@ -23,8 +23,9 @@
    <Setter Property="TextAlignment" Value="Center"/>
    <Setter Property="Foreground" Value="{StaticResource Muted}"/>
    <Setter Property="TextWrapping" Value="Wrap"/>
-   <Setter Property="LineHeight" Value="23"/>
+   <Setter Property="LineHeight" Value="22"/>
   </Style>
+  <CornerRadius x:Key="ButtonRadius">8</CornerRadius>
   <Style TargetType="Button">
    <Setter Property="Background" Value="{StaticResource Soft}"/>
    <Setter Property="Foreground" Value="{StaticResource Accent}"/>
@@ -34,7 +35,7 @@
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Frame" CornerRadius="24" Background="{TemplateBinding Background}"
+      <Border x:Name="Frame" CornerRadius="{DynamicResource ButtonRadius}" Background="{TemplateBinding Background}"
               BorderBrush="Transparent" BorderThickness="2" Padding="{TemplateBinding Padding}">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
       </Border>
@@ -53,13 +54,19 @@
    </Setter>
   </Style>
   <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-   <Setter Property="Background" Value="#0071E3"/>
+   <Style.Resources><CornerRadius x:Key="ButtonRadius">24</CornerRadius></Style.Resources>
+   <Setter Property="Background" Value="{StaticResource Accent}"/>
    <Setter Property="Foreground" Value="White"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
    <Setter Property="MinHeight" Value="48"/>
-   <Setter Property="MinWidth" Value="216"/>
+   <Setter Property="MinWidth" Value="160"/>
    <Setter Property="Margin" Value="0,24,0,0"/>
    <Setter Property="HorizontalAlignment" Value="Center"/>
+  </Style>
+  <Style x:Key="Secondary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="#E8E8ED"/>
+   <Setter Property="Foreground" Value="#1D1D1F"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
   <Style x:Key="Plain" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Background" Value="Transparent"/>
@@ -140,7 +147,7 @@
    <RowDefinition Height="Auto"/>
   </Grid.RowDefinitions>
   <Border x:Name="Sidebar" Grid.RowSpan="2" Background="{StaticResource Soft}"
-          BorderBrush="#E5E5EA" BorderThickness="0,0,1,0" Padding="12,16,12,12">
+          CornerRadius="20" Margin="8" Padding="10,16,10,12">
    <DockPanel>
     <StackPanel DockPanel.Dock="Top" Margin="8,0,8,16">
      <TextBlock FontWeight="SemiBold" FontSize="23">SBE1V1K</TextBlock>
@@ -167,7 +174,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261228-r1" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261228-r2" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -178,7 +185,7 @@
     <ItemsControl x:Name="Steps" AutomationProperties.Name="向导步骤" AutomationProperties.LiveSetting="Polite">
      <ItemsControl.ItemTemplate>
       <DataTemplate>
-       <Border x:Name="Tile" CornerRadius="12" Padding="8" Margin="0,0,0,4" MinHeight="44"
+       <Border x:Name="Tile" CornerRadius="10" Padding="8" Margin="0,0,0,4" MinHeight="44"
                TextElement.Foreground="{StaticResource Muted}" AutomationProperties.Name="{Binding Description}">
         <DockPanel>
          <Grid Width="28" Height="28" Margin="0,0,8,0" VerticalAlignment="Center">
@@ -199,12 +206,12 @@
          <Setter TargetName="Dot" Property="Fill" Value="#E7F6EE"/>
         </DataTrigger>
         <DataTrigger Binding="{Binding Current}" Value="True">
-         <Setter TargetName="Tile" Property="Background" Value="#E1EEFF"/>
-         <Setter TargetName="Tile" Property="TextElement.Foreground" Value="{StaticResource Accent}"/>
+         <Setter TargetName="Tile" Property="Background" Value="{StaticResource Accent}"/>
+         <Setter TargetName="Tile" Property="TextElement.Foreground" Value="White"/>
          <Setter TargetName="Tile" Property="TextElement.FontWeight" Value="SemiBold"/>
-         <Setter TargetName="Dot" Property="Fill" Value="{StaticResource Accent}"/>
-         <Setter TargetName="Dot" Property="Stroke" Value="{StaticResource Accent}"/>
-         <Setter TargetName="Number" Property="Foreground" Value="White"/>
+         <Setter TargetName="Dot" Property="Fill" Value="White"/>
+         <Setter TargetName="Dot" Property="Stroke" Value="White"/>
+         <Setter TargetName="Number" Property="Foreground" Value="{StaticResource Accent}"/>
         </DataTrigger>
        </DataTemplate.Triggers>
       </DataTemplate>
@@ -253,7 +260,7 @@
                         IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
            <ToggleButton.Template>
             <ControlTemplate TargetType="ToggleButton">
-             <Border x:Name="Field" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12">
+             <Border x:Name="Field" Background="{StaticResource Soft}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="10">
               <Path Margin="0,0,14,0" VerticalAlignment="Center" HorizontalAlignment="Right"
                     Stroke="{StaticResource Muted}" StrokeThickness="1.6" Data="M0,0 L5,5 L10,0"/>
              </Border>
@@ -282,11 +289,11 @@
         </ControlTemplate>
        </ComboBox.Template>
       </ComboBox>
-      <Button x:Name="RefreshButton" Grid.Column="1" Margin="8,0,0,0" Click="Refresh">刷新</Button>
+      <Button x:Name="RefreshButton" Grid.Column="1" Style="{StaticResource Secondary}" Margin="8,0,0,0" Click="Refresh">刷新</Button>
      </Grid>
      <TextBlock x:Name="NetworkHint" Style="{StaticResource Note}" TextAlignment="Left" FontSize="14"
                 Margin="2,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
-     <Border x:Name="ManualAddress" Visibility="Collapsed" Background="{StaticResource Soft}" CornerRadius="14" Padding="16,12" Margin="0,8,0,0">
+     <Border x:Name="ManualAddress" Visibility="Collapsed" Background="{StaticResource Soft}" CornerRadius="16" Padding="16,12" Margin="0,8,0,0">
       <StackPanel>
        <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition MinWidth="124"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -330,9 +337,9 @@
       <RadioButton x:Name="FullBackup" GroupName="Scope" Margin="0,0,0,8">备份所有分区（耗时较长）</RadioButton>
      </WrapPanel>
      <TextBlock x:Name="FolderHint" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite"/>
-     <Border Background="{StaticResource Soft}" CornerRadius="14" Padding="12,6,4,6" Margin="0,12,0,8">
+     <Border Background="{StaticResource Soft}" CornerRadius="16" Padding="16,8,8,8" Margin="0,12,0,8">
       <DockPanel>
-       <Button x:Name="Pick" DockPanel.Dock="Right" Style="{StaticResource Plain}" Click="PickBackup">选择目录</Button>
+       <Button x:Name="Pick" DockPanel.Dock="Right" Style="{StaticResource Secondary}" Click="PickBackup">选择目录</Button>
        <Grid>
         <TextBlock x:Name="EmptyPath" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{StaticResource Muted}">备份目录</TextBlock>
         <TextBox x:Name="Output" AutomationProperties.Name="备份目录" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
