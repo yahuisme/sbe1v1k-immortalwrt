@@ -1,0 +1,97 @@
+Subject: [PATCH] wifi: ath12k: isolate RXDMA refill fragments per data path
+
+Avoid pinning pages shared with short-lived traffic without rounding each
+receive buffer up to a 4K slab object. Keep the cache on the DP providing
+the refill lock and DMA device. Drain its bias on unwind and teardown;
+outstanding skbs retain their own references. Reserve alignment while the
+skb is empty, since pulling from an empty skb cannot advance its data.
+
+--- a/drivers/net/wireless/ath/ath12k/dp.h
++++ b/drivers/net/wireless/ath/ath12k/dp.h
+@@ -10,6 +10,7 @@
+ #include "hw.h"
+ #include "dp_htt.h"
+ #include "dp_cmn.h"
++#include <linux/page_frag_cache.h>
+ #include <linux/rhashtable.h>
+ 
+ #define MAX_RXDMA_PER_PDEV     2
+@@ -508,6 +509,8 @@
+ 	spinlock_t tx_desc_lock[ATH12K_HW_MAX_QUEUES];
+ 
+ 	struct dp_rxdma_ring rx_refill_buf_ring;
++	/* Serialized by the RXDMA refill SRNG lock. */
++	struct page_frag_cache rx_frag_cache;
+ 	struct dp_srng rx_mac_buf_ring[MAX_RXDMA_PER_PDEV];
+ 	struct dp_srng rxdma_err_dst_ring[MAX_RXDMA_PER_PDEV];
+ 	struct dp_rxdma_mon_ring rxdma_mon_buf_ring;
+--- a/drivers/net/wireless/ath/ath12k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
+@@ -68,6 +68,31 @@
+ 	spin_unlock_bh(&dp->rx_desc_lock);
+ }
+ 
++/* Keep long-lived RXDMA buffers off the per-CPU network fragment cache.
++ * Use the same DP as the locked SRNG and the DMA mapping, including MLO.
++ */
++static struct sk_buff *ath12k_dp_rx_alloc_skb(struct ath12k_dp *dp)
++{
++	const unsigned int size = SKB_HEAD_ALIGN(NET_SKB_PAD + DP_RX_BUFFER_SIZE +
++						 DP_RX_BUFFER_ALIGN_SIZE);
++	struct sk_buff *skb;
++	void *data;
++
++	data = page_frag_alloc(&dp->rx_frag_cache, size, GFP_ATOMIC);
++	if (unlikely(!data))
++		return NULL;
++
++	skb = build_skb(data, size);
++	if (unlikely(!skb)) {
++		skb_free_frag(data);
++		return NULL;
++	}
++
++	skb_reserve(skb, NET_SKB_PAD);
++	skb_reserve(skb, PTR_ALIGN(skb->data, DP_RX_BUFFER_ALIGN_SIZE) - skb->data);
++	return skb;
++}
++
+ /* Returns number of Rx buffers replenished */
+ int ath12k_dp_rx_bufs_replenish(struct ath12k_dp *dp,
+ 				struct dp_rxdma_ring *rx_ring,
+@@ -114,17 +139,9 @@
+ 	}
+ 
+ 	while (num_remain > 0) {
+-		skb = dev_alloc_skb(DP_RX_BUFFER_SIZE +
+-				    DP_RX_BUFFER_ALIGN_SIZE);
++		skb = ath12k_dp_rx_alloc_skb(dp);
+ 		if (!skb)
+ 			break;
+-
+-		if (!IS_ALIGNED((unsigned long)skb->data,
+-				DP_RX_BUFFER_ALIGN_SIZE)) {
+-			skb_pull(skb,
+-				 PTR_ALIGN(skb->data, DP_RX_BUFFER_ALIGN_SIZE) -
+-				 skb->data);
+-		}
+ 
+ 		paddr = dma_map_single(dp->dev, skb->data,
+ 				       skb->len + skb_tailroom(skb),
+@@ -1607,6 +1624,7 @@
+ 	int i;
+ 
+ 	ath12k_dp_srng_cleanup(ab, &dp->rx_refill_buf_ring.refill_buf_ring);
++	page_frag_cache_drain(&dp->rx_frag_cache);
+ 
+ 	for (i = 0; i < ab->hw_params->num_rxdma_per_pdev; i++) {
+ 		if (ab->hw_params->rx_mac_buf_ring)
+@@ -1710,7 +1728,8 @@
+ 	struct dp_srng *srng;
+ 	int i, ret;
+ 
++	page_frag_cache_init(&dp->rx_frag_cache);
+ 	idr_init(&dp->rxdma_mon_buf_ring.bufs_idr);
+ 	spin_lock_init(&dp->rxdma_mon_buf_ring.idr_lock);
+ 
+ 	ret = ath12k_dp_srng_setup(ab,

@@ -18,15 +18,18 @@
 | ath12k `962` | 发送失败时分别解除原始帧和扩展描述符的 DMA 映射，重试前清除旧地址 | [Linux 4de5a8a0ed](https://github.com/torvalds/linux/commit/4de5a8a0edddc453f1a4c93b6d9f09013a23b72e) |
 | ath12k `963` | 停止无线固件前清除 REOQ 查找表地址，避免停机后访问寄存器 | [Linux fe2b006c15](https://github.com/torvalds/linux/commit/fe2b006c15f6b1f81524b4c1af8013bc32fa0abc) |
 | ath12k `964` | 修正 HE 模式下 AP 跳过块确认（BA）窗口配置的问题 | [Linux 9b4da51a7d](https://github.com/torvalds/linux/commit/9b4da51a7d78365d920a10791ff216608239892d) |
+| ath12k `965` | 按实际页数保留主机收发描述符数组，归还分配时多出的页面，不缩减队列或描述符数量 | 本项目，使用 [Linux 精确页分配接口](https://github.com/gregkh/linux/blob/v6.18.68/mm/page_alloc.c#L5593-L5617) |
+| ath12k `966` | 每颗无线芯片独立缓存 RXDMA 接收缓冲区，避免长期占用与短生命周期流量共享的页面 | 参考 [VIKINGYFY 的收包内存隔离思路](https://github.com/VIKINGYFY/immortalwrt/commit/6c57d4105add93c3b983ca2dfbb4d6f66f696f92) 和 [RXDMA 独立缓存提案](https://kernelthread.org/t/cover.1791408913.git.agent00791@gmail.com)，使用独立页片段缓存而非逐包 Slab 分配 |
 | [wifi-scripts](../../scripts/ath12k-recovery.patch) | 按频段生成首次无线配置；按配置节查找 PHY，仅重启匹配且启动失败的射频 | [OpenWrt #27684](https://github.com/openwrt/openwrt/pull/27684)，本项目适配 |
 | EDMA `0371` | 修正 PPE 收包缓冲区的生命周期 | [OpenWrt 7b2457e9](https://github.com/openwrt/openwrt/commit/7b2457e9caeb8ec9d79c289e1fac507e88bc7076) |
 | EDMA `0372` | 将 EDMA 发送完成中断分配到不同 CPU 核心 | [OpenWrt d523a7b3](https://github.com/openwrt/openwrt/commit/d523a7b32b861a76295e75938f2de95724a4433e) |
 | 风扇 `0900` | SBE1V1K 风扇模式切换，保留原生温控阈值 | 本项目（Linux 6.18.67） |
+| QCA8075 `0901` | 主机端完成配置后，在首个千兆 PHY 启动时额外复位一次共享的 QSGMII 收发器，避免链路已连接却不通帧 | [OpenWrt #26007 提案](https://github.com/openwrt/openwrt/commit/746738909f9a1170fa0c2a9d22e31abff44abb7e)，本项目补充复位寄存器读取错误检查 |
 
 ## 适用范围
 
-- **无线**：基于 backports 7.2，mac80211 配方从 r24 调整为 r27。若客户端锁定了旧 BSSID，升级后请核对无线地址。
-- **网口**：`0371`、`0372` 已由 ImmortalWrt 提供，只校验，不重复安装。
+- **无线**：基于 backports 7.2，mac80211 配方从 r24 调整为 r28。若客户端锁定了旧 BSSID，升级后请核对无线地址。
+- **网口**：`0371`、`0372` 已由 ImmortalWrt 提供，只校验，不重复安装。`0901` 针对 LAN2、LAN3 共用的 QCA8075，不改变 LAN1、WAN 或 DHCP 配置。
 - **风扇**：仅匹配 SBE1V1K 根节点下的风扇和原生四档表，不修改板级 DTS，也不允许通过 hwmon 直接写入 PWM。`cooling_profile` 的 `0`、`1`、`2`、`3` 依次对应自动、静音、增强、全速。静音模式仅将第二档 PWM 从 72 降至 54。
 
 配方、前置补丁或同编号补丁不匹配时，先核对上游变更，不要强行叠加。

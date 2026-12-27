@@ -16,6 +16,7 @@ FAN_INPUTS = {
     'target/linux/qualcommbe/dts/ipq9570-sbe1v1k.dts': 'd99846618a392ae6c08f44ddde69a72294d75252515e5a3ebd33c7d485a573f2',
 }
 FAN_PATCH = 'qualcommbe/0900-hwmon-pwm-fan-sbe1v1k-cooling-profile.patch'
+PHY_PATCH = 'qualcommbe/0901-net-phy-qca807x-qsgmii-reset.patch'
 PAYLOAD = {
     'uci/100-check-commit-writes.patch':
         'cc0c2b3ca140726c565a4cad83e447940e52d8a083efe7303ea2a90dc6ce77de',
@@ -49,7 +50,12 @@ PAYLOAD = {
         'f8d8ecd51ddf47e1380ae15537e5c8510ea2928650f43a960b48607e5feb5f8e',
     'ath12k/964-sbe1v1k-he-ba.patch':
         '5bc1fb032dde9accbf7e9f64198c54ecf36368e019310afa7e4c3503444f6e5b',
+    'ath12k/965-sbe1v1k-cc-pages.patch':
+        '554beb55b385a0d6490d02c8811aa5af9fc3f6a89ba99b48516e365fa8ea8d06',
+    'ath12k/966-sbe1v1k-rxdma-cache.patch':
+        '9cb5cbb9a04ecd3fdbc77bc5cbfde9918278d3f002e829d12fc6b7b3d466cfd8',
     FAN_PATCH: '3637af7ed6050cb3cd5fd4731387e87eb19b7f05a58827b96b6a1ea77e6b3a76',
+    PHY_PATCH: '6a40c2bdabad2278133745537be43bc51e463431c5b66a7a1f74ed5e9e1033b1',
 }
 
 
@@ -81,7 +87,7 @@ def install(root, source):
 
     fresh = any(p.parent == wireless for p, _ in pending)
     text = makefile.read_bytes()
-    native = text if fresh else text.replace(b'PKG_RELEASE:=27\n', b'PKG_RELEASE:=24\n')
+    native = text if fresh else text.replace(b'PKG_RELEASE:=28\n', b'PKG_RELEASE:=24\n')
     if sha256(native).hexdigest() != MAC_RECIPE or (not fresh and native == text):
         raise ValueError('Review mac80211 recipe, backports version and local release')
     entries = {}
@@ -115,9 +121,11 @@ def install(root, source):
     for group in (generic / 'backport-6.18', generic / 'pending-6.18',
                   generic / 'hack-6.18', target):
         for path in group.glob('*.patch'):
-            if group == target and 'qualcommbe/' + path.name == FAN_PATCH:
+            if group == target and 'qualcommbe/' + path.name in (FAN_PATCH, PHY_PATCH):
                 continue
             data = path.read_bytes()
+            if b'drivers/net/phy/qcom/qca807x.c' in data:
+                raise ValueError(f'Review native QCA807x changes: {path}')
             if any(token in data for token in tokens):
                 entries[path.relative_to(root).as_posix()] = sha256(data).hexdigest()
     if chain(entries) != FAN_CHAIN:
@@ -134,7 +142,7 @@ def install(root, source):
             out.write(data)
         print('Installed', path.name)
     if fresh:
-        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=27\n'))
+        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=28\n'))
 
 
 if __name__ == '__main__':

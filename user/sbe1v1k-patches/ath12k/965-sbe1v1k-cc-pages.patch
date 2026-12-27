@@ -1,0 +1,74 @@
+Subject: [PATCH] wifi: ath12k: release unused pages in host descriptor batches
+
+Keep atomic allocation and zero initialization under the descriptor locks.
+Only the CPU-side arrays change; leave the coherent SPTs, address tables,
+ring sizes and cookie indices alone. The common unwind and teardown path
+must free each populated batch with the original byte count.
+
+--- a/drivers/net/wireless/ath/ath12k/dp.c
++++ b/drivers/net/wireless/ath/ath12k/dp.c
+@@ -4,6 +4,7 @@
+  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+  */
+ 
++#include <linux/gfp.h>
+ #include "core.h"
+ #include "dp_tx.h"
+ #include "hif.h"
+@@ -964,6 +965,13 @@
+ 	}
+ }
+ 
++/* These host-only descriptor arrays back one SPT each. On arm64 each
++ * array needs five 4K pages; return the unused three pages of the order-3
++ * allocation without changing the number or layout of the descriptors.
++ */
++#define ATH12K_RX_DESC_BATCH_SIZE (ATH12K_MAX_SPT_ENTRIES * sizeof(struct ath12k_rx_desc_info))
++#define ATH12K_TX_DESC_BATCH_SIZE (ATH12K_MAX_SPT_ENTRIES * sizeof(struct ath12k_tx_desc_info))
++
+ static void ath12k_dp_cc_cleanup(struct ath12k_base *ab)
+ {
+ 	struct ath12k_rx_desc_info *desc_info;
+@@ -1005,7 +1013,8 @@
+ 				dev_kfree_skb_any(skb);
+ 			}
+ 
+-			kfree(dp->rxbaddr[i]);
++			free_pages_exact(dp->rxbaddr[i],
++					 ATH12K_RX_DESC_BATCH_SIZE);
+ 			dp->rxbaddr[i] = NULL;
+ 		}
+ 
+@@ -1064,7 +1073,8 @@
+ 				if (!dp->txbaddr[tx_spt_page])
+ 					continue;
+ 
+-				kfree(dp->txbaddr[tx_spt_page]);
++				free_pages_exact(dp->txbaddr[tx_spt_page],
++						 ATH12K_TX_DESC_BATCH_SIZE);
+ 				dp->txbaddr[tx_spt_page] = NULL;
+ 			}
+ 
+@@ -1222,8 +1232,8 @@
+ 	 * RX
+ 	 */
+ 	for (i = 0; i < num_rx_spt_pages; i++) {
+-		rx_descs = kzalloc_objs(*rx_descs, ATH12K_MAX_SPT_ENTRIES,
+-					GFP_ATOMIC);
++		rx_descs = alloc_pages_exact(ATH12K_RX_DESC_BATCH_SIZE,
++					     GFP_ATOMIC | __GFP_ZERO);
+ 
+ 		if (!rx_descs) {
+ 			spin_unlock_bh(&dp->rx_desc_lock);
+@@ -1257,9 +1267,8 @@
+ 	for (pool_id = 0; pool_id < ATH12K_HW_MAX_QUEUES; pool_id++) {
+ 		spin_lock_bh(&dp->tx_desc_lock[pool_id]);
+ 		for (i = 0; i < ATH12K_TX_SPT_PAGES_PER_POOL(ab); i++) {
+-			tx_descs = kzalloc_objs(*tx_descs,
+-						ATH12K_MAX_SPT_ENTRIES,
+-						GFP_ATOMIC);
++			tx_descs = alloc_pages_exact(ATH12K_TX_DESC_BATCH_SIZE,
++						     GFP_ATOMIC | __GFP_ZERO);
+ 
+ 			if (!tx_descs) {
+ 				spin_unlock_bh(&dp->tx_desc_lock[pool_id]);

@@ -27,7 +27,8 @@ class Drivers(unittest.TestCase):
                                       'if (status.sta)', 'if (!restart)',
                                       'dma_unmap_single(dp->dev, skb_cb->paddr, skb->len,',
                                       'ath12k_dp_reoq_lut_addr_reset(ath12k_ab_to_dp(ab));',
-                                      'if (arvif->is_up && info->he_support) {'], strict=True):
+                                      'if (arvif->is_up && info->he_support) {',
+                                      'alloc_pages_exact(', 'page_frag_alloc('], strict=True):
             added = [line for line in p.read_text().splitlines() if line.startswith('+')]
             self.assertTrue(any(token in line for line in added), p.name)
         self.assertIn('HAL_DESC_REO_NON_QOS_TID', patches[2].read_text())
@@ -37,6 +38,24 @@ class Drivers(unittest.TestCase):
         self.assertIn('list_splice_init(&dp->reo_cmd_quarantine, &dp->reo_cmd_list);', flush)
         self.assertIn('cmd->handler == ath12k_dp_reo_cmd_free', flush)
         self.assertIn('cmd_status != HAL_REO_CMD_SUCCESS', flush)
+        # Both directions use the same size on partial-init unwind and teardown.
+        pages = '\n'.join(line[1:] for line in patches[-2].read_text().splitlines()
+                          if line.startswith('+'))
+        self.assertEqual(pages.count('alloc_pages_exact('), 2)
+        self.assertEqual(pages.count('GFP_ATOMIC | __GFP_ZERO'), 2)
+        self.assertEqual(pages.count('free_pages_exact('), 2)
+        for direction in ('rx', 'tx'):
+            self.assertEqual(pages.count(f'ATH12K_{direction.upper()}_DESC_BATCH_SIZE'), 3)
+            self.assertIn(f'free_pages_exact(dp->{direction}baddr[', pages)
+        rx = patches[-1].read_text()
+        for op in ('page_frag_cache_init', 'page_frag_alloc', 'page_frag_cache_drain'):
+            self.assertIn(f'{op}(&dp->rx_frag_cache', rx)
+        self.assertIn('skb_free_frag(data);', rx)
+        phy, = (PAYLOAD / 'qualcommbe').glob('0901-*.patch')
+        reset = phy.read_text()
+        self.assertIn('priv->package_mode == PHY_INTERFACE_MODE_QSGMII;', reset)
+        self.assertIn('priv->serdes_reset_pending && phy_is_started(phydev)', reset)
+        self.assertEqual(reset.count('+\tif (val < 0)'), 2)
         fan, = (PAYLOAD / 'qualcommbe').glob('0900-*.patch')
         code = fan.read_text()
         self.assertIn('DEVICE_ATTR_RW(cooling_profile)', code)
@@ -100,6 +119,13 @@ ubus() { echo "$*"; }
                 self.assertFalse(path.exists())
                 path.write_bytes(original)
             before = native_state()
+            upstream = tree / 'target/linux/generic/pending-6.18/744-qca807x.patch'
+            upstream.write_text('+++ b/drivers/net/phy/qcom/qca807x.c\n')
+            with self.assertRaisesRegex(ValueError, 'QCA807x'):
+                install(tree, PAYLOAD)
+            self.assertFalse(list(k.glob('09*.patch')))
+            self.assertFalse(list(d.glob('9*.patch')))
+            upstream.unlink()
             bad = d / '101-extra.patch.gz'
             bad.touch()
             with self.assertRaisesRegex(ValueError, 'native mac80211'):
@@ -130,14 +156,14 @@ ubus() { echo "$*"; }
             mac = tree / MAC / 'Makefile'
             native = mac.read_bytes()
             self.assertIn(b'PKG_RELEASE:=24\n', native)
-            mac.write_bytes(native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=26\n'))
+            mac.write_bytes(native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=27\n'))
             with self.assertRaisesRegex(ValueError, 'mac80211 recipe'):
                 install(tree, PAYLOAD)
             self.assertFalse(list(d.glob('9*.patch')))
             mac.write_bytes(native)
             for _ in range(2):
                 install(tree, PAYLOAD)
-                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=27\n'))
+                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=28\n'))
             trigger = tree / 'package/network/config/wifi-scripts/files/etc/hotplug.d/ieee80211/11-ath12k-trigger'
             self.check_hotplug(trigger)
             self.assertEqual(native_state(), before)
