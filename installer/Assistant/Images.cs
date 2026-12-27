@@ -40,20 +40,30 @@ internal static class Images
         return File.Exists(path) ? path : null;
     }
 
-    internal enum Mark { Unspecified, Mainline, Large, Dual }
-    internal sealed record Contents(Mark Layout, int Kernel, int Root, int Total)
+    internal enum Mark { Unspecified, Mainline, Large, Dual, Spectrum, Qwrt }
+    internal sealed record Contents(Mark Layout, int Kernel, int Root, int Total, bool HasFwtool = true)
     {
-        public bool Accepts(bool large) => large
-            ? Layout != Mark.Mainline && Kernel <= (32 << 20) && Root <= (1024 << 20) && Total <= (1024 << 20)
-            : Layout != Mark.Large && Kernel <= (7 << 20) && Root <= (122 << 20) && Total <= (129 << 20);
+        public bool Accepts(string profile)
+        {
+            bool allowed = profile switch
+            {
+                "mainline" => Layout is Mark.Unspecified or Mark.Mainline or Mark.Dual or Mark.Spectrum,
+                "large" => Layout is Mark.Unspecified or Mark.Large or Mark.Dual,
+                "qwrt" => Layout is Mark.Spectrum or Mark.Qwrt,
+                _ => false
+            };
+            return allowed && (profile == "large"
+                ? Kernel <= (32 << 20) && Root <= (1024 << 20) && Total <= (1024 << 20)
+                : Kernel <= (7 << 20) && Root <= (122 << 20) && Total <= (129 << 20));
+        }
     }
 
     internal sealed record Package(byte[] Bytes, Contents Info, string? Pin = null)
     {
-        public void Recheck(bool large)
+        public void Recheck(string profile)
         {
             if (Pin != null) VerifyFirmware(Bytes, Pin);
-            if (Inspect(Bytes) != Info || !Info.Accepts(large))
+            if (Inspect(Bytes) != Info || !Info.Accepts(profile))
                 throw new UiText("固件已变更或不适用于目标布局。",
                     "The firmware has changed or does not fit the target layout.").Invalid();
         }
@@ -85,7 +95,7 @@ internal static class Images
             "The firmware is incomplete or exceeds 1024 MiB.").Invalid();
     }
 
-    // Read the four physical headers: logical tar readers may hide extensions or accept a missing end marker.
+    // Read physical headers: logical tar readers may hide extensions or accept a missing end marker.
     static int Octal(ReadOnlySpan<byte> field)
     {
         while (!field.IsEmpty && field[0] == ' ') field = field[1..];
@@ -101,56 +111,78 @@ internal static class Images
     internal static Contents Inspect(byte[] bytes)
     {
         CheckSize(bytes.Length);
+        const string askey = "sysupgrade-askey_sbe1v1k/", spectrum = "sysupgrade-spectrum_sbe1v1k/";
+        string prefix = bytes.AsSpan().StartsWith("sysupgrade-spectrum_sbe1v1k/"u8) ? spectrum : askey;
         int offset = 0;
-        ReadOnlySpan<byte> Member(string name, int min, int max)
+        var members = new Dictionary<string, ReadOnlyMemory<byte>>();
+        while (offset <= bytes.Length - 512 && bytes[offset] != 0)
         {
-            if (bytes.Length - offset < 512) throw new UiText("固件文件不完整。",
-                "Incomplete firmware file.").Invalid();
             var header = bytes.AsSpan(offset, 512);
             offset += 512;
             int sum = 8 * 32;
             for (int i = 0; i < 512; i++) if (i < 148 || i >= 156) sum += header[i];
             int size = Octal(header.Slice(124, 12));
-            byte[] path = Encoding.ASCII.GetBytes("sysupgrade-askey_sbe1v1k/" + name);
+            int end = header[..100].IndexOf((byte)0);
+            string path = end < 0 ? "" : Encoding.ASCII.GetString(header[..end]);
+            string name = path.StartsWith(prefix, StringComparison.Ordinal) ? path[prefix.Length..] : "?";
+            bool valid = name switch
+            {
+                "" => size == 0 && header[156] == '5',
+                "CONTROL" => size is >= 1 and <= 256,
+                "kernel" => size >= 512 && size <= (32 << 20),
+                "root" => size >= 96 && size <= (1024 << 20),
+                _ => false
+            };
             // Recovery checks prefix[0] even where a GNU header stores atime.
             bool gnu = header.Slice(257, 8).SequenceEqual("ustar  \0"u8);
-            if (!header.StartsWith(path) || header[path.Length..100].ContainsAnyExcept((byte)0) ||
+            if (!valid || header[end..100].ContainsAnyExcept((byte)0) ||
                 (!gnu && (!header.Slice(257, 6).SequenceEqual("ustar\0"u8) || !header.Slice(263, 2).SequenceEqual("00"u8))) ||
                 header[345] != 0 || header[(gnu ? 369 : 345)..500].ContainsAnyExcept((byte)0) ||
-                sum != Octal(header.Slice(148, 8)) ||
-                (name == "" ? header[156] != '5' : header[156] is not (0 or 48)) ||
-                size < min || size > max || size > bytes.Length - offset)
+                sum != Octal(header.Slice(148, 8)) || (name != "" && header[156] is not (0 or 48)) ||
+                size > bytes.Length - offset || !members.TryAdd(name, bytes.AsMemory(offset, size)))
                 throw new UiText("sysupgrade tar 结构或容量不符：" + name,
                     $"Invalid sysupgrade tar structure or size: {name}").Invalid();
-            var data = bytes.AsSpan(offset, size);
             offset += (size + 511) & ~511;
-            return data;
         }
-        Member("", 0, 0);
-        var control = Member("CONTROL", 1, 256);
-        Mark layout = Encoding.ASCII.GetString(control) switch
+        if (!members.TryGetValue("CONTROL", out var control) || !members.TryGetValue("kernel", out var kernelData) ||
+            !members.TryGetValue("root", out var rootData) || bytes.Length - offset < 1024)
+            throw new UiText("固件文件不完整。", "Incomplete firmware file.").Invalid();
+
+        // BOARD, not the directory or filename, selects the archive rules.
+        string text = Encoding.ASCII.GetString(control.Span);
+        int split = text.IndexOf('\n') + 1;
+        string board = text[..split];
+        bool isSpectrum = board is "BOARD=spectrum_sbe1v1k\n" or "BOARD=spectrum,sbe1v1k\n";
+        if (!isSpectrum && (board != "BOARD=askey_sbe1v1k\n" || prefix != askey ||
+            !members.Keys.SequenceEqual(new[] { "", "CONTROL", "kernel", "root" })))
+            throw new UiText("sysupgrade 板型或文件顺序不符。", "Wrong sysupgrade board or member order.").Invalid();
+        Mark layout = text[split..] switch
         {
-            "BOARD=askey_sbe1v1k\n" => Mark.Unspecified,
-            "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUT=mainline\n" => Mark.Mainline,
-            "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUT=large\n" => Mark.Large,
-            "BOARD=askey_sbe1v1k\nSBE1V1K_LAYOUTS=mainline,large\n" => Mark.Dual,
+            "" => isSpectrum ? Mark.Spectrum : Mark.Unspecified,
+            "SBE1V1K_LAYOUT=mainline\n" => Mark.Mainline,
+            "SBE1V1K_LAYOUT=large\n" => Mark.Large,
+            "SBE1V1K_LAYOUT=qwrt\n" when isSpectrum => Mark.Qwrt,
+            "SBE1V1K_LAYOUTS=mainline,large\n" when !isSpectrum => Mark.Dual,
             _ => throw new UiText("CONTROL 板型或布局声明不符。",
                 "Wrong board or layout in CONTROL.").Invalid()
         };
-        var kernel = Member("kernel", 512, 32 << 20);
+        // As before, recovery verifies the default FIT configuration, DTB identity and image hashes.
+        var kernel = kernelData.Span;
         uint fit = ReadUInt32BigEndian(kernel[4..]);
         if (ReadUInt32BigEndian(kernel) != 0xd00dfeed || fit < 40 || fit > kernel.Length)
             throw new UiText("内核 FIT 格式或长度异常。",
                 "Invalid kernel FIT format or size.").Invalid();
-        var root = Member("root", 96, 1024 << 20);
+        var root = rootData.Span;
         ulong used = ReadUInt64LittleEndian(root[40..]);
         if (!root.StartsWith("hsqs"u8) || ReadUInt16LittleEndian(root[28..]) != 4 || used < 96 || used > (ulong)root.Length)
             throw new UiText("根文件系统 SquashFS 格式或长度异常。",
                 "Invalid SquashFS root filesystem format or size.").Invalid();
-        var info = new Contents(layout, kernel.Length, root.Length, bytes.Length);
-        if (!info.Accepts(false) && !info.Accepts(true)) throw new UiText("固件超过声明布局的容量。",
+        // Only a complete, all-zero tar terminator can stand in for absent fwtool data.
+        bool hasFwtool = !isSpectrum || bytes.Length % 512 != 0 || bytes.AsSpan(offset).ContainsAnyExcept((byte)0);
+        var info = new Contents(layout, kernel.Length, root.Length, bytes.Length, hasFwtool);
+        if (!info.Accepts("mainline") && !info.Accepts("large") && !info.Accepts("qwrt")) throw new UiText("固件超过声明布局的容量。",
             "Firmware exceeds the declared layout’s capacity.").Invalid();
-        CheckFwtool(bytes, offset);
+        if (hasFwtool) CheckFwtool(bytes, offset, isSpectrum);
         return info;
     }
 
@@ -161,7 +193,7 @@ internal static class Images
         return v;
     }).ToArray();
 
-    static void CheckFwtool(byte[] bytes, int tarEnd)
+    static void CheckFwtool(byte[] bytes, int tarEnd, bool spectrum)
     {
         static InvalidDataException Bad() => new UiText("固件 fwtool 信息或 CRC32 校验不符。",
         "Invalid fwtool metadata or CRC32 checksum.").Invalid();
@@ -206,11 +238,11 @@ internal static class Images
                 foreach (var device in property.Value.EnumerateArray())
                 {
                     if (device.ValueKind != JsonValueKind.String) throw Bad();
-                    supported |= device.ValueEquals("askey,sbe1v1k");
+                    supported |= device.ValueEquals("askey,sbe1v1k") || spectrum && device.ValueEquals("spectrum,sbe1v1k");
                 }
             }
-            if (!supported) throw new UiText("固件元数据未列出 askey,sbe1v1k。",
-                "Firmware metadata does not list askey,sbe1v1k.").Invalid();
+            if (!supported) throw new UiText("固件元数据与设备不符。",
+                "Firmware metadata does not match the device.").Invalid();
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { throw Bad(); }
     }

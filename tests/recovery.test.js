@@ -7,6 +7,9 @@ const {Blob} = require('node:buffer');
 const html = fs.readFileSync(process.argv[2], 'utf8');
 const script = new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
 const board = 'BOARD=askey_sbe1v1k\n';
+const spectrum = 'BOARD=spectrum_sbe1v1k\n';
+const qwrt = {layout: 'qwrt', qwrt_unlocked: 1, firmware_locked: 0};
+const lockedQwrt = {layout: 'qwrt', qwrt_unlocked: 0, firmware_locked: 1};
 const pin = 'SBE1V1K_LAYOUT=mainline\n';
 const dual = 'SBE1V1K_LAYOUTS=mainline,large\n';
 const MiB = 1 << 20;
@@ -31,9 +34,9 @@ function partitions() {
   return rows;
 }
 
-function entry(name, data, type = '0') {
+function entry(name, data, type = '0', vendor = 'askey') {
   const h = Buffer.alloc(512);
-  h.write('sysupgrade-askey_sbe1v1k/' + name);
+  h.write(`sysupgrade-${vendor}_sbe1v1k/` + name);
   h.write(data.length.toString(8).padStart(11, '0'), 124);
   h.fill(32, 148, 156);
   h.write(type, 156);
@@ -60,6 +63,15 @@ function image(control = board + dual, root = squashfs(), kernel = Buffer.concat
   const tar = Buffer.concat([...entry('', '', '5'), ...entry('CONTROL', control), ...entry('kernel', kernel),
     ...entry('root', root), Buffer.alloc(1024)].map(b => Buffer.from(b)));
   return new Blob([fwtool(tar, 1, Buffer.concat([Buffer.alloc(8), Buffer.from('{"supported_devices":["askey,sbe1v1k"]}')]))]);
+}
+
+function spectrumImage({control = spectrum, vendor = 'spectrum', order = ['root', 'kernel', 'CONTROL'],
+                        kernel = Buffer.concat([fit(), Buffer.alloc(472)]), device, padding = 0} = {}) {
+  const files = {'': '', root: squashfs(), kernel, CONTROL: control};
+  const entries = order.flatMap(name => entry(name, files[name], name ? '0' : '5', vendor));
+  const tar = Buffer.concat([...entries.map(b => Buffer.from(b)), Buffer.alloc(1024 + padding)]);
+  const metadata = JSON.stringify({new_supported_devices: [device]});
+  return new Blob([device ? fwtool(tar, 1, Buffer.concat([Buffer.alloc(8), Buffer.from(metadata)])) : tar]);
 }
 
 // Bitwise reference independent of the page's lookup table. fwtool stores the uncomplemented CRC.
@@ -191,11 +203,11 @@ function checkNativeLayouts() {
   const src = fs.readFileSync(__dirname + '/../uboot/files/net/lwip/httpd_recovery.c', 'utf8');
   const routes = [...src.matchAll(/"(\/(?:upload|action)\b[^"\s?]*)"/g)].map(m => m[1]);
   assert.deepEqual([...new Set(routes)].sort(), ['/action/commit', '/action/prepare/firmware', '/action/repartition', '/upload/firmware', '/upload/uboot']);
-  assert.ok(!/backup\/all\.tar|restore_prepare_request|qwrt_button|prepare_auth|TARGET_UBOOT/.test(src));
+  assert.ok(!/backup\/all\.tar|restore_prepare_request|prepare_auth|TARGET_UBOOT/.test(src));
   const envCheck = src.split('static int recovery_profile_env(')[1].split('\n}')[0];
   assert.match(envCheck, /marker && \(active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY \|\|\s*strcmp\(marker, source\)[\s\S]*!recovery_previous_boot\(desc, data, size, marker\)[\s\S]*ret = -EPERM;/);
   const prior = src.split('static bool recovery_previous_boot(')[1].split('\n}')[0];
-  assert.match(prior, /!strcmp\(marker, "mainline"\)[\s\S]*!strcmp\(marker, "large"\)[\s\S]*else\s*return false;/, 'reject unknown profiles including qwrt');
+  assert.match(prior, /!strcmp\(marker, "mainline"\)[\s\S]*!strcmp\(marker, "large"\)[\s\S]*else\s*return false;/, 'reject unknown profiles');
   assert.match(prior, /recovery_boot_env\(previous, data, size, ENV_CHECK_BOOT\)[\s\S]*recovery_read_loader_at\([\s\S]*recovery_validate_chainloader_fit\(/);
   assert.doesNotMatch(prior, /blk_dwrite|blk_derase|boot_ready\s*=|boot_sha256|ENV_WRITE_BOOT/);
   const update = src.split('static int recovery_update_boot(')[1].split('\n}')[0];
@@ -239,8 +251,11 @@ function checkNativeLayouts() {
   assert.match(install, /blk_dwrite[\s\S]*blk_dread[\s\S]*memcmp\(readback, fit, fit_size\)[\s\S]*recovery_validate_chainloader_fit\(readback/);
   const source = src.split('static int recovery_backup_source_from_partition(')[1].split('\n}')[0];
   assert.match(source, /part_get_info\([\s\S]*if \(ret \|\| !part.size\)\s*return number <= recovery_partition_count\(active_sbe1v1k_layout\) \? -EIO : -ENOENT;/);
-  for (const layout of ['mainline', 'large'])
-    assert.ok(src.includes(`case RECOVERY_SBE1V1K_LAYOUT_${layout.toUpperCase()}:\n\t\treturn 26 + ARRAY_SIZE(sbe1v1k_${layout}_tail);`));
+  const count = src.split('static int recovery_partition_count(')[1].split('\n}')[0];
+  for (const layout of ['mainline', 'large']) {
+    const cases = count.split(`case RECOVERY_SBE1V1K_LAYOUT_${layout.toUpperCase()}:`)[1];
+    assert.equal(cases.split('return ')[1].split(';')[0], `26 + ARRAY_SIZE(sbe1v1k_${layout}_tail)`);
+  }
   assert.match(src, /recovery_backup_source_from_partition\(desc, p, source\);\s*if \(!ret\)\s*return 1;\s*if \(ret != -ENOENT\)\s*return ret;/);
   const list = src.split('static int recovery_open_partitions(')[1].split('\n}')[0];
   assert.match(list, /recovery_backup_next_source[\s\S]*EMMC_HWPART_DEFAULT[\s\S]*if \(ret < 0\)\s*return recovery_http_error\(file, "503 Service Unavailable"[\s\S]*200 OK/);
@@ -415,7 +430,8 @@ async function checkUpdate() {
     assert.match(p.get('view-copy').textContent, /自动重启.*网卡.*原设置.*原管理地址/);
     assert.equal(p.posts.length, 1);
   }
-  for (const [state, rows] of [[ready, partitions()], [{...ready, ...largeInfo}, largeRows()]]) {
+  for (const [state, rows] of [[ready, partitions()], [{...ready, ...largeInfo}, largeRows()],
+                               [{...ready, ...lockedQwrt}, partitions()]]) {
     const p = await page(state, rows, '#uboot');
     const save = p.visible('backup-boot'), urls = [], doc = p.context.document;
     doc.body = {appendChild() {}, removeChild() {}};
@@ -448,6 +464,7 @@ async function checkUpdate() {
     assert.ok(p.get('confirm-update').open);
     p.visible('dialog-en').emit('click');
     assert.match(p.visible('confirm-risk').textContent, /rollback/);
+    assert.doesNotMatch(p.get('confirm-risk').textContent, /CDT/);
     assert.match(p.get('confirm-target').textContent, /P(27|40).*system/);
     p.get('dialog-zh').emit('click');
     assert.equal(p.posts.length, 0);
@@ -695,7 +712,99 @@ async function checkLanguages() {
   assert.ok(q.nav[0].disabled && q.nav[1].disabled && !q.posts.length);
 }
 
+async function checkQwrt() {
+  const p = await page(lockedQwrt);
+  const flash = p.visible('upload-button');
+  assert.match(p.visible('device-layout').textContent, /QWRT/);
+  assert.equal(p.visible('target-value').textContent, '0:HLOS + rootfs');
+  assert.match(p.visible('limit-value').textContent, /129/);
+  assert.match(p.visible('file-help').textContent, /10 秒.*Reset.*5 次.*本次/);
+  p.get('lang-en').emit('click');
+  assert.match(p.visible('file-help').textContent, /Reset 5 times within 10 seconds.*session/);
+  await p.select(spectrumImage({padding: 512}), 'renamed.bin');
+  flashFirmware(p);
+  assert.ok(flash.disabled && !p.posts.length);
+  const before = p.reads.length;
+  Object.assign(p.info, qwrt);
+  await p.timers[1000]();
+  assert.deepEqual(p.reads.slice(before), ['/about']);
+  assert.ok(!flash.disabled && !p.posts.length);
+  assert.match(p.visible('file-help').textContent, /no fwtool.*SHA-256/i);
+  flash.emit('click');
+  assert.match(p.visible('confirm-target').textContent, /QWRT.*0:HLOS.*system/);
+  assert.match(p.visible('confirm-risk').textContent, /QWRT.*erase.*CDT.*boot/);
+  p.get('dialog-zh').emit('click');
+  assert.match(p.visible('confirm-risk').textContent, /擦除.*CDT.*无法启动/);
+  Object.assign(p.info, lockedQwrt);
+  await p.timers[1000]();
+  assert.ok(flash.disabled && !p.get('confirm-update').open);
+  p.get('confirm-write').emit('click');
+  assert.equal(p.posts.length, 0);
+  Object.assign(p.info, qwrt);
+  await p.timers[1000]();
+  flashFirmware(p);
+  const query = '?format=tar&profile=qwrt&board=askey_sbe1v1k';
+  assert.equal(p.posts[0].url, '/action/prepare/firmware' + query);
+  p.prepared(); p.posts[0].emit('load'); await flush();
+  assert.equal(p.posts[1].url, '/upload/firmware' + query);
+
+  for (const invalid of [{qwrt_unlocked: undefined}, {qwrt_unlocked: '1'}, {qwrt_unlocked: 0},
+                         {firmware_locked: 1}, {boot_ready: 0}, {rootarg: ''}, {kernel_pad: 32 * MiB}]) {
+    const r = await page({...qwrt, ...invalid});
+    await r.select(spectrumImage());
+    flashFirmware(r);
+    assert.ok(r.get('upload-button').disabled && !r.posts.length, JSON.stringify(invalid));
+  }
+  const q = await page(qwrt), main = await page(), large = await page(largeInfo, largeRows());
+  const qwrtPin = pin.replace('mainline', 'qwrt');
+  for (const [control, allowed] of [[spectrum, [q, main]], [spectrum + pin, [main]],
+      [spectrum.replace('_', ',') + qwrtPin, [q]], [spectrum + pin.replace('mainline', 'large'), [large]]]) {
+    for (const r of [q, main, large]) {
+      await r.select(spectrumImage({control, vendor: 'askey', device: 'spectrum,sbe1v1k',
+                                    order: ['', 'kernel', 'CONTROL', 'root']}));
+      assert.equal(r.get('upload-button').disabled, !allowed.includes(r), `${r.info.layout}: ${control}`);
+      if (allowed.includes(r)) assert.match(r.visible('file-help').textContent, /CRC32/);
+    }
+  }
+  const changed = await page();
+  await changed.select(spectrumImage());
+  changed.get('upload-button').emit('click');
+  assert.ok(changed.get('confirm-update').open && changed.get('confirm-risk').hidden);
+  Object.assign(changed.info, qwrt);
+  await changed.timers[1000]();
+  changed.get('confirm-write').emit('click');
+  assert.ok(!changed.get('confirm-update').open && !changed.posts.length, 'new profile needs new consent');
+  const good = spectrumImage({device: 'askey,sbe1v1k'});
+  await q.select(good);
+  assert.equal(q.get('upload-button').disabled, false);
+  const badCRC = Buffer.from(await good.arrayBuffer());
+  badCRC[badCRC.length - 12] ^= 1;
+  for (const bad of [image(board), image(), image(board + qwrtPin), spectrumImage({control: spectrum + dual}),
+    spectrumImage({control: spectrum + qwrtPin + qwrtPin}), spectrumImage({control: spectrum + '\0'}),
+    spectrumImage({device: 'spectrum,sbe1v1k-x'}), new Blob([badCRC]), good.slice(0, -1),
+    new Blob([spectrumImage(), Buffer.alloc(512, 1)]), spectrumImage({order: ['kernel', 'kernel', 'CONTROL']}),
+    spectrumImage({kernel: Buffer.concat([fit(), Buffer.alloc(7 * MiB)])})]) {
+    await q.select(bad);
+    flashFirmware(q);
+    assert.ok(q.get('upload-button').disabled && !q.posts.length);
+  }
+  for (const bad of [spectrumImage({control: board, vendor: 'askey', order: ['', 'CONTROL', 'kernel', 'root']}),
+    spectrumImage({control: board, device: 'askey,sbe1v1k'}),
+    spectrumImage({control: board, vendor: 'askey', device: 'askey,sbe1v1k'}),
+    spectrumImage({control: board, vendor: 'askey', order: ['', 'CONTROL', 'kernel', 'root'], device: 'spectrum,sbe1v1k'})]) {
+    await main.select(bad);
+    assert.equal(main.get('upload-button').disabled, true, 'Askey rules must not be relaxed');
+  }
+  const retry = await page(qwrt);
+  await retry.select(good);
+  flashFirmware(retry);
+  Object.assign(retry.status, {phase: -2, error: 1});
+  retry.posts[0].emit('load'); await flush();
+  assert.equal(retry.visible('upload-button').disabled, false, 'QWRT still matches Mainline GPT on refusal');
+}
+
 async function main() {
+  await checkQwrt();
   await checkLanguages();
   const preview = await page();
   await preview.select(image(), 'my firmware.bin');
@@ -1126,6 +1235,6 @@ async function main() {
   assert.doesNotMatch(html, /data-view="layout"|<option[^>]+value="qwrt"/);
   for (const text of ['U-Boot', '/partitions', '/about', '擦除', '上传', '写入'])
     assert.ok(html.includes(text), text);
-  console.log('OK: full mainline + large GPT, fwtool CRC32, dual image preflight, refusals, live layout/lock, in-place Web U-Boot, timeout/late events, single backup and offline zh/en UI');
+  console.log('OK: full mainline + large GPT, QWRT session lock, Spectrum and Askey images, fwtool CRC32, refusals, live layout/lock, in-place Web U-Boot, timeout/late events, single backup and offline zh/en UI');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

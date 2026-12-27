@@ -235,6 +235,7 @@ button{touch-action:manipulation}
 #update-digest{padding:0 12px;min-height:42px;font:13px ui-monospace,monospace;cursor:text}
 #confirm-update{width:min(400px,92vw);padding:22px;border:0;border-radius:16px;color:var(--ink);background:var(--surface)}
 #confirm-file{overflow-wrap:anywhere;font-size:13px;color:var(--muted)}
+#confirm-risk{color:var(--danger);font-weight:650}
 #confirm-update::backdrop{background:rgba(0,0,0,.45)}
 #backup-boot,#confirm-update .choose-button{min-height:44px;border:1px solid var(--line-strong);border-radius:12px}
 #confirm-update .primary-button{background:#b33730}
@@ -504,7 +505,7 @@ button{touch-action:manipulation}
   <strong id="confirm-title" data-en="Update Web U-Boot?">确认更新 Web U-Boot？</strong>
   <p id="confirm-file" dir="auto"></p>
   <p id="confirm-target"></p>
-  <p id="confirm-risk" data-en="No automatic rollback. Confirm you have a backup. Keep power on.">无法自动回滚。确认已备份，勿断电。</p>
+  <p id="confirm-risk" hidden></p>
   <div class="actions">
     <button class="choose-button" type="button" id="cancel-update" autofocus data-en="Cancel">取消</button>
     <button class="primary-button" type="button" id="confirm-write" data-en="Confirm Update">确认更新</button>
@@ -707,10 +708,12 @@ function tarOctal(bytes,offset,length){
 
 // fwtool covers everything before each FWx0 trailer, including the metadata.
 // It starts with all bits set and stores the CRC without final inversion.
-function checkFwtool(buffer,tarEnd){
+function checkFwtool(buffer,tarEnd,spectrum){
   var bytes=new Uint8Array(buffer),view=new DataView(buffer);
   var end=bytes.length,checks=[];
   function invalid(){throw new FileError("固件 fwtool 信息缺失或 CRC32 校验失败，请重新下载。","Missing fwtool data or CRC32 mismatch. Download again.");}
+  // Only a bare, block-padded Spectrum tar may omit fwtool entirely.
+  if(spectrum&&end%512===0&&!bytes.subarray(tarEnd).some(b=>b!==0))return false;
   function trailer(type){
     var pos=end-16;
     if(pos<tarEnd||view.getUint32(pos)!==0x46577830||view.getUint32(pos+8)!==type*0x1000000)invalid();
@@ -726,7 +729,7 @@ function checkFwtool(buffer,tarEnd){
   var info;
   try{info=JSON.parse(tarText(bytes.subarray(end+8,checks[0])))}catch(e){invalid()}
   if(!info||![info.supported_devices,info.new_supported_devices].some(function(list){
-    return Array.isArray(list)&&list.includes("askey,sbe1v1k");
+    return Array.isArray(list)&&(list.includes("askey,sbe1v1k")||spectrum&&list.includes("spectrum,sbe1v1k"));
   }))throw new FileError("固件元数据与 SBE1V1K 不符。","Firmware metadata does not match SBE1V1K.");
   var table=new Uint32Array(256);
   for(i=0;i<256;i++){
@@ -739,11 +742,12 @@ function checkFwtool(buffer,tarEnd){
     while(offset<stop)crc=(crc>>>8)^table[(crc^bytes[offset++])&255];
     if((crc>>>0)!==view.getUint32(stop+4))invalid();
   }
+  return true;
 }
 
 function inspectSysupgrade(buffer){
-  var prefix="sysupgrade-askey_sbe1v1k/",board="BOARD=askey_sbe1v1k\n";
-  var off=0,layout="";
+  var askey="sysupgrade-askey_sbe1v1k/",board="BOARD=askey_sbe1v1k\n";
+  var off=0,prefix,order=[],control,kernelSize,rootSize;
   function read(length){
     if(off+length>buffer.byteLength)throw new FileError("固件文件不完整。","Incomplete firmware file.");
     return new Uint8Array(buffer,off,length);
@@ -758,48 +762,60 @@ function inspectSysupgrade(buffer){
     off+=512;
     return {name:tarField(bytes,0,100),type:bytes[156],size:size};
   }
-  var entry=header();
-  if(entry.type!==53||entry.name!==prefix||entry.size)throw new FileError("固件目录不符。","Unexpected firmware directory.");
-  for(var part of ["CONTROL","kernel","root"]){
-    entry=header();
-    if(entry.name!==prefix+part||(entry.type!==48&&entry.type!==0)||!entry.size)
-      throw new FileError("固件板型、内容或顺序不符，请核对 sysupgrade 包。","Wrong board, contents or order. Check the sysupgrade image.");
+  // CONTROL can follow either payload. Decide which archive rules apply only after reading it.
+  while(order.length<4&&read(512)[0]){
+    var entry=header();
+    if(!prefix)prefix=entry.name.slice(0,entry.name.indexOf("/")+1);
+    var part=entry.name.slice(prefix.length);
+    if((prefix!==askey&&prefix!=="sysupgrade-spectrum_sbe1v1k/")||!entry.name.startsWith(prefix)||
+       !["","CONTROL","kernel","root"].includes(part)||order.includes(part)||
+       (part===""?(entry.type!==53||entry.size!==0):((entry.type!==48&&entry.type!==0)||!entry.size)))
+      throw new FileError("固件目录或内容不符，请核对 sysupgrade 包。","Wrong directory or contents. Check the sysupgrade image.");
+    order.push(part);
     if(part==="CONTROL"){
       if(entry.size>256)throw new FileError("CONTROL 过长。","CONTROL is too long.");
-      var control=tarText(read(entry.size));
-      if(control===board)layout="unknown";
-      else if(control===board+"SBE1V1K_LAYOUT=mainline\n")layout="mainline";
-      else if(control===board+"SBE1V1K_LAYOUT=large\n")layout="large";
-      else if(control!==board+"SBE1V1K_LAYOUTS=mainline,large\n")throw new FileError("固件板型或布局声明不符。","Wrong board or layout declaration.");
-    }else{
-      if(part==="kernel"){
-        if(entry.size<512||entry.size>32*MiB)throw new FileError("内核不完整或超过 32 MiB。","Kernel incomplete or over 32 MiB.");
-        var kernelSize=entry.size,fit=new DataView(buffer,off,8);
-        var total=fit.getUint32(4);
-        if(fit.getUint32(0)!==0xd00dfeed||total<40||total>entry.size)
-          throw new FileError("内核 FIT 格式或长度异常。","Invalid kernel FIT format or length.");
-      }else{
-        if(entry.size<96||entry.size>1024*MiB)throw new FileError("根文件系统不完整或超过 1024 MiB。","Root filesystem incomplete or over 1024 MiB.");
-        var root=new DataView(buffer,off,48);
-        var used=root.getUint32(40,true);
-        if(root.getUint32(0,true)!==0x73717368||root.getUint16(28,true)!==4||
-           used<96||used>entry.size||root.getUint32(44,true)!==0)
-          throw new FileError("根文件系统 SquashFS 格式或长度异常。","Invalid SquashFS format or length.");
-      }
+      control=tarText(read(entry.size));
+    }else if(part==="kernel"){
+      kernelSize=entry.size;
+      if(kernelSize<512||kernelSize>32*MiB)throw new FileError("内核不完整或超过 32 MiB。","Kernel incomplete or over 32 MiB.");
+      var fit=new DataView(buffer,off,8),total=fit.getUint32(4);
+      if(fit.getUint32(0)!==0xd00dfeed||total<40||total>kernelSize)
+        throw new FileError("内核 FIT 格式或长度异常。","Invalid kernel FIT format or length.");
+    }else if(part==="root"){
+      rootSize=entry.size;
+      if(rootSize<96||rootSize>1024*MiB)throw new FileError("根文件系统不完整或超过 1024 MiB。","Root filesystem incomplete or over 1024 MiB.");
+      var root=new DataView(buffer,off,48),used=root.getUint32(40,true);
+      if(root.getUint32(0,true)!==0x73717368||root.getUint16(28,true)!==4||
+         used<96||used>rootSize||root.getUint32(44,true)!==0)
+        throw new FileError("根文件系统 SquashFS 格式或长度异常。","Invalid SquashFS format or length.");
     }
     off+=Math.ceil(entry.size/512)*512;
   }
-  if(read(1024).some(function(b){return b!==0}))throw new FileError("固件包包含多余或异常条目。","Extra or invalid firmware entries.");
-  checkFwtool(buffer,off+1024);
-  return {layout:layout,kernel:kernelSize,root:entry.size};
+  if(!control||!kernelSize||!rootSize||read(1024).some(b=>b!==0))
+    throw new FileError("固件包条目缺失或异常。","Missing or invalid firmware entries.");
+  var spectrum=/^BOARD=spectrum[_,]sbe1v1k\n(?:SBE1V1K_LAYOUT=(mainline|large|qwrt)\n)?$/.exec(control);
+  var layout="unknown";
+  if(spectrum)layout=spectrum[1]||layout;
+  else{
+    if(prefix!==askey||order.join(",")!==",CONTROL,kernel,root")
+      throw new FileError("固件板型、内容或顺序不符，请核对 sysupgrade 包。","Wrong board, contents or order. Check the sysupgrade image.");
+    if(control===board+"SBE1V1K_LAYOUT=mainline\n")layout="mainline";
+    else if(control===board+"SBE1V1K_LAYOUT=large\n")layout="large";
+    else if(control===board+"SBE1V1K_LAYOUTS=mainline,large\n")layout="";
+    else if(control!==board)throw new FileError("固件板型或布局声明不符。","Wrong board or layout declaration.");
+  }
+  var crc=checkFwtool(buffer,off+1024,!!spectrum);
+  return {layout:layout,spectrum:!!spectrum,crc:crc,kernel:kernelSize,root:rootSize};
 }
 
 function selectedProfileQuery(){
   return "&profile="+activeLayout+"&board=askey_sbe1v1k";
 }
 
+function diskLayout(profile){return profile==="qwrt"?"mainline":profile}
+
 function configureActiveLayout(data){
-  var previousReason=lockReason,previousMax=firmwareMax;
+  var previousReason=lockReason,previousMax=firmwareMax,previousLocked=firmwareLocked;
   var ready=!!data&&data.boot_ready===1;
   var eligible=ready&&data.web_update===1&&data.boot_sha256==="";
   var downloading=!!data&&data.backup_active!==0;
@@ -807,12 +823,13 @@ function configureActiveLayout(data){
   backupActive=downloading;
   bootReady=ready;
   updateReady=eligible;
-  var large=data&&data.layout==="large";
-  var valid=data&&data.sbe_api===4&&(large||data.layout==="mainline")&&data.kernel_pad===(large?32:7)*MiB&&
+  var large=data&&data.layout==="large",qwrt=data&&data.layout==="qwrt";
+  var sessionLocked=qwrt&&data.qwrt_unlocked===0&&data.firmware_locked===1;
+  var valid=data&&data.sbe_api===4&&(large||data.layout==="mainline"||qwrt)&&data.kernel_pad===(large?32:7)*MiB&&
     data.rootarg===(large?"PARTLABEL=rootfs":"/dev/mmcblk0p27")&&
     data.uboot_part===(large?"0#chainloader":"0#rsvd_2")&&
     Number.isSafeInteger(data.firmware_max)&&data.firmware_max>0&&data.firmware_max<=(large?1024:129)*MiB;
-  if(valid&&partitionsLoaded&&partitionLayout!==data.layout)partitionMismatch=true;
+  if(valid&&partitionsLoaded&&partitionLayout!==diskLayout(data.layout))partitionMismatch=true;
   var block=data&&data.install_block;
   var reason=block==="gpt"?["分区表未通过写入校验。","Partition table failed write checks."]:
     block==="env_crc"?["启动环境 CRC 校验失败。","Boot environment CRC failed."]:
@@ -822,16 +839,20 @@ function configureActiveLayout(data){
     block?combine(reason,["仅可备份，请勿刷写。"," Backup only. Do not flash."]):
     data.layout==="factory"&&["tail","gap","compact"].includes(data.factory_source)?["原厂布局禁止网页写入，请用刷机助手完整安装。","Web writes are blocked on the factory layout. Use the Flash Assistant for a full install."]:
     !valid?(data.layout==="factory"||data.layout==="unknown"?["未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。","No supported factory layout detected. Stop. Do not change layouts or flash."]:["设备布局不受支持，请停止操作。","Unsupported layout. Stop here."]):
-    data.firmware_locked!==0?["设备写入锁未解除，请停止操作。","Writes are locked. Stop here."]:
+    !sessionLocked&&(data.firmware_locked!==0||qwrt&&data.qwrt_unlocked!==1)?["设备写入锁未解除，请停止操作。","Writes are locked. Stop here."]:
     (!partitionsLoaded||partitionMismatch)?["无法核实设备分区表，请停止操作。","Cannot verify the partition table. Stop here."]:"";
-  firmwareLocked=!!lockReason;
-  firmwareMax=firmwareLocked?0:data.firmware_max;
-  if(!changed&&!busy&&local(lockReason,0)===local(previousReason,0)&&firmwareMax===previousMax&&(firmwareLocked||activeLayout===data.layout))return;
-  activeLayout=firmwareLocked?"":data.layout;
-  show("device-layout",lockReason||(large?["当前布局：大分区（large）","Layout: Large"]:["当前布局：默认（mainline）","Layout: Mainline"]));
-  profiles.firmware.target=firmwareLocked?["已锁定","Locked"]:large?"kernel + rootfs":"0:HLOS + rootfs";
-  profiles.firmware.limit=firmwareLocked?["不可用","Unavailable"]:formatBytes(firmwareMax);
-  profiles.uboot.target=firmwareLocked||!updateReady?["已锁定","Locked"]:large?"P27 · chainloader":"P40 · rsvd_2";
+  var layout=lockReason?"":data.layout;
+  firmwareLocked=!!lockReason||sessionLocked;
+  firmwareMax=lockReason?0:data.firmware_max;
+  if(!changed&&!busy&&local(lockReason,0)===local(previousReason,0)&&firmwareMax===previousMax&&activeLayout===layout&&
+     firmwareLocked===previousLocked)return;
+  if(activeLayout!==layout&&confirmUpdate.open)confirmUpdate.close();
+  activeLayout=layout;
+  show("device-layout",lockReason||(qwrt?["当前布局：QWRT","Layout: QWRT"]:
+    large?["当前布局：大分区（large）","Layout: Large"]:["当前布局：默认（mainline）","Layout: Mainline"]));
+  profiles.firmware.target=lockReason?["已锁定","Locked"]:large?"kernel + rootfs":"0:HLOS + rootfs";
+  profiles.firmware.limit=lockReason?["不可用","Unavailable"]:formatBytes(firmwareMax);
+  profiles.uboot.target=lockReason||!updateReady?["已锁定","Locked"]:large?"P27 · chainloader":"P40 · rsvd_2";
   // Remember new restrictions even while a lost prepare receipt is being checked.
   if(data)backupOnly=!!block;
   if(!busy&&data&&restoreNavigation())return;
@@ -904,7 +925,8 @@ async function inspectSelectedFile(file){
 }
 
 function writeLock(){
-  if(firmwareLocked)return lockReason;
+  if(lockReason)return lockReason;
+  if(!updateMode&&firmwareLocked)return ["10 秒内短按 Reset 5 次，仅本次有效。","Press Reset 5 times within 10 seconds to unlock this session."];
   if(updateMode&&(!window.crypto||!window.crypto.getRandomValues))return ["请换用支持安全随机数的浏览器。","Use a browser with secure random number support."];
   if(updateMode&&!updateReady)return ["仅限已安装的兼容 Web U-Boot，临时引导不可更新。","Requires a compatible installed Web U-Boot. Updates are blocked during temporary boot."];
   return bootReady?"":["未核实兼容引导，请使用刷机助手。","Compatible bootloader not verified. Use the Flash Assistant."];
@@ -916,10 +938,12 @@ function fileError(){
   if(locked)return locked;
   if(selectedFileFormat!==(updateMode?"itb":"tar"))return selectedFileFormat==="pending"?"":selectedFileFormat;
   if(updateMode)return digestInput.value&&!expectedDigest()?["请核对更新文件的 SHA-256。","Check the update file’s SHA-256."]:"";
-  if(firmwareInfo.layout&&firmwareInfo.layout!=="unknown"&&firmwareInfo.layout!==activeLayout)
-    return ["固件指定的分区布局与设备不符。","Firmware layout does not match the device."];
-  if(activeLayout==="mainline"&&(firmwareInfo.kernel>7*MiB||firmwareInfo.root>122*MiB))
-    return ["默认布局要求内核 ≤ 7 MiB，根文件系统 ≤ 122 MiB。","Mainline requires kernel ≤ 7 MiB and root filesystem ≤ 122 MiB."];
+  var pin=firmwareInfo.layout;
+  if((pin&&pin!=="unknown"&&pin!==activeLayout)||
+     (firmwareInfo.spectrum?pin==="unknown"&&activeLayout==="large":activeLayout==="qwrt"))
+    return ["固件与当前布局不符。","Firmware does not match this layout."];
+  if(activeLayout!=="large"&&(firmwareInfo.kernel>7*MiB||firmwareInfo.root>122*MiB))
+    return ["当前布局要求内核 ≤ 7 MiB，根文件系统 ≤ 122 MiB。","This layout requires kernel ≤ 7 MiB and root filesystem ≤ 122 MiB."];
   if(selectedFile.size>firmwareMax)return combine(["固件不能超过 ","Firmware limit: "],formatBytes(firmwareMax),["。","."]);
   return"";
 }
@@ -974,7 +998,9 @@ function validateFile(){
       show(fileHelp,error);
       fileHelp.classList.add("error");
     }else{
-      show(fileHelp,updateMode?["已识别引导文件。设备写入前会校验 SHA-256。","Boot file recognized. The device will verify SHA-256 before writing."]:["已识别 SBE1V1K 固件，CRC32 校验通过。","SBE1V1K firmware recognized. CRC32 passed."]);
+      show(fileHelp,updateMode?["已识别引导文件。设备写入前会校验 SHA-256。","Boot file recognized. The device will verify SHA-256 before writing."]:
+        firmwareInfo.crc?["已识别 SBE1V1K 固件，CRC32 校验通过。","SBE1V1K firmware recognized. CRC32 passed."]:
+        ["固件无 fwtool 校验信息，请核对 SHA-256。","No fwtool checksum. Check SHA-256."]);
       fileHelp.classList.add("ok");
     }
   }
@@ -1240,7 +1266,7 @@ async function pollPreparation(data,epoch){
   // Phase zero can still have a queued POST. /partitions rejects busy storage.
   await loadPartitions();
   if(!partitionsLoaded||epoch!==pollEpoch||pollOutcome!==0)return;
-  if(partitionLayout!==activeLayout)partitionMismatch=true;
+  if(partitionLayout!==diskLayout(activeLayout))partitionMismatch=true;
   await refreshAbout();
   if(epoch!==pollEpoch||pollOutcome!==0)return;
   stopPolling();
@@ -1358,11 +1384,15 @@ function sendUpload(){
 function upload(){
   if(busy||confirmUpdate.open||!canUpload())return;
   var unknown=!updateMode&&firmwareInfo.layout==="unknown";
-  var layout=activeLayout==="large"?["大分区（kernel）","Large (kernel)"]:["默认布局（0:HLOS）","Mainline (0:HLOS)"];
+  var qwrt=activeLayout==="qwrt";
+  var layout=qwrt?["QWRT（0:HLOS）","QWRT (0:HLOS)"]:
+    activeLayout==="large"?["大分区（kernel）","Large (kernel)"]:["默认布局（0:HLOS）","Mainline (0:HLOS)"];
   show("confirm-title",updateMode?["确认更新 Web U-Boot？","Update Web U-Boot?"]:["确认刷入固件？","Flash firmware?"]);
   document.getElementById("confirm-file").textContent=selectedFile.name;
   show("confirm-write",updateMode?["确认更新","Confirm Update"]:["确认刷入","Confirm Flash"]);
-  document.getElementById("confirm-risk").hidden=!updateMode;
+  document.getElementById("confirm-risk").hidden=!updateMode&&!qwrt;
+  show("confirm-risk",updateMode?["无法自动回滚。确认已备份，勿断电。","No automatic rollback. Confirm you have a backup. Keep power on."]:
+    ["QWRT 固件可能擦除 CDT 分区，导致设备无法启动。","QWRT firmware may erase the CDT partition and prevent the device from booting."]);
   show("confirm-target",updateMode?
     combine(["仅覆盖 ","Overwrite only "],profiles.uboot.target,["，保留系统和配置。",". Keep the system and settings."]):
     combine(unknown?combine(["固件未声明布局。请确认支持","No layout specified. Verify boot and upgrade support for "],layout,["的启动和升级，不确定请取消。",". If unsure, cancel. "]):

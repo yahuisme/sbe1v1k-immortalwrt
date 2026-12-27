@@ -366,9 +366,12 @@
      <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="14" AutomationProperties.LiveSetting="Polite"/>
      <StackPanel x:Name="InstallOptions" Visibility="Collapsed" Margin="0,16,0,0">
       <TextBlock x:Name="CheckedFile" Style="{StaticResource Note}" TextAlignment="Left" FontSize="13"/>
-      <RadioButton x:Name="KeepBoot" GroupName="Layout" Margin="0,16,0,8" Visibility="Collapsed">仅重装系统</RadioButton>
-      <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True" Margin="0,8,0,8">完整安装 · 默认布局</RadioButton>
-      <RadioButton x:Name="Expanded" GroupName="Layout" Margin="0,8,0,8">完整安装 · 大分区</RadioButton>
+      <WrapPanel Margin="0,8,0,4">
+       <RadioButton x:Name="KeepBoot" GroupName="Layout" Margin="0,6,20,6" Visibility="Collapsed">仅重装系统</RadioButton>
+       <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True" Margin="0,6,20,6">完整安装 · 默认布局</RadioButton>
+       <RadioButton x:Name="Expanded" GroupName="Layout" Margin="0,6,20,6">完整安装 · 大分区</RadioButton>
+       <RadioButton x:Name="Qwrt" GroupName="Layout" Margin="0,6,0,6" Visibility="Collapsed">完整安装 · QWRT</RadioButton>
+      </WrapPanel>
       <TextBlock x:Name="Impact" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="14"/>
       <TextBlock x:Name="FirmwareHint" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#944600" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
       <TextBlock x:Name="InstallHint" Style="{StaticResource Note}" Foreground="#944600"

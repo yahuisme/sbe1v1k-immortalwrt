@@ -279,15 +279,15 @@ public partial class Wizard
         var sample = new Images.Package([1], new(Images.Mark.Unspecified, 512, 96, 4608));
         imageName = new string('W', 200);
         var saved = new Recovery.Backup(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"),
-            [(Images.First, BootPins.FirstSize, BootPins.FirstSha)], new(false, false, true));
+            [(Images.First, BootPins.FirstSize, BootPins.FirstSha)], new("mainline", false, true));
         foreach (bool large in new[] { false, true })
         {
             BeginSession(false);
             firmware = sample;
-            Verified(saved with { Device = new(large, true, true) }, false);
+            Verified(saved with { Device = new(large ? "large" : "mainline", true, true) }, false);
             LayoutPage();
             if (Selection != Recovery.Plan.SystemOnly || KeepBoot.Visibility != Visibility.Visible ||
-                Standard.Visibility != Visibility.Visible || Expanded.Visibility != Visibility.Visible ||
+                Standard.Visibility != Visibility.Visible || Expanded.Visibility != Visibility.Visible || Qwrt.Visibility != Visibility.Collapsed ||
                 Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth || Session.ActualWidth > Viewport.ActualWidth)
                 throw new InvalidOperationException("Unsafe reinstall default or narrow layout");
             if (!Write.IsEnabled || FirmwareHint.Visibility != Visibility.Visible ||
@@ -312,20 +312,58 @@ public partial class Wizard
                 throw new InvalidOperationException("Prepare is RAM only");
         }
         BeginSession(false);
+        firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Spectrum, HasFwtool = false } };
+        Verified(saved with { Device = new("qwrt", true, true) }, false);
+        LayoutPage();
+        if (Selection != Recovery.Plan.SystemOnly || !Cue.Text.Contains("QWRT") || !FirmwareHint.Text.Contains("CDT") ||
+            !FirmwareHint.Text.Contains("10 秒") || !FirmwareHint.Text.Contains("5 次") || CheckedFile.Text.Contains("CRC32") ||
+            Expanded.Visibility != Visibility.Collapsed || Qwrt.Visibility != Visibility.Visible || Standard.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Missing QWRT reinstall safeguards");
+        var lockedInstall = RunInstall(() =>
+        {
+            ReportInstall(Recovery.Phase.Check);
+            throw new Recovery.QwrtLocked();
+        });
+        await lockedInstall;
+        if (attempted || installing || firmware == null || InstallOptions.Visibility != Visibility.Visible ||
+            ShowBackup.Visibility != Visibility.Visible || !Notice.Text.Contains("尚未解锁") || !Cue.Text.Contains("QWRT") ||
+            !Write.IsEnabled || Selection != Recovery.Plan.SystemOnly)
+            throw new InvalidOperationException("Locked preflight must preserve the session without starting a write");
+        Standard.IsChecked = true;
+        if (!Write.IsEnabled || Notice.Visibility != Visibility.Collapsed || Impact.Text.Contains("重建") ||
+            FirmwareHint.Text.Contains("Reset") || FirmwareHint.Text.Contains("CDT"))
+            throw new InvalidOperationException("Leaving QWRT must not require unlock or rewrite GPT");
+        Qwrt.IsChecked = true;
+        SetLanguage(true);
+        LayoutPage();
+        if (Selection != Recovery.Plan.Qwrt || !FirmwareHint.Text.Contains("CDT") || !FirmwareHint.Text.Contains("Reset") ||
+            !Impact.Text.Contains("40") || Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth)
+            throw new InvalidOperationException("Missing English QWRT warning");
+        SetLanguage(false);
+        BeginSession(false);
+        firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Qwrt } };
+        Verified(saved, false);
+        if (Selection != Recovery.Plan.Qwrt || Standard.Visibility != Visibility.Collapsed || Qwrt.Visibility != Visibility.Collapsed ||
+            !Write.Content.ToString()!.Contains("QWRT") || Impact.Text.Contains("重建") || !FirmwareHint.Text.Contains("CDT"))
+            throw new InvalidOperationException("Single QWRT choice must name the target and keep GPT");
+        Verified(saved with { Device = new("large", true, true), CanMainline = false }, false);
+        if (InstallOptions.Visibility != Visibility.Collapsed || Stop.Visibility != Visibility.Visible || !Cue.Text.Contains("布局"))
+            throw new InvalidOperationException("No compatible layout must leave only backup actions");
+        BeginSession(false);
         firmware = sample;
-        Verified(saved with { Device = new(true, false, true) }, false);
+        Verified(saved with { Device = new("large", false, true) }, false);
         if (Selection != Recovery.Plan.Large || KeepBoot.Visibility != Visibility.Collapsed || Impact.Text.Contains("重建"))
             throw new InvalidOperationException("Never default to a layout change");
         BeginSession(false);
         firmware = sample;
-        Verified(saved with { Device = new(false, false, false) }, false);
+        Verified(saved with { Device = new("mainline", false, false) }, false);
         CheckSteps(4, true);
         if (InstallOptions.Visibility != Visibility.Collapsed || Stop.Visibility != Visibility.Visible ||
             ShowBackup.Visibility != Visibility.Visible || !Cue.Text.Contains("请勿刷写"))
             throw new InvalidOperationException("Unpaired recovery allowed a write");
         BeginSession(false);
         firmware = sample;
-        Verified(saved with { Device = new(false, false, false, "tail", "env_crc") }, false);
+        Verified(saved with { Device = new("factory", false, false, "tail", "env_crc") }, false);
         if (InstallOptions.Visibility != Visibility.Collapsed || !Cue.Text.Contains("CRC") ||
             !LogBox.Text.Contains("原厂布局") || !LogBox.Text.Contains(Cue.Text))
             throw new InvalidOperationException("Missing read-only reason in the log");

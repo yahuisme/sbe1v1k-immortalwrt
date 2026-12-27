@@ -8,6 +8,8 @@ using Assistant;
 internal static class InstallChecks
 {
     const string Board = "BOARD=askey_sbe1v1k\n";
+    const string Spectrum = "BOARD=spectrum_sbe1v1k\n";
+    const string Qwrt = "SBE1V1K_LAYOUT=qwrt\n";
     const string Dual = "SBE1V1K_LAYOUTS=mainline,large\n";
     const string Metadata = """{"supported_devices":["askey,sbe1v1k"]}""";
 
@@ -36,31 +38,40 @@ internal static class InstallChecks
         Encoding.ASCII.GetBytes(Convert.ToString(sum, 8).PadLeft(6, '0') + "\0 ", bytes.AsSpan(148, 8));
     }
 
-    internal static byte[] Archive(string layout = Dual, string metadata = Metadata, Action<byte[]>? alter = null, int kernelSize = 512)
+    internal static byte[] Archive(string layout = Dual, string? metadata = Metadata, Action<byte[]>? alter = null,
+        int kernelSize = 512, string board = Board, string prefix = "askey", string order = "dckr")
     {
         using var data = new MemoryStream();
-        const string dir = "sysupgrade-askey_sbe1v1k/";
+        string dir = $"sysupgrade-{prefix}_sbe1v1k/";
         using (var tar = new TarWriter(data, TarEntryFormat.Ustar, true))
         {
-            tar.WriteEntry(new UstarTarEntry(TarEntryType.Directory, dir));
             void Add(string name, byte[] bytes) => tar.WriteEntry(new UstarTarEntry(
                 TarEntryType.RegularFile, dir + name) { DataStream = new MemoryStream(bytes) });
-            Add("CONTROL", Encoding.UTF8.GetBytes(Board + layout));
             byte[] fit = new byte[kernelSize], root = new byte[96];
             WriteUInt32BigEndian(fit, 0xd00dfeed);
             WriteUInt32BigEndian(fit.AsSpan(4), 40);
             "hsqs"u8.CopyTo(root);
             root[28] = 4;
             WriteUInt64LittleEndian(root.AsSpan(40), 96);
-            Add("kernel", fit);
-            Add("root", root);
+            foreach (char entry in order)
+                switch (entry)
+                {
+                    case 'd': tar.WriteEntry(new UstarTarEntry(TarEntryType.Directory, dir)); break;
+                    case 'c': Add("CONTROL", Encoding.UTF8.GetBytes(board + layout)); break;
+                    case 'k': Add("kernel", fit); break;
+                    case 'r': Add("root", root); break;
+                    default: Add("extra", root); break;
+                }
         }
         byte[] bytes = data.ToArray();
         // .NET 8 leaves an empty directory's size blank. Match sysupgrade's octal zero.
-        "00000000000\0"u8.CopyTo(bytes.AsSpan(124, 12));
-        SetDirectoryChecksum(bytes);
+        if (order.StartsWith('d'))
+        {
+            "00000000000\0"u8.CopyTo(bytes.AsSpan(124, 12));
+            SetDirectoryChecksum(bytes);
+        }
         alter?.Invoke(bytes);
-        return Append(bytes, 1, [.. new byte[8], .. Encoding.UTF8.GetBytes(metadata)]);
+        return metadata == null ? bytes : Append(bytes, 1, [.. new byte[8], .. Encoding.UTF8.GetBytes(metadata)]);
     }
 
     static void CheckArchive(Action<bool, string> check)
@@ -93,16 +104,47 @@ internal static class InstallChecks
         finally { temp.Delete(true); }
 
         var unmarked = Images.Inspect(Archive("", """{"supported_devices":["compat warning"],"new_supported_devices":["askey,sbe1v1k","spectrum,sbe1v1k"]}"""));
-        check(unmarked.Layout == Images.Mark.Unspecified && unmarked.Accepts(false) && unmarked.Accepts(true), "BOARD only, exact new device");
-        foreach (bool large in new[] { false, true })
+        check(unmarked.Layout == Images.Mark.Unspecified && unmarked.Accepts("mainline") && unmarked.Accepts("large"), "BOARD only, exact new device");
+        foreach (string layout in new[] { "", Dual, "SBE1V1K_LAYOUT=mainline\n", "SBE1V1K_LAYOUT=large\n" })
+            check(!Images.Inspect(Archive(layout)).Accepts("qwrt"), "Askey excludes QWRT: " + layout);
+        Reject(() => Images.Inspect(Archive(Qwrt)), "Askey QWRT pin");
+        Reject(() => Images.Inspect(Archive(prefix: "spectrum")), "Askey under Spectrum path");
+        Reject(() => Images.Inspect(Archive(order: "krc")), "Askey missing directory");
+        Reject(() => Images.Inspect(Archive(order: "drkc")), "Askey wrong order");
+        const string spectrumMeta = """{"new_supported_devices":["spectrum,sbe1v1k"]}""";
+        Reject(() => Images.Inspect(Archive(metadata: spectrumMeta)), "Spectrum-only metadata on Askey");
+        foreach (string order in new[] { "ckr", "crk", "kcr", "krc", "rck", "rkc", "drkc" })
+        foreach (string prefix in new[] { "askey", "spectrum" })
         {
-            string target = large ? "large" : "mainline";
-            var info = Images.Inspect(Archive($"SBE1V1K_LAYOUT={target}\n"));
-            check(info.Accepts(large) && !info.Accepts(!large), "explicit " + target);
+            var bytes = Archive("", null, board: Spectrum, prefix: prefix, order: order);
+            var info = Images.Inspect(bytes);
+            check(!info.HasFwtool && info.Accepts("mainline") && info.Accepts("qwrt") && !info.Accepts("large"),
+                $"Spectrum {prefix} {order}, no fwtool");
+            bytes[^1] = 1;
+            Reject(() => Images.Inspect(bytes), "nonzero tail without metadata");
+        }
+        foreach (string bad in new[] { "dckrc", "dkrk", "dckrx", "dcrr", "dckk" })
+            Reject(() => Images.Inspect(Archive("", board: Spectrum, order: bad)), "Spectrum member list " + bad);
+        Reject(() => Images.Inspect(Archive(Dual, board: Spectrum)), "Spectrum dual pin");
+        Reject(() => Images.Inspect(Archive(Qwrt + "\0", board: Spectrum)), "Spectrum embedded NUL");
+        Reject(() => Images.Inspect(Archive("", spectrumMeta.Replace("sbe1v1k", "sbe1v1k-x"), board: Spectrum)), "Spectrum device suffix");
+        Reject(() => Images.Inspect(Archive("", board: Spectrum)[..^1]), "truncated Spectrum metadata");
+        var damaged = Archive(Qwrt, board: Spectrum);
+        damaged[2056] ^= 1;
+        Reject(() => Images.Inspect(damaged), "Spectrum CRC");
+        string[] profiles = ["mainline", "large", "qwrt"];
+        foreach (string target in profiles)
+        {
+            bool large = target == "large";
+            string pin = $"SBE1V1K_LAYOUT={target}\n";
+            if (target != "qwrt")
+                check(profiles.Where(Images.Inspect(Archive(pin)).Accepts).SequenceEqual(new[] { target }), "Askey pin " + target);
+            var info = Images.Inspect(Archive(pin, spectrumMeta, board: "BOARD=spectrum,sbe1v1k\n", prefix: "spectrum"));
+            check(info.HasFwtool && profiles.Where(info.Accepts).SequenceEqual(new[] { target }), "Spectrum pin " + target);
             int kernel = (large ? 32 : 7) << 20, root = (large ? 1024 : 122) << 20, total = (large ? 1024 : 129) << 20;
-            var limit = unmarked with { Kernel = kernel, Root = root, Total = total };
-            check(limit.Accepts(large) && !(limit with { Kernel = kernel + 1 }).Accepts(large) &&
-                !(limit with { Root = root + 1 }).Accepts(large) && !(limit with { Total = total + 1 }).Accepts(large), target + " limits");
+            var limit = info with { Kernel = kernel, Root = root, Total = total };
+            check(limit.Accepts(target) && !(limit with { Kernel = kernel + 1 }).Accepts(target) &&
+                !(limit with { Root = root + 1 }).Accepts(target) && !(limit with { Total = total + 1 }).Accepts(target), target + " limits");
         }
         foreach (string bad in new[] { "\n", "SBE1V1K_LAYOUT=other\n", "SBE1V1K_LAYOUT=large", Dual + "SBE1V1K_LAYOUT=large\n" })
             Reject(() => Images.Inspect(Archive(bad)), "CONTROL " + bad.Trim());
@@ -147,6 +189,12 @@ internal static class InstallChecks
     public static string Large(string about) => about.Replace("mainline","large").Replace("7340032","33554432")
         .Replace("135266304", "1073741824").Replace("/dev/mmcblk0p27","PARTLABEL=rootfs").Replace("0#rsvd_2","0#chainloader");
 
+    public static string Session(string about, bool qwrt, bool unlocked)
+    {
+        if (qwrt) about = about.Replace("mainline", "qwrt").Replace("firmware_locked\":0", unlocked ? "firmware_locked\":0" : "firmware_locked\":1");
+        return about[..^1] + ",\"qwrt_unlocked\":" + (unlocked ? "1}" : "0}");
+    }
+
     public static string Factory(string variant) => System.Text.Json.JsonSerializer.Serialize(new {
         sbe_api = 4, backup_active = 0, boot_ready = 0, boot_sha256 = BootPins.SecondSha,
         u_boot = "U-Boot test", layout = "factory", factory_source = variant, kernel_pad = 0,
@@ -156,13 +204,14 @@ internal static class InstallChecks
     public static async Task FactoryInstall(Recovery.Backup saved, string factoryMap, string map, string largeMap,
         string about, Action<bool, string> check)
     {
-        var bytes = Archive();
-        var package = new Images.Package(bytes, Images.Inspect(bytes));
         foreach (var plan in Enum.GetValues<Recovery.Plan>())
         foreach (bool stale in new[] { false, true })
         {
+            bool qwrt = plan == Recovery.Plan.Qwrt;
+            var bytes = qwrt ? Archive(Qwrt, null, board: Spectrum) : Archive();
+            var package = new Images.Package(bytes, Images.Inspect(bytes));
             var fake = new Protocol(false, plan == Recovery.Plan.Large, false, "", map, largeMap, about,
-                bytes, () => { }, saved.Device.Factory, factoryMap, stale);
+                bytes, () => { }, saved.Device.Factory, factoryMap, stale, toQwrt: qwrt);
             using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
             bool success = false;
             try
@@ -177,9 +226,46 @@ internal static class InstallChecks
         }
     }
 
+    public static async Task QwrtInstall(Recovery.Backup saved, string map, string largeMap, string about, Action<bool, string> check)
+    {
+        bool fromQwrt = saved.Device.Profile == "qwrt";
+        foreach (var plan in Enum.GetValues<Recovery.Plan>())
+        {
+            bool keep = plan == Recovery.Plan.SystemOnly;
+            bool qwrt = plan == Recovery.Plan.Qwrt || keep && fromQwrt;
+            if (!qwrt && !fromQwrt) continue;
+            foreach (string fault in new[] { "", "locked", "missingGrant", "relocked", "staleLayout", "wrongTarget", "capacity", "small" })
+            {
+                if (fault == "missingGrant" && fromQwrt) continue;
+                if (keep && fault is "relocked" or "staleLayout" or "capacity") continue;
+                if (!qwrt && fault is "relocked" or "small") continue;
+                if (fault == "staleLayout" && fromQwrt == qwrt) continue;
+                var bytes = fault == "wrongTarget" ? qwrt ? Archive() : Archive(Qwrt, board: Spectrum)
+                    : qwrt ? Archive("", null, board: Spectrum, prefix: "spectrum", order: "krc") : Archive();
+                var package = new Images.Package(bytes, Images.Inspect(bytes));
+                var fake = new Protocol(saved.Device.Large, plan == Recovery.Plan.Large, keep, fault, map, largeMap,
+                    about, bytes, () => { }, fromQwrt: fromQwrt, toQwrt: qwrt);
+                using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
+                var source = fault == "small" ? saved with { CanMainline = false } : saved;
+                bool success = false;
+                try
+                {
+                    await Recovery.Install(client, source, package, plan, _ => { }, CancellationToken.None);
+                    success = true;
+                }
+                catch (InvalidDataException) when (fault is not ("locked" or "missingGrant")) { }
+                catch (Recovery.QwrtLocked) when (fault is "locked" or "missingGrant") { }
+                bool allowed = fault == "" || !qwrt && fault == "locked";
+                int expected = allowed ? keep ? 2 : 4 : fault is "relocked" or "staleLayout" or "capacity" ? 3 : 0;
+                check(success == allowed && fake.Posts == expected, $"{saved.Device.Profile} → {plan} {fault}: QWRT session and POSTs");
+            }
+        }
+    }
+
     public static async Task Run(Recovery.Backup saved, string map, string largeMap, string about, Action<bool, string> check)
     {
         if (!saved.Device.Large) CheckArchive(check);
+        await QwrtInstall(saved, map, largeMap, about, check);
         byte[] original = Archive();
         string pin = Convert.ToHexString(SHA256.HashData(original));
         Images.VerifyFirmware(original, pin);
@@ -188,7 +274,7 @@ internal static class InstallChecks
         // Faults only need the two real files used to identify the device.
         var identity = saved with { Manifest = saved.Manifest.Where(row =>
             row.FileName is "partitions.json" or "p20-0_ART.img").ToArray() };
-        foreach (var plan in Enum.GetValues<Recovery.Plan>())
+        foreach (var plan in new[] { Recovery.Plan.SystemOnly, Recovery.Plan.Mainline, Recovery.Plan.Large })
         foreach (var (fault, step) in new[] { ("",4), ("initial",4), ("old",0), ("device",0), ("busy",0),
             ("corrupt",0), ("wrongTarget",0), ("pin",0), ("changed",0), ("webIdle",0), ("staleIdle",0),
             ("badArtHeader",0), ("prepare",1), ("stalePrepare",1), ("refusePrepare",1), ("beforeBody",2),
@@ -267,7 +353,8 @@ internal static class InstallChecks
     }
 
     sealed class Protocol(bool fromLarge, bool large, bool keep, string fault, string map, string largeMap, string about,
-        byte[] file, Action cancel, string factory = "", string factoryMap = "", bool stale = false) : HttpMessageHandler
+        byte[] file, Action cancel, string factory = "", string factoryMap = "", bool stale = false,
+        bool fromQwrt = false, bool toQwrt = false) : HttpMessageHandler
     {
         int Step => keep && Posts == 2 ? 4 : Posts;
         public int Posts { get; private set; }
@@ -279,8 +366,8 @@ internal static class InstallChecks
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             string path = req.RequestUri!.PathAndQuery;
-            string origin = factory != "" ? "factory" : fromLarge ? "large" : "mainline";
-            string layout = large ? "large" : "mainline";
+            string origin = factory != "" ? "factory" : fromQwrt ? "qwrt" : fromLarge ? "large" : "mainline";
+            string layout = toQwrt ? "qwrt" : large ? "large" : "mainline";
             string suffix = $"?format=tar&profile={layout}&board=askey_sbe1v1k";
             static HttpResponseMessage Text(string s) => new(HttpStatusCode.OK) { Content = new StringContent(s) };
             if (req.Method == HttpMethod.Post)
@@ -318,7 +405,7 @@ internal static class InstallChecks
             if (!interruptArt && path != "/status" && !identityReads.Add((Step, path))) throw new Exception("repeated identity check: " + path);
             if (factory != "" && (Step == 0 || stale))
             {
-                if (path == "/about") return Text(Factory(factory));
+                if (path == "/about") return Text(Session(Factory(factory), false, toQwrt));
                 if (path == "/partitions") return Text(factoryMap);
             }
             bool liveLarge = Step == 0 || fault == "staleLayout" ? fromLarge : large;
@@ -338,9 +425,11 @@ internal static class InstallChecks
                 if (Posts == 0 && fault == "initial" && !fromLarge && large)
                     profile = profile.Replace("135266304", "4096");
                 if (Posts != 0 && fault == "capacity")
-                    profile = profile.Replace(liveLarge ? "1073741824" : "135266304", "4096");
+                    profile = profile.Replace(liveLarge ? "1073741824" : "135266304", "4095");
                 if (Posts != 0 && fault == "profile") profile = profile.Replace("locked\":0", "locked\":1");
-                return Text(profile);
+                bool liveQwrt = Step == 0 || fault == "staleLayout" ? fromQwrt : toQwrt;
+                bool unlocked = (fromQwrt || toQwrt) && fault != "locked" && !(Step != 0 && fault == "relocked");
+                return Text(fault == "missingGrant" ? profile : Session(profile, liveQwrt, unlocked));
             }
             if (path == "/backup/partition-20.bin")
             {

@@ -56,6 +56,7 @@ public partial class Wizard
         Register(KeepBoot, "Reinstall System");
         Register(Standard, "Full Install · Mainline");
         Register(Expanded, "Full Install · Large");
+        Register(Qwrt, "Full Install · QWRT");
         Register(InstallHint, "Erases the system and settings.");
         Register(Write, "Full Install");
         Register(ShowBackup, "Open Backup Folder");

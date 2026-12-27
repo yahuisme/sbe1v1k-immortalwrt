@@ -11,15 +11,17 @@ namespace Assistant;
 
 internal static partial class Recovery
 {
-    internal enum Plan { SystemOnly, Mainline, Large }
-    internal static bool TargetLarge(Plan plan, Device source) => plan switch
+    internal enum Plan { SystemOnly, Mainline, Large, Qwrt }
+    internal static string Target(Plan plan, Device source) => plan switch
     {
-        Plan.SystemOnly => source.Large,
-        Plan.Mainline => false,
-        Plan.Large => true,
-        _ => throw new UiText("未知安装方式。",
-            "Unknown installation mode.").Invalid()
+        Plan.SystemOnly => source.Profile,
+        Plan.Mainline => "mainline",
+        Plan.Large => "large",
+        Plan.Qwrt => "qwrt",
+        _ => throw new UiText("未知安装方式。", "Unknown installation mode.").Invalid()
     };
+
+    internal sealed class QwrtLocked() : UiException(new UiText("QWRT 尚未解锁，未写入。", "QWRT is still locked. Nothing written.")) { }
 
     internal enum Phase { Check, Prepare, Upload, UploadAndWrite, Repartition, Confirm, AwaitWrite }
     internal sealed class Refused() : UiException(new UiText("设备拒绝了本次操作，未写入。",
@@ -76,25 +78,30 @@ internal static partial class Recovery
         var source = saved.Device;
         byte[] image = package.Bytes;
         bool keep = plan == Plan.SystemOnly;
-        bool large = TargetLarge(plan, source);
+        string target = Target(plan, source);
+        bool large = target == "large";
         if (!source.Paired || (keep && (!source.Ready || source.Factory != "")) || (!large && !saved.CanMainline))
             throw new UiText("当前引导或分区布局不支持此操作。",
                 "The current bootloader or layout does not support this operation.").Invalid();
-        string target = large ? "large" : "mainline";
         string suffix = "?format=tar&profile=" + target + "&board=askey_sbe1v1k";
         async Task Identify(bool migrated)
         {
             // Before conversion /about describes the source, not the target partitions.
-            int required = migrated || (source.Factory == "" && source.Large == large) ? image.Length : 0;
-            var device = CheckProfile(await InstallRead(ct => Read(client, "/about", ct, install: true), token), required);
-            if (device != (migrated ? new Device(large, true, true) : source))
+            int required = migrated || !source.ChangesGeometry(target) ? image.Length : 0;
+            var device = CheckProfile(await InstallRead(ct => Read(client, "/about", ct, install: true), token), required, out bool unlocked);
+            if (device != (migrated ? new Device(target, true, true) : source))
                 throw new UiText("引导或布局与预期不符。",
                     "Unexpected bootloader or partition layout.").Invalid();
+            if (target == "qwrt" && !unlocked)
+            {
+                if (!migrated) throw new QwrtLocked();
+                throw new UiText("QWRT 解锁已失效，未提交固件。", "QWRT unlock lost. Firmware not committed.").Invalid();
+            }
             string json = await InstallRead(ct => Read(client, "/partitions", ct, install: true), token);
             var live = Layout.Parse(json, large: device.Large, factory: device.Factory);
             string Expected(string name) => saved.Manifest.Single(row => row.FileName == name).Digest;
-            if (!large && !live.CanMainline) throw new UiText("容量不足，无法使用默认布局。",
-                "Not enough storage for the mainline layout.").Invalid();
+            if (!large && !live.CanMainline) throw new UiText("容量不足，无法使用目标布局。",
+                "Not enough storage for the target layout.").Invalid();
             if (source.Factory == device.Factory && source.Large == device.Large && !string.Equals(Expected("partitions.json"),
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))), StringComparison.OrdinalIgnoreCase))
                 throw new UiText("当前分区表与备份不符。",
@@ -199,12 +206,11 @@ internal static partial class Recovery
         }
 
         report(Phase.Check);
-        package.Recheck(large);
+        package.Recheck(target);
         await saved.VerifyAsync(token);
         await Identify(false);
         await Expect(0);
-        string origin = source.Factory != "" ? "factory" : source.Large ? "large" : "mainline";
-        string migration = $"?from={origin}&layout={target}";
+        string migration = $"?from={source.Profile}&layout={target}";
         string digest = keep ? "" : Convert.ToHexString(SHA256.HashData(image)).ToLowerInvariant();
         report(Phase.Prepare);
         await Post("/action/prepare/firmware" + (keep ? suffix : migration),

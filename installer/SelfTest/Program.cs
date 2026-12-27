@@ -195,10 +195,18 @@ Reject(() => Layout.Parse(json.Replace("\"size\":4194304", "\"size\":0")), "wron
 const string profileJson = """{"sbe_api":4,"backup_active":0,"u_boot":"U-Boot test","layout":"mainline","kernel_pad":7340032,"firmware_max":135266304,"firmware_locked":0,"rootarg":"/dev/mmcblk0p27","uboot_part":"0#rsvd_2"}""";
 Check(!Recovery.CheckProfile(profileJson).Paired, "older recovery is backup only");
 string about = profileJson[..^1] + ",\"boot_ready\":1,\"boot_sha256\":\"" + BootPins.SecondSha + "\"}";
-Check(Recovery.CheckProfile(about) == new Recovery.Device(false, true, true), "paired mainline");
+Check(Recovery.CheckProfile(about) == new Recovery.Device("mainline", true, true), "paired mainline");
+string qwrtLocked = InstallChecks.Session(about, true, false);
+string qwrtOpen = InstallChecks.Session(about, true, true);
+Check(Recovery.CheckProfile(qwrtLocked) == new Recovery.Device("qwrt", true, true) &&
+    Recovery.CheckProfile(qwrtOpen) == Recovery.CheckProfile(qwrtLocked), "unlock is not identity or boot readiness");
+Reject(() => Recovery.CheckProfile(qwrtLocked.Replace("firmware_locked\":1", "firmware_locked\":0")), "QWRT missing lock");
+Reject(() => Recovery.CheckProfile(qwrtOpen.Replace("qwrt_unlocked\":1", "qwrt_unlocked\":2")), "non-binary unlock");
+Reject(() => Recovery.CheckProfile(qwrtOpen.Replace("/dev/mmcblk0p27", "PARTLABEL=rootfs")), "QWRT rootarg");
+Reject(() => Recovery.CheckProfile(qwrtOpen, (129 << 20) + 1), "QWRT device capacity");
 string locked = profileJson.Replace("locked\":0", "locked\":1")[..^1] +
     ",\"boot_ready\":0,\"boot_sha256\":\"\",\"install_block\":\"gpt\"}";
-Check(Recovery.CheckProfile(locked) == new Recovery.Device(false, false, false, Block: "gpt"), "read-only geometry");
+Check(Recovery.CheckProfile(locked) == new Recovery.Device("mainline", false, false, Block: "gpt"), "read-only geometry");
 Reject(() => Recovery.CheckProfile(locked, 1024), "read-only firmware");
 Reject(() => Recovery.CheckProfile(locked.Replace("locked\":1", "locked\":0")), "inconsistent lock");
 Reject(() => Recovery.CheckProfile("{\"firmware_locked\":1," + about[1..]), "ambiguous device lock");
@@ -264,7 +272,8 @@ try
             Check(ready && device.Probes == 2 && device.Calls == 2, "retry busy home only, not inventory");
         }
     }
-    string[] invalidProfiles = ["{}", about.Replace("mainline", "large"), about.Replace("locked\":0", "locked\":1"),
+    string[] invalidProfiles = ["{}", qwrtOpen.Replace("qwrt_unlocked\":1", "qwrt_unlocked\":true"),
+        qwrtLocked.Replace("qwrt_unlocked\":0", "qwrt_unlocked\":\"0\""), about.Replace("mainline", "large"), about.Replace("locked\":0", "locked\":1"),
         about.Replace("7340032", "33554432"), about.Replace("/dev/mmcblk0p27", "PARTLABEL=rootfs"),
         about.Replace("0#rsvd_2", "0#chainloader"), about.Replace("firmware_locked", "missing"),
         about.Replace("u_boot", "missing"), about.Replace("U-Boot test", " "), about.Replace("\"U-Boot test\"", "true"),
@@ -359,7 +368,7 @@ try
             var readOnly = new FakeDevice(blockedProfile, table, routes, names, "");
             using var backupClient = new HttpClient(readOnly) { BaseAddress = new Uri(Recovery.Home) };
             var snapshot = await Recovery.SaveCritical(backupClient, sandbox.FullName, _ => { }, CancellationToken.None);
-            Check(snapshot.Device == new Recovery.Device(false, false, false, "tail", "env_crc"), "OEM backup without write permission");
+            Check(snapshot.Device == new Recovery.Device("factory", false, false, "tail", "env_crc"), "OEM backup without write permission");
             Directory.Delete(snapshot.Folder, true);
         }
         var fake = new FakeDevice(profile, table,
@@ -367,15 +376,23 @@ try
             [.. names.Take(missingSlot ? 27 : 28), $"p{slot}-rsvd_2.img"], "");
         using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
         var saved = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
-        Check(saved.Device == new Recovery.Device(false, false, true, variant), "paired OEM source");
+        Check(saved.Device == new Recovery.Device("factory", false, true, variant), "paired OEM source");
         await InstallChecks.FactoryInstall(saved, table, json, largeJson, about, Check);
+    }
+    var qwrtDevice = new FakeDevice(qwrtLocked, json, routes, names, "");
+    using (var client = new HttpClient(qwrtDevice) { BaseAddress = new Uri(Recovery.Home) })
+    {
+        var saved = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
+        Check(saved.Device.Profile == "qwrt" && saved.Device.Ready && saved.Manifest.Any(r => r.FileName == "p40-rsvd_2.img"),
+            "locked QWRT critical backup");
+        await InstallChecks.QwrtInstall(saved, json, largeJson, about, Check);
     }
     var largeDevice = new FakeDevice(InstallChecks.Large(about), largeJson,
         [.. routes[..^1], "/backup/partition-27.bin"], [.. names[..^1], "p27-chainloader.img"], "");
     using (var client = new HttpClient(largeDevice) { BaseAddress = new Uri(Recovery.Home) })
     {
         var saved = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);
-        Check(saved.Device == new Recovery.Device(true, true, true) &&
+        Check(saved.Device == new Recovery.Device("large", true, true) &&
             saved.Manifest.Single(r => r.FileName == "p27-chainloader.img").Size == 4194304, "large critical backup");
         await InstallChecks.Run(saved, json, largeJson, about, Check);
     }

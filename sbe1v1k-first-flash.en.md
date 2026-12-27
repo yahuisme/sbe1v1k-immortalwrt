@@ -34,14 +34,14 @@ Compare the result with the entry for that filename in `SHA256SUMS`. **If they d
 
 ### Other firmware
 
-Use a complete OpenWrt or ImmortalWrt SquashFS sysupgrade image for this device. For official, third-party or custom builds, verify compatibility and check the publisher's SHA-256 and login instructions.
+Use a complete OpenWrt, ImmortalWrt or QWRT SquashFS sysupgrade image for this device. For official, third-party or custom builds, verify compatibility and check the publisher's SHA-256 and login instructions.
 
 | Target layout | Max kernel | Max root filesystem | Max image (Assistant or web) | Kernel partition for later upgrades |
 | --- | --- | --- | --- | --- |
-| Mainline (default) | 7 MiB | 122 MiB | 129 MiB | `0:HLOS` |
+| Mainline (default) / QWRT | 7 MiB | 122 MiB | 129 MiB | `0:HLOS` |
 | Large | 32 MiB | 1 GiB | 1 GiB | `kernel` |
 
-If the image doesn't specify a layout, confirm it can boot on the target layout and that later upgrades write to the partition shown above. **Model and size alone aren't enough. If unsure, stop.**
+If the image doesn't specify a layout, confirm it can boot on the target layout and that later upgrades write to the partition shown above. **Model and size alone aren't enough. If unsure, stop.** Unmarked Spectrum images use Mainline or QWRT, not Large.
 
 <a id="first"></a>
 
@@ -109,8 +109,11 @@ This firmware supports Mainline (`mainline`, default) and Large (`large`). **Eve
 | Reinstall System Only | Default with a compatible bootloader. Keeps the layout, Web U-Boot and boot settings. |
 | Full Install · Mainline | Settings and packages share 512 MiB. Updates Web U-Boot on partition 40 and the boot settings. |
 | Full Install · Large | Settings and packages use the remaining space. Updates Web U-Boot on partition 27 and the boot settings. |
+| Full Install · QWRT | For compatible Spectrum images. Shares the Mainline partition table. Updates Web U-Boot on partition 40 and the boot settings. |
 
-**Migrating from stock or switching layouts in either direction:** Choose **Full Install** for the target layout. If the Assistant prompts you to rebuild the partition table, **all data from partition 27 onward will be lost**, even on Mainline. Moving from stock or Large to Mainline also overwrites the old kernel on partition 25. It won't restore the stock OS or data. Repartitioning is not a secure erase.
+**QWRT only:** Some images may erase CDT and prevent boot. Check your backup and device authorization first. The Assistant and Web U-Boot do not issue authorization codes. When prompted, press Reset five times within 10 seconds. This unlocks flashing for this session only.
+
+**Migrating from stock or switching layouts in either direction:** Choose **Full Install** for the target layout. If the Assistant prompts you to rebuild the partition table, **all data from partition 27 onward will be lost**, even on Mainline. Moving from stock or Large to Mainline or QWRT also overwrites the old kernel on partition 25. It won't restore the stock OS or data. Repartitioning is not a secure erase.
 
 If partition 26 needs to be added, the Assistant first copies partition 25 to verified free space and reads it back to verify the copy.
 
@@ -152,7 +155,7 @@ Requires this project's Web U-Boot to be installed. Choose either system recover
 
 1. [Download and verify the files](#files). Confirm no write is in progress or unresolved. Don't run the Assistant. Disconnect other networks, connect the PC directly to **LAN1 (2.5G)** and set the adapter to obtain an IP address automatically.
 2. **Power on without pressing Reset.** Press and hold Reset while the **green LED flashes rapidly (5 seconds)**. Release Reset when the LED **pulses in multiple colors**.
-3. Open [172.16.252.1](http://172.16.252.1/) and look for **SBE1V1K Recovery Center**. If the PC gets no address, [set one manually](#ipv4). **Don't flash if the layout doesn't match or writes are locked.** If **Partition Backup** opens automatically, follow the prompts to download partitions.
+3. Open [172.16.252.1](http://172.16.252.1/) and look for **SBE1V1K Recovery Center**. If the PC gets no address, [set one manually](#ipv4). For a QWRT lock, [review the risk and unlock](#layout) first. **Don't flash if the layout doesn't match or writes are locked.** If **Partition Backup** opens automatically, follow the prompts to download partitions.
 
 For a single partition, select it under **Partition Backup**, click **Download Partition** and wait for the browser to finish downloading. Use the [Assistant](#first) for batch backups.
 

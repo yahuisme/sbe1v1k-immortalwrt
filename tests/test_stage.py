@@ -370,7 +370,7 @@ class PublishTests(unittest.TestCase):
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         route = source.split('recovery_change_sbe1v1k_profile(', 1)[1].split('\n}', 1)[0]
         order = ['recovery_verify_sbe1v1k_gpt(source, true)', 'recovery_boot_image(', 'ENV_PREFLIGHT_BOOT',
-                 'layout_id != active_sbe1v1k_layout', 'recovery_write_sbe1v1k_gpt(layout)',
+                 'if (layout != source)', 'recovery_write_sbe1v1k_gpt(layout)',
                  'recovery_verify_sbe1v1k_gpt(layout, true)', 'recovery_install_chainloader_fit(',
                  'ENV_WRITE_BOOT', 'recovery_apply_sbe1v1k_layout(']
         self.assertEqual(sorted(order, key=route.index), order)
@@ -389,7 +389,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('"?from=factory&layout="', source)
         self.assertIn('source.Factory', Path('installer/Assistant/Install.cs').read_text())
         parser = source.split('static int recovery_layout_from_uri(', 1)[1].split('\n}', 1)[0]
-        for layout in ('mainline', 'large'):
+        for layout in ('mainline', 'large', 'qwrt'):
             self.assertIn(f'"?from={layout}&layout="', parser)
             self.assertIn(f'strcmp(value, "{layout}")', parser)
         self.assertIn('return -EINVAL;', parser)
@@ -399,6 +399,29 @@ class PublishTests(unittest.TestCase):
         for key in ('boot_ready', 'boot_sha256'):
             self.assertIn(key, Path('installer/Assistant/Recovery.cs').read_text())
             self.assertEqual(source.count(r'\"' + key + r'\"'), 1)
+
+    def test_qwrt_profile(self):
+        src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        def body(name):
+            return src.split(name + '(', 1)[1].split('\n}', 1)[0]
+
+        self.assertRegex(body('recovery_sbe1v1k_layout_desc'),
+                         r'case RECOVERY_SBE1V1K_LAYOUT_QWRT:\s+return &sbe1v1k_layout_mainline;')
+        self.assertIn(r'\"qwrt_unlocked\"', body('recovery_open_about'))
+        self.assertRegex(body('recovery_open_about'),
+                         r'prog_phase == -1 \|\|\s+\(active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_QWRT && '
+                         r'!qwrt_button_unlocked\),\s+recovery_backup_active,')
+        self.assertIn('qwrt_button_unlocked', body('recovery_firmware_query'))
+        self.assertIn('qwrt_button_unlocked', body('recovery_layout_from_uri'))
+        flash = body('recovery_flash_firmware')
+        self.assertIn('recovery_stream.profile != active_sbe1v1k_layout', flash)
+        self.assertLess(flash.index('!qwrt_button_unlocked'), flash.index('recovery_mmc_erase_resolved('))
+        board = Path('uboot/files/board/qualcomm/sbe1v1k-chainloader/sbe1v1k-chainloader.c').read_text()
+        self.assertIn('legacy_qwrt && !sbe1v1k_uses_large_layout()', board)
+        self.assertIn('fstools_ignore_partname=1', board)
+        self.assertIn('recovery_qwrt_button_poll()', body('run_http_recovery'))
+        self.assertIn('recovery_sbe1v1k_layout_name(profile)', body('recovery_boot_env'))
+        self.assertIn('spectrum_sbe1v1k', body('recovery_control_ok'))
 
     def test_unmarked_secondary_loader(self):
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
@@ -420,7 +443,7 @@ class PublishTests(unittest.TestCase):
 
     def test_assistant_profile(self):
         source = Path('installer/Assistant/Recovery.cs').read_text()
-        profile = source.split('Device CheckProfile(')[1].split('static HttpClient')[0]
+        profile = source.split('Device CheckProfile(', 1)[1].split('static HttpClient')[0]
         checks = Path('installer/SelfTest/Program.cs').read_text()
         about = json.loads(checks.split('const string profileJson = """')[1].split('"""')[0])
         self.assertEqual(about['firmware_max'], 129 << 20)

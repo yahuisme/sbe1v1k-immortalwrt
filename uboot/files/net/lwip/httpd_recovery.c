@@ -180,6 +180,8 @@ static bool recovery_board_is_sbe1v1k(void)
 #define RECOVERY_SBE1V1K_CHAINLOADER_PART "0#chainloader"
 #define RECOVERY_SBE1V1K_HLOS_1_TYPE_GUID "A71DA577-7F81-4626-B4A2-E377F9174525"
 #define RECOVERY_SBE1V1K_LAYOUT_ENV "sbe1v1k_partition_profile"
+#define RECOVERY_QWRT_BUTTON_PRESSES 5U
+#define RECOVERY_QWRT_BUTTON_WINDOW_MS 10000UL
 #define RECOVERY_PARTITIONS_JSON_MAX (32 * 1024UL)
 #define RECOVERY_BACKUP_MAGIC         0x52424b50U
 #define RECOVERY_BACKUP_NAME_MAX      100U
@@ -276,13 +278,13 @@ static void recovery_prepare_static_network(void)
 enum recovery_sbe1v1k_layout {
 	RECOVERY_SBE1V1K_LAYOUT_UNKNOWN = 0,
 	RECOVERY_SBE1V1K_LAYOUT_MAINLINE,
+	RECOVERY_SBE1V1K_LAYOUT_QWRT,
 	RECOVERY_SBE1V1K_LAYOUT_LARGE,
 	RECOVERY_SBE1V1K_LAYOUT_FACTORY, /* migration source only */
 };
 
 struct recovery_sbe1v1k_layout_desc {
 	enum recovery_sbe1v1k_layout id;
-	const char *name;
 	const char *kernel_part;
 	const char *rootfs_part;
 	const char *data_part;
@@ -302,7 +304,6 @@ struct recovery_sbe1v1k_layout_desc {
 
 static const struct recovery_sbe1v1k_layout_desc sbe1v1k_layout_mainline = {
 	.id = RECOVERY_SBE1V1K_LAYOUT_MAINLINE,
-	.name = "mainline",
 	.kernel_part = "0#0:HLOS",
 	.rootfs_part = "0#rootfs",
 	.data_part = "0#rootfs_data",
@@ -322,7 +323,6 @@ static const struct recovery_sbe1v1k_layout_desc sbe1v1k_layout_mainline = {
 
 static const struct recovery_sbe1v1k_layout_desc sbe1v1k_layout_large = {
 	.id = RECOVERY_SBE1V1K_LAYOUT_LARGE,
-	.name = "large",
 	.kernel_part = "0#kernel",
 	.rootfs_part = "0#rootfs",
 	.data_part = "0#rootfs_data",
@@ -348,6 +348,14 @@ static enum recovery_sbe1v1k_layout active_sbe1v1k_layout =
 /* Bind the source-only exception to one verified primary GPT. */
 static u8 factory_digest[SHA256_SUM_LEN];
 static bool factory_gap, factory_compact;
+
+/* QWRT is an explicit, session-only capability. */
+static bool qwrt_button_unlocked;
+static unsigned int qwrt_button_presses;
+static ulong qwrt_press_times[RECOVERY_QWRT_BUTTON_PRESSES];
+static enum button_state_t qwrt_button_last_state;
+static struct udevice *qwrt_button;
+static bool qwrt_button_available;
 
 static const char *install_block = "";
 static bool recovery_boot_ready(void);
@@ -1594,6 +1602,80 @@ static int recovery_tar_verify_checksum(const struct recovery_tar_header *hdr)
 	return checksum == expected ? 0 : -EBADMSG;
 }
 
+static void recovery_qwrt_button_reset(void)
+{
+	qwrt_button_presses = 0;
+}
+
+static void recovery_qwrt_button_init(void)
+{
+#if !IS_ENABLED(CONFIG_BUTTON)
+	qwrt_button_unlocked = false;
+	qwrt_button_available = false;
+	qwrt_button = NULL;
+	qwrt_button_last_state = BUTTON_OFF;
+	recovery_qwrt_button_reset();
+	return;
+#else
+	int ret;
+
+	qwrt_button_unlocked = false;
+	qwrt_button_available = false;
+	qwrt_button = NULL;
+	qwrt_button_last_state = BUTTON_OFF;
+	recovery_qwrt_button_reset();
+
+	if (!recovery_board_is_sbe1v1k())
+		return;
+
+	ret = button_get_by_label("reset", &qwrt_button);
+	if (!ret && qwrt_button) {
+		qwrt_button_available = true;
+		qwrt_button_last_state = button_get_state(qwrt_button);
+		if (qwrt_button_last_state < BUTTON_OFF ||
+		    qwrt_button_last_state >= BUTTON_COUNT)
+			qwrt_button_last_state = BUTTON_OFF;
+	}
+#endif
+}
+
+static void recovery_qwrt_button_poll(void)
+{
+#if !IS_ENABLED(CONFIG_BUTTON)
+	return;
+#else
+	enum button_state_t state;
+	unsigned int i;
+	ulong now;
+
+	if (!qwrt_button_available || qwrt_button_unlocked)
+		return;
+
+	state = button_get_state(qwrt_button);
+	if (state < BUTTON_OFF || state >= BUTTON_COUNT)
+		return;
+
+	if (state == BUTTON_ON && qwrt_button_last_state == BUTTON_OFF) {
+		now = get_timer(0);
+		/* Keep the last five rising edges, even across a failed attempt. */
+		if (qwrt_button_presses == RECOVERY_QWRT_BUTTON_PRESSES) {
+			for (i = 1; i < qwrt_button_presses; i++)
+				qwrt_press_times[i - 1] = qwrt_press_times[i];
+			qwrt_button_presses--;
+		}
+		qwrt_press_times[qwrt_button_presses++] = now;
+		if (qwrt_button_presses == RECOVERY_QWRT_BUTTON_PRESSES &&
+		    now - qwrt_press_times[0] <= RECOVERY_QWRT_BUTTON_WINDOW_MS) {
+			qwrt_button_unlocked = true;
+			/* One-shot session capability; do not persist it in eMMC. */
+			recovery_debug_printf("QWRT partition profile unlocked for this recovery session\n");
+		}
+	}
+
+	qwrt_button_last_state = state;
+#endif
+}
+
 static const char *
 recovery_sbe1v1k_layout_name(enum recovery_sbe1v1k_layout layout)
 {
@@ -1602,6 +1684,8 @@ recovery_sbe1v1k_layout_name(enum recovery_sbe1v1k_layout layout)
 		return "factory";
 	case RECOVERY_SBE1V1K_LAYOUT_MAINLINE:
 		return "mainline";
+	case RECOVERY_SBE1V1K_LAYOUT_QWRT:
+		return "qwrt";
 	case RECOVERY_SBE1V1K_LAYOUT_LARGE:
 		return "large";
 	default:
@@ -1650,7 +1734,7 @@ static int recovery_verify_fit_payload(const void *fit, size_t payload_size)
 }
 
 static int
-recovery_validate_sbe1v1k_kernel_fit(const struct recovery_image_part *kernel)
+recovery_validate_sbe1v1k_kernel_fit(const struct recovery_image_part *kernel, bool spectrum)
 {
 	const void *dtb;
 	size_t size;
@@ -1697,7 +1781,8 @@ recovery_validate_sbe1v1k_kernel_fit(const struct recovery_image_part *kernel)
 		return -ENOMEM;
 	memcpy(aligned, dtb, size);
 	ret = fdt_check_full(aligned, size) ||
-	      fdt_node_check_compatible(aligned, 0, "askey,sbe1v1k");
+	      (fdt_node_check_compatible(aligned, 0, "askey,sbe1v1k") &&
+	       (!spectrum || fdt_node_check_compatible(aligned, 0, "spectrum,sbe1v1k")));
 	free(aligned);
 	return ret ? -ENOEXEC : 0;
 }
@@ -1899,6 +1984,7 @@ recovery_sbe1v1k_layout_desc(enum recovery_sbe1v1k_layout layout)
 {
 	switch (layout) {
 	case RECOVERY_SBE1V1K_LAYOUT_MAINLINE:
+	case RECOVERY_SBE1V1K_LAYOUT_QWRT:
 		return &sbe1v1k_layout_mainline;
 	case RECOVERY_SBE1V1K_LAYOUT_LARGE:
 		return &sbe1v1k_layout_large;
@@ -1957,19 +2043,31 @@ release:
 	return -ENOMEM;
 }
 
-static bool recovery_control_ok(const u8 *data, size_t len)
+static bool recovery_control_ok(const u8 *data, size_t len, bool *spectrum)
 {
-	static const char board[] = "BOARD=askey_sbe1v1k\n";
+	static const char askey[] = "BOARD=askey_sbe1v1k\n";
+	static const char vendor[] = "BOARD=spectrum_sbe1v1k\n";
 	static const char dual[] = "SBE1V1K_LAYOUTS=mainline,large\n";
-	const char *pin = recovery_stream.profile == RECOVERY_SBE1V1K_LAYOUT_LARGE ?
-		"SBE1V1K_LAYOUT=large\n" : "SBE1V1K_LAYOUT=mainline\n";
+	enum recovery_sbe1v1k_layout profile = recovery_stream.profile;
+	char pin[40];
+	size_t n;
 
-	if (len < sizeof(board) - 1 || memcmp(data, board, sizeof(board) - 1))
+	*spectrum = len >= sizeof(vendor) - 1 &&
+		(!memcmp(data, vendor, sizeof(vendor) - 1) ||
+		 !memcmp(data, "BOARD=spectrum,sbe1v1k\n", sizeof(vendor) - 1));
+	if (!*spectrum && (profile == RECOVERY_SBE1V1K_LAYOUT_QWRT ||
+	    len < sizeof(askey) - 1 || memcmp(data, askey, sizeof(askey) - 1)))
 		return false;
-	data += sizeof(board) - 1;
-	len -= sizeof(board) - 1;
-	return !len || (len == strlen(pin) && !memcmp(data, pin, len)) ||
-	       (len == sizeof(dual) - 1 && !memcmp(data, dual, len));
+	n = *spectrum ? sizeof(vendor) - 1 : sizeof(askey) - 1;
+	data += n;
+	len -= n;
+	/* Untagged Spectrum upgraders write 0:HLOS, never Large's kernel. */
+	if (!len)
+		return !*spectrum || profile != RECOVERY_SBE1V1K_LAYOUT_LARGE;
+	if (!*spectrum && len == sizeof(dual) - 1 && !memcmp(data, dual, len))
+		return true;
+	n = snprintf(pin, sizeof(pin), "SBE1V1K_LAYOUT=%s\n", recovery_sbe1v1k_layout_name(profile));
+	return len == n && n < sizeof(pin) && !memcmp(data, pin, len);
 }
 
 /* FWx0 metadata and optional signature: CRC covers all preceding bytes.
@@ -2027,24 +2125,39 @@ struct recovery_payload {
 
 static int recovery_parse_firmware(const struct recovery_sbe1v1k_layout_desc *layout,
 				   struct recovery_payload *kernel,
-				   struct recovery_payload *rootfs)
+				   struct recovery_payload *rootfs, bool *spectrum)
 {
-	static const char *const names[] = {
-		"sysupgrade-askey_sbe1v1k/", "sysupgrade-askey_sbe1v1k/CONTROL",
-		"sysupgrade-askey_sbe1v1k/kernel", "sysupgrade-askey_sbe1v1k/root",
-	};
+	static const char askey[] = "sysupgrade-askey_sbe1v1k/";
+	static const char vendor[] = "sysupgrade-spectrum_sbe1v1k/";
+	static const char *const names[] = { "", "CONTROL", "kernel", "root" };
 	const u8 *data = recovery_stream.data;
 	size_t size = recovery_stream.total_expected, off = 0, len;
-	unsigned int i;
+	const char *prefix;
+	unsigned int seen = 0, i, count = 0;
+	bool canonical = true;
 
-	for (i = 0; i < ARRAY_SIZE(names); i++) {
+	if (size < 512)
+		return -EINVAL;
+	prefix = !memcmp(data, vendor, sizeof(vendor) - 1) ? vendor : askey;
+	while (size - off >= 512) {
 		const struct recovery_tar_header *hdr = (const void *)(data + off);
+		const char *name = hdr->name + strlen(prefix);
 
-		if (size - off < 512 || memcmp(hdr->magic, "ustar", 5) ||
-		    hdr->prefix[0] || strncmp(hdr->name, names[i], sizeof(hdr->name)) ||
+		if (recovery_tar_header_empty(hdr))
+			break;
+		if (memcmp(hdr->magic, "ustar", 5) || hdr->prefix[0] ||
+		    strncmp(hdr->name, prefix, strlen(prefix)) ||
 		    recovery_tar_verify_checksum(hdr) ||
 		    recovery_tar_octal(hdr->size, sizeof(hdr->size), &len))
 			return -EINVAL;
+		for (i = 0; i < ARRAY_SIZE(names); i++)
+			if (!strncmp(name, names[i], sizeof(hdr->name) - strlen(prefix)))
+				break;
+		if (i == ARRAY_SIZE(names) || (seen & BIT(i)))
+			return -EINVAL;
+		seen |= BIT(i);
+		if (count++ != i)
+			canonical = false;
 		off += 512;
 		if (!i) {
 			if (hdr->typeflag != '5' || len)
@@ -2055,7 +2168,7 @@ static int recovery_parse_firmware(const struct recovery_sbe1v1k_layout_desc *la
 		    len > size - off || ALIGN(len, 512) > size - off)
 			return -EINVAL;
 		if (i == 1) {
-			if (!recovery_control_ok(data + off, len))
+			if (!recovery_control_ok(data + off, len, spectrum))
 				return -EINVAL;
 		} else {
 			struct recovery_payload *p = i == 2 ? kernel : rootfs;
@@ -2067,11 +2180,22 @@ static int recovery_parse_firmware(const struct recovery_sbe1v1k_layout_desc *la
 		}
 		off += ALIGN(len, 512);
 	}
-	if (size - off < 1024 || !recovery_tar_header_empty((const void *)(data + off)) ||
-	    !recovery_tar_header_empty((const void *)(data + off + 512)) ||
-	    !recovery_fwtool_ok(data, size, off + 1024))
+	/* Spectrum archives may omit the directory, put CONTROL last or lack fwtool. */
+	if ((seen | BIT(0)) != BIT(ARRAY_SIZE(names)) - 1 ||
+	    (!*spectrum && (!canonical || prefix != askey)) || size - off < 1024 ||
+	    !recovery_tar_header_empty((const void *)(data + off)) ||
+	    !recovery_tar_header_empty((const void *)(data + off + 512)))
 		return -EBADMSG;
-	return 0;
+	off += 1024;
+	if (*spectrum && !(size % 512)) {
+		while (off < size && recovery_tar_header_empty((const void *)(data + off))) {
+			off += 512;
+			recovery_watchdog_poll();
+		}
+		if (off == size)
+			return 0;
+	}
+	return recovery_fwtool_ok(data, size, off) ? 0 : -EBADMSG;
 }
 
 /* Compare each block with the verified upload, including the final partial block. */
@@ -2109,25 +2233,26 @@ static int recovery_flash_firmware(void)
 	const struct recovery_sbe1v1k_layout_desc *layout =
 		recovery_sbe1v1k_layout_desc(recovery_stream.profile);
 	struct recovery_status_led_ctrl *leds = recovery_runtime_status_leds;
-	struct recovery_payload kernel, rootfs;
+	struct recovery_payload kernel = {}, rootfs = {};
 	struct disk_partition data;
 	struct blk_desc *desc;
 	u8 *buf;
+	bool spectrum = false;
 	int ret;
 
-	if (!layout)
+	if (!layout || (recovery_stream.profile == RECOVERY_SBE1V1K_LAYOUT_QWRT && !qwrt_button_unlocked))
 		return -EPERM;
-	ret = recovery_parse_firmware(layout, &kernel, &rootfs);
+	ret = recovery_parse_firmware(layout, &kernel, &rootfs, &spectrum);
 	if (ret)
 		return ret;
-	if (kernel.image.size < 512 || recovery_validate_sbe1v1k_kernel_fit(&kernel.image) ||
+	if (kernel.image.size < 512 || recovery_validate_sbe1v1k_kernel_fit(&kernel.image, spectrum) ||
 	    recovery_validate_sbe1v1k_rootfs(&rootfs.image))
 		return -ENOEXEC;
 	if (recovery_stream.installing && !recovery_stream.validated) {
 		recovery_stream.validated = true;
 		return 0;
 	}
-	if (layout->id != active_sbe1v1k_layout ||
+	if (recovery_stream.profile != active_sbe1v1k_layout ||
 	    recovery_verify_sbe1v1k_gpt(layout, true) || !recovery_boot_ready() ||
 	    recovery_get_mmc_part(layout->kernel_part, &kernel.desc, &kernel.part) ||
 	    recovery_get_mmc_part(layout->rootfs_part, &rootfs.desc, &rootfs.part) ||
@@ -2354,6 +2479,7 @@ static int recovery_partition_count(enum recovery_sbe1v1k_layout id)
 	switch (id) {
 	case RECOVERY_SBE1V1K_LAYOUT_FACTORY:
 	case RECOVERY_SBE1V1K_LAYOUT_MAINLINE:
+	case RECOVERY_SBE1V1K_LAYOUT_QWRT:
 		return 26 + ARRAY_SIZE(sbe1v1k_mainline_tail);
 	case RECOVERY_SBE1V1K_LAYOUT_LARGE:
 		return 26 + ARRAY_SIZE(sbe1v1k_large_tail);
@@ -2716,9 +2842,9 @@ static int recovery_verify_sbe1v1k_gpt(
 	return 0;
 }
 
-static int recovery_apply_sbe1v1k_layout(
-	const struct recovery_sbe1v1k_layout_desc *layout)
+static int recovery_apply_sbe1v1k_layout(enum recovery_sbe1v1k_layout profile)
 {
+	const struct recovery_sbe1v1k_layout_desc *layout = recovery_sbe1v1k_layout_desc(profile);
 	char bootargs[128];
 	int ret;
 
@@ -2736,8 +2862,8 @@ static int recovery_apply_sbe1v1k_layout(
 	if (ret)
 		return ret;
 
-	active_sbe1v1k_layout = layout->id;
-	recovery_debug_printf("SBE1V1K partition profile: %s\n", layout->name);
+	active_sbe1v1k_layout = profile;
+	recovery_debug_printf("SBE1V1K partition profile: %s\n", recovery_sbe1v1k_layout_name(profile));
 	return 0;
 }
 
@@ -2750,7 +2876,7 @@ static int recovery_detect_sbe1v1k_layout(void)
 	/* Identify geometry independently of writable boot settings. The OEM
 	 * tail shares Mainline anchors but must migrate before direct writes. */
 	if (!recovery_verify_sbe1v1k_gpt(&sbe1v1k_layout_large, false))
-		return recovery_apply_sbe1v1k_layout(&sbe1v1k_layout_large);
+		return recovery_apply_sbe1v1k_layout(RECOVERY_SBE1V1K_LAYOUT_LARGE);
 	if (!recovery_read_sbe1v1k_map(RECOVERY_SBE1V1K_LAYOUT_FACTORY,
 				       &desc, &buf, true)) {
 		free(buf);
@@ -2758,7 +2884,7 @@ static int recovery_detect_sbe1v1k_layout(void)
 		return 0;
 	}
 	if (!recovery_verify_sbe1v1k_gpt(&sbe1v1k_layout_mainline, false))
-		return recovery_apply_sbe1v1k_layout(&sbe1v1k_layout_mainline);
+		return recovery_apply_sbe1v1k_layout(RECOVERY_SBE1V1K_LAYOUT_MAINLINE);
 	printf("SBE1V1K partition profile is unknown; writes disabled\n");
 	return -ENOENT;
 }
@@ -3217,11 +3343,12 @@ static int recovery_verify_env_updates(const u8 *env_data, size_t data_size,
 
 /* Build the same six fields for verification and installation. Only an
  * existing installation may use YYH's original unguarded read command. */
-enum recovery_env_action { ENV_CHECK_BOOT, ENV_PREFLIGHT_BOOT, ENV_WRITE_BOOT, ENV_READBACK };
+enum recovery_env_action { ENV_PROBE, ENV_CHECK_BOOT, ENV_PREFLIGHT_BOOT, ENV_WRITE_BOOT, ENV_READBACK };
 
-static int recovery_boot_env(const struct recovery_sbe1v1k_layout_desc *layout,
+static int recovery_boot_env(enum recovery_sbe1v1k_layout profile,
 			     u8 *data, size_t size, enum recovery_env_action action)
 {
+	const struct recovery_sbe1v1k_layout_desc *layout = recovery_sbe1v1k_layout_desc(profile);
 	char bootargs[128];
 	char boot_chainloader[128];
 	char bootcmd[384];
@@ -3231,10 +3358,12 @@ static int recovery_boot_env(const struct recovery_sbe1v1k_layout_desc *layout,
 		{ "do_boot", "run boot_chainloader" },
 		{ "do_nothing", "true" },
 		{ "bootcmd", bootcmd },
-		{ RECOVERY_SBE1V1K_LAYOUT_ENV, layout->name },
+		{ RECOVERY_SBE1V1K_LAYOUT_ENV, recovery_sbe1v1k_layout_name(profile) },
 	};
 	const size_t update_count = ARRAY_SIZE(updates);
 
+	if (!layout)
+		return -EINVAL;
 	if (snprintf(bootargs, sizeof(bootargs),
 		     "console=ttyMSM0,115200n8 rootwait root=%s",
 		     layout->rootarg) >= sizeof(bootargs))
@@ -3268,23 +3397,24 @@ static int recovery_boot_env(const struct recovery_sbe1v1k_layout_desc *layout,
 static bool recovery_previous_boot(struct blk_desc *desc, u8 *data, size_t size,
 				   const char *marker)
 {
-	const struct recovery_sbe1v1k_layout_desc *previous;
+	enum recovery_sbe1v1k_layout previous;
 	void *fit;
 	size_t length;
 	int ret;
 
-	if (!strcmp(marker, "mainline") &&
+	if ((!strcmp(marker, "mainline") || !strcmp(marker, "qwrt")) &&
 	    (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE ||
 	     (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY && !factory_gap)))
-		previous = &sbe1v1k_layout_mainline;
+		previous = !strcmp(marker, "qwrt") ? RECOVERY_SBE1V1K_LAYOUT_QWRT :
+			RECOVERY_SBE1V1K_LAYOUT_MAINLINE;
 	else if (!strcmp(marker, "large") &&
 		 active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
-		previous = &sbe1v1k_layout_large;
+		previous = RECOVERY_SBE1V1K_LAYOUT_LARGE;
 	else
 		return false;
 
 	if (recovery_boot_env(previous, data, size, ENV_CHECK_BOOT) ||
-	    recovery_read_loader_at(desc, previous, &fit, &length))
+	    recovery_read_loader_at(desc, recovery_sbe1v1k_layout_desc(previous), &fit, &length))
 		return false;
 	ret = recovery_validate_chainloader_fit(fit, length);
 	free(fit);
@@ -3292,7 +3422,7 @@ static bool recovery_previous_boot(struct blk_desc *desc, u8 *data, size_t size,
 }
 
 
-static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layout,
+static int recovery_profile_env(enum recovery_sbe1v1k_layout profile,
 				enum recovery_env_action action,
 				struct recovery_status_led_ctrl *status_leds,
 				size_t progress_base)
@@ -3316,9 +3446,15 @@ static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layou
 
 	data = env_buf + RECOVERY_ENV_CRC_SIZE;
 	size = env_bytes - RECOVERY_ENV_CRC_SIZE;
-	if (action == ENV_PREFLIGHT_BOOT) {
+	if (action == ENV_PREFLIGHT_BOOT || action == ENV_PROBE) {
 		const char *marker = recovery_env_find_value(data, size, RECOVERY_SBE1V1K_LAYOUT_ENV);
-		const char *source = recovery_sbe1v1k_layout_name(active_sbe1v1k_layout);
+		const char *source;
+
+		/* Resolve the shared map only during discovery, never on a later POST. */
+		if (action == ENV_PROBE && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE &&
+		    marker && !strcmp(marker, "qwrt"))
+			active_sbe1v1k_layout = profile = RECOVERY_SBE1V1K_LAYOUT_QWRT;
+		source = recovery_sbe1v1k_layout_name(active_sbe1v1k_layout);
 
 		if (marker && (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY ||
 			       strcmp(marker, source)) &&
@@ -3328,7 +3464,7 @@ static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layou
 		}
 	}
 
-	ret = recovery_boot_env(layout, data, size, action);
+	ret = recovery_boot_env(profile, data, size, action);
 	if (ret || action != ENV_WRITE_BOOT)
 		goto out;
 
@@ -3354,7 +3490,7 @@ static int recovery_profile_env(const struct recovery_sbe1v1k_layout_desc *layou
 	if (ret)
 		goto out;
 
-	ret = recovery_boot_env(layout, data, size, ENV_READBACK);
+	ret = recovery_boot_env(profile, data, size, ENV_READBACK);
 	if (ret)
 		goto out;
 
@@ -3406,7 +3542,7 @@ static bool recovery_boot_ready(void)
 
 	web_update_ready = false;
 	if (install_block[0] || !layout ||
-	    recovery_profile_env(layout, ENV_CHECK_BOOT, NULL, 0) ||
+	    recovery_profile_env(active_sbe1v1k_layout, ENV_CHECK_BOOT, NULL, 0) ||
 	    recovery_read_installed_chainloader_fit(layout, &fit, &size))
 		return false;
 	ret = recovery_validate_chainloader_fit(fit, size);
@@ -3460,7 +3596,7 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 	if (!recovery_board_is_sbe1v1k() || !recovery_backend_is_mmc() || !boot_sha256[0] ||
 	    !recovery_stream.validated || layout_id != recovery_stream.profile ||
 	    (!source && active_sbe1v1k_layout != RECOVERY_SBE1V1K_LAYOUT_FACTORY) ||
-	    (layout != &sbe1v1k_layout_mainline && layout != &sbe1v1k_layout_large) ||
+	    !layout || (layout_id == RECOVERY_SBE1V1K_LAYOUT_QWRT && !qwrt_button_unlocked) ||
 	    recv_off != RECOVERY_INSTALL_LEN ||
 	    memcmp(recv_base, RECOVERY_SBE1V1K_REPARTITION_TOKEN, sizeof(RECOVERY_SBE1V1K_REPARTITION_TOKEN) - 1) ||
 	    memcmp(recv_base + sizeof(RECOVERY_SBE1V1K_REPARTITION_TOKEN) - 1, recovery_stream.digest, 64))
@@ -3473,7 +3609,7 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 	ret = recovery_boot_image(&fit, &size);
 	if (ret)
 		return ret;
-	ret = recovery_profile_env(layout, ENV_PREFLIGHT_BOOT, NULL, 0);
+	ret = recovery_profile_env(layout_id, ENV_PREFLIGHT_BOOT, NULL, 0);
 	if (ret)
 		goto out;
 	/* Reserve loader I/O memory while refusal still leaves the old GPT intact. */
@@ -3492,7 +3628,8 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 	prog_done = 0;
 	recovery_service_runtime(status_leds);
 
-	if (layout_id != active_sbe1v1k_layout) {
+	/* Mainline and QWRT share one GPT. Factory has no target descriptor. */
+	if (layout != source) {
 		ret = recovery_write_sbe1v1k_gpt(layout);
 		if (ret)
 			goto out;
@@ -3506,9 +3643,9 @@ out:
 	free(fit);
 	if (ret)
 		return ret;
-	ret = recovery_profile_env(layout, ENV_WRITE_BOOT, status_leds, size);
+	ret = recovery_profile_env(layout_id, ENV_WRITE_BOOT, status_leds, size);
 	if (!ret)
-		ret = recovery_apply_sbe1v1k_layout(layout);
+		ret = recovery_apply_sbe1v1k_layout(layout_id);
 	return ret;
 }
 
@@ -3524,7 +3661,7 @@ static void recovery_service_runtime(struct recovery_status_led_ctrl *status_led
 	WATCHDOG_RESET();
 }
 
-/* The assistant and recovery page accept the same dual-layout image. */
+/* The upload budget follows physical geometry. */
 static unsigned long recovery_firmware_limit(enum recovery_sbe1v1k_layout profile)
 {
 	unsigned long limit = env_get_hex("recovery_max", 0);
@@ -4092,14 +4229,17 @@ static int recovery_open_about(struct fs_file *file)
 
 	json_len = snprintf(json, sizeof(json),
 			    "{\"sbe_api\":4,\"boot_ready\":%d,\"boot_sha256\":\"%s\",\"u_boot\":\"%s\","
-			    "\"install_block\":\"%s\","
+			    "\"install_block\":\"%s\",\"qwrt_unlocked\":%d,"
 			    "\"layout\":\"%s\",\"factory_source\":\"%s\",\"kernel_pad\":%lu,\"firmware_max\":%lu,"
 			    "\"rootarg\":\"%s\",\"uboot_part\":\"%s\",\"firmware_locked\":%d,\"backup_active\":%u,\"web_update\":%d}\n",
-			    boot_ready, boot_sha256, version, install_block, layout_name, factory,
+			    boot_ready, boot_sha256, version, install_block, qwrt_button_unlocked,
+			    layout_name, factory,
 			    layout ? (ulong)layout->kernel_pad : 0UL,
 			    layout ? recovery_firmware_limit(layout->id) : 0UL,
 			    layout ? layout->rootarg : "", layout ? layout->uboot_part : "",
-			    !layout || install_block[0] || prog_phase == -1, recovery_backup_active,
+			    !layout || install_block[0] || prog_phase == -1 ||
+			    (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_QWRT && !qwrt_button_unlocked),
+			    recovery_backup_active,
 			    boot_ready && web_update_ready && !boot_sha256[0] && prog_phase != -1);
 	if (json_len < 0 || (size_t)json_len >= sizeof(json))
 		return 0;
@@ -4305,6 +4445,8 @@ static bool recovery_firmware_query(const char *query, enum recovery_sbe1v1k_lay
 		return !strcmp(query, "?format=tar&profile=mainline&board=askey_sbe1v1k");
 	if (profile == RECOVERY_SBE1V1K_LAYOUT_LARGE)
 		return !strcmp(query, "?format=tar&profile=large&board=askey_sbe1v1k");
+	if (profile == RECOVERY_SBE1V1K_LAYOUT_QWRT && qwrt_button_unlocked)
+		return !strcmp(query, "?format=tar&profile=qwrt&board=askey_sbe1v1k");
 	return false;
 }
 
@@ -4317,6 +4459,8 @@ static int recovery_layout_from_uri(const char *uri,
 	/* Bind a destructive choice to the observed source. No implicit target. */
 	if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
 		prefix = "?from=mainline&layout=";
+	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_QWRT)
+		prefix = "?from=qwrt&layout=";
 	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE)
 		prefix = "?from=large&layout=";
 	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY)
@@ -4330,6 +4474,8 @@ static int recovery_layout_from_uri(const char *uri,
 		*layout = RECOVERY_SBE1V1K_LAYOUT_MAINLINE;
 	else if (!strcmp(value, "large"))
 		*layout = RECOVERY_SBE1V1K_LAYOUT_LARGE;
+	else if (!strcmp(value, "qwrt") && qwrt_button_unlocked)
+		*layout = RECOVERY_SBE1V1K_LAYOUT_QWRT;
 	else
 		return -EINVAL;
 	return 0;
@@ -4354,6 +4500,8 @@ static bool recovery_begin_update(const char *query, size_t size)
 		return false;
 	if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_MAINLINE)
 		prefix = "?layout=mainline&sha256=";
+	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_QWRT)
+		prefix = "?layout=qwrt&sha256=";
 	else if (active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_LARGE)
 		prefix = "?layout=large&sha256=";
 	else
@@ -4685,8 +4833,8 @@ int run_http_recovery(void)
 		if (layout && recovery_check_sbe1v1k_map(layout->id)) {
 			install_block = "gpt";
 		} else {
-			rc = recovery_profile_env(layout ?: &sbe1v1k_layout_mainline,
-						  ENV_PREFLIGHT_BOOT, NULL, 0);
+			rc = recovery_profile_env(layout ? layout->id : RECOVERY_SBE1V1K_LAYOUT_MAINLINE,
+						  ENV_PROBE, NULL, 0);
 			if (rc)
 				install_block = rc == -EBADMSG ? "env_crc" :
 						rc == -EPERM ? "profile" : "env";
@@ -4767,7 +4915,9 @@ int run_http_recovery(void)
 	timeout_ms = env_get_ulong("recovery_timeout", 10, 0) * 1000;
 	start_ms = get_timer(0);
 
+	recovery_qwrt_button_init();
 	while (1) {
+		recovery_qwrt_button_poll();
 		if (tstc()) {
 			int c = getchar();
 

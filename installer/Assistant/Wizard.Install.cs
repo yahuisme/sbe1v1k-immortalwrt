@@ -1,34 +1,75 @@
 using System.Windows;
+using System.Windows.Controls;
 
 namespace Assistant;
 
 public partial class Wizard
 {
     Recovery.Plan Selection => KeepBoot.IsChecked == true ? Recovery.Plan.SystemOnly
-        : Expanded.IsChecked == true ? Recovery.Plan.Large : Recovery.Plan.Mainline;
+        : Expanded.IsChecked == true ? Recovery.Plan.Large
+        : Qwrt.IsChecked == true ? Recovery.Plan.Qwrt : Recovery.Plan.Mainline;
 
-    static UiText Compatibility(Images.Contents info, bool large)
+    static UiText ProfileName(string profile) => profile switch
     {
-        if (!info.Accepts(large)) return new UiText("布局或大小不匹配，请更换固件。", "Wrong layout or size. Choose different firmware.");
-        if (info.Layout != Images.Mark.Unspecified) return "";
-        UiText target = large ? new UiText("大分区（升级写入 kernel）", "Large (upgrades write to kernel)") : new UiText("默认布局（升级写入 0:HLOS）", "Mainline (upgrades write to 0:HLOS)");
-        return new UiText($"固件未声明布局。请向发布者确认支持{target.Zh}，否则勿写入。",
-            $"No layout specified. Do not flash unless the publisher confirms support for {target.En}.");
+        "factory" => new("原厂布局", "Stock layout"),
+        "mainline" => new("默认布局", "Mainline"),
+        "large" => new("大分区", "Large"),
+        "qwrt" => "QWRT",
+        _ => throw new InvalidOperationException()
+    };
+
+    static UiText Verification(Images.Package package) => package.Pin != null
+        ? new UiText("同版 · SHA-256 通过", "Same release · SHA-256 verified")
+        : package.Info.HasFwtool ? new UiText("手选 · CRC32 通过", "Manual · CRC32 verified")
+        : new UiText("手选 · 仅校验结构", "Manual · Structure checked only");
+
+    bool ChoosePlan(Recovery.Backup saved, Images.Contents info)
+    {
+        var source = saved.Device;
+        bool Fits(string profile) => (profile == "large" || saved.CanMainline) && info.Accepts(profile);
+        var choices = new List<RadioButton>();
+        if (source.Ready && Fits(source.Profile)) choices.Add(KeepBoot);
+        if (Fits("mainline")) choices.Add(Standard);
+        if (Fits("large")) choices.Add(Expanded);
+        if (Fits("qwrt")) choices.Add(Qwrt);
+        foreach (var option in new[] { KeepBoot, Standard, Expanded, Qwrt })
+            option.Visibility = choices.Count > 1 && choices.Contains(option) ? Visibility.Visible : Visibility.Collapsed;
+        if (choices.Count == 0) return false;
+        var currentProfile = source.Profile switch { "large" => Expanded, "qwrt" => Qwrt, _ => Standard };
+        var preferred = choices.Contains(KeepBoot) ? KeepBoot : choices.Contains(currentProfile) ? currentProfile : choices[0];
+        preferred.IsChecked = true;
+        return true;
+    }
+
+    static UiText Compatibility(Images.Contents info, string profile)
+    {
+        if (!info.Accepts(profile)) return new UiText("布局或大小不匹配，请更换固件。", "Wrong layout or size. Choose different firmware.");
+        if (profile == "qwrt") return new UiText(
+            "QWRT 可能擦除 CDT，导致无法启动。\n本次会话解锁：10 秒内短按 Reset 5 次。",
+            "QWRT may erase CDT and prevent booting.\nTo unlock for this session, press Reset 5 times within 10 seconds.");
+        if (info.Layout is not (Images.Mark.Unspecified or Images.Mark.Spectrum)) return "";
+        UiText target = profile == "large" ? new UiText("大分区（升级写入 kernel）", "Large (kernel)") : new UiText("默认布局（升级写入 0:HLOS）", "Mainline (0:HLOS)");
+        return new UiText($"固件未声明布局。请确认支持{target.Zh}，否则勿写入。",
+            $"No layout specified. Confirm upgrades support {target.En} before flashing.");
     }
 
     void UpdateImpact()
     {
-        bool keep = Selection == Recovery.Plan.SystemOnly;
-        Caption(Write, keep ? new UiText("重装系统", "Reinstall System") : new UiText("完整安装", "Full Install"));
         if (backup is not { } saved || firmware is not { } package) return;
-        bool large = Recovery.TargetLarge(Selection, saved.Device);
-        Write.IsEnabled = package.Info.Accepts(large);
-        UiText warning = Compatibility(package.Info, large);
+        if (Notice.Visibility == Visibility.Visible) Notify("");
+        bool keep = Selection == Recovery.Plan.SystemOnly;
+        string profile = Recovery.Target(Selection, saved.Device);
+        bool large = profile == "large";
+        UiText action = keep ? new UiText("重装系统", "Reinstall System") : new UiText("完整安装", "Full Install");
+        Caption(Write, Standard.Visibility == Visibility.Collapsed && Expanded.Visibility == Visibility.Collapsed &&
+            Qwrt.Visibility == Visibility.Collapsed ? action + " · " + ProfileName(profile) : action);
+        Write.IsEnabled = package.Info.Accepts(profile);
+        UiText warning = Compatibility(package.Info, profile);
         Caption(FirmwareHint, warning);
         FirmwareHint.Visibility = warning.Zh.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         Caption(Impact, keep ? new UiText("保留 Web U-Boot、启动设置和分区表。", "Keeps Web U-Boot, boot settings and the partition table.") :
             (saved.Device.Factory is "gap" or "compact" ? new UiText("复制第 25 分区到空闲区，补建第 26 分区。", "Copies partition 25 to free space to recreate partition 26. ") : "") +
-            (saved.Device.Factory == "" && large == saved.Device.Large ? new UiText("保留分区表。", "Keeps the partition table. ") : new UiText("重建分区表，第 27 分区起的数据将丢失。", "Rebuilds the partition table. All data from partition 27 onward will be lost. ")) +
+            (!saved.Device.ChangesGeometry(profile) ? new UiText("保留分区表。", "Keeps the partition table. ") : new UiText("重建分区表，第 27 分区起的数据将丢失。", "Rebuilds the partition table. All data from partition 27 onward will be lost. ")) +
             new UiText($"更新 Web U-Boot（第 {(large ? 27 : 40)} 分区）和启动设置。", $"Updates Web U-Boot (partition {(large ? 27 : 40)}) and boot settings. ") +
             ((saved.Device.Large || saved.Device.Factory != "") && !large ? new UiText("覆盖第 25 分区的旧内核，不恢复原厂系统和数据。", "Overwrites the old kernel on partition 25. Does not restore the stock system or data.") : ""));
     }
@@ -57,12 +98,12 @@ public partial class Wizard
             backup is not { } saved || current is not { } link || firmware is not { } package ||
             InstallOptions.Visibility != Visibility.Visible) return;
         var plan = Selection;
-        bool large = Recovery.TargetLarge(plan, saved.Device);
-        if (!package.Info.Accepts(large)) return;
-        UiText warning = Compatibility(package.Info, large);
+        string profile = Recovery.Target(plan, saved.Device);
+        if (!package.Info.Accepts(profile)) return;
+        UiText warning = Compatibility(package.Info, profile);
         string action = plan == Recovery.Plan.SystemOnly ? T("仅重装系统", "Reinstall System") : T("完整安装", "Full Install");
         if (MessageBox.Show(this,
-             $"SBE1V1K · {(large ? T("大分区", "Large") : T("默认布局", "Mainline"))}\n{imageName}\n\n" +
+             $"SBE1V1K · {ProfileName(profile).Get(english)}\n{imageName}\n\n" +
             InstallHint.Text + T("备份不保证整机还原。", " A backup cannot guarantee full recovery.") + $"\n{Impact.Text}\n\n" +
             (package.Pin == null ? T("来源未验证，请核对发布者的 SHA-256。\n", "Source unverified. Check the publisher’s SHA-256.\n") : "") +
             (warning.Zh.Length == 0 ? "" : warning.Get(english) + "\n") +
@@ -73,6 +114,9 @@ public partial class Wizard
 
     async Task RunInstall(Func<Task> install)
     {
+        var previousStatus = captions[Status];
+        var previousCue = captions[Cue];
+        bool retryUnlock = false;
         installing = true;
         Notify("");
         Records.IsExpanded = false;
@@ -83,6 +127,15 @@ public partial class Wizard
         try
         {
             await install();
+        }
+        catch (Recovery.QwrtLocked ex) when (!attempted)
+        {
+            // No POST was sent. Keep the verified bytes and let the operator retry or switch away.
+            retryUnlock = true;
+            InstallOptions.Visibility = ShowBackup.Visibility = Visibility.Visible;
+            Present(Check, previousStatus, previousCue);
+            Notify(ex.Text);
+            return;
         }
         catch (Exception ex)
         {
@@ -108,7 +161,7 @@ public partial class Wizard
         }
         finally
         {
-            firmware = null;
+            if (!retryUnlock) firmware = null;
             installing = false;
             Activity.Visibility = Visibility.Collapsed;
         }

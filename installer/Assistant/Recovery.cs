@@ -23,7 +23,12 @@ internal static partial class Recovery
         html.Contains("id=\"firmware-actions\"", StringComparison.Ordinal) &&
         html.Contains("/partitions", StringComparison.Ordinal) && html.Contains("/about", StringComparison.Ordinal);
 
-    internal sealed record Device(bool Large, bool Ready, bool Paired, string Factory = "", string Block = "");
+    // Session authorization is deliberately not part of backup identity.
+    internal sealed record Device(string Profile, bool Ready, bool Paired, string Factory = "", string Block = "")
+    {
+        public bool Large => Profile == "large";
+        public bool ChangesGeometry(string target) => Factory != "" || Large != (target == "large");
+    }
 
     // GetProperty otherwise accepts the last occurrence of a conflicting field.
     internal static void RequireUniqueFields(JsonElement data)
@@ -34,13 +39,19 @@ internal static partial class Recovery
                 "Duplicate field in device response.").Invalid();
     }
 
-    internal static Device CheckProfile(string json, int bytes = 0)
+    internal static Device CheckProfile(string json, int bytes = 0) => CheckProfile(json, bytes, out _);
+
+    static Device CheckProfile(string json, int bytes, out bool qwrtUnlocked)
     {
         using var doc = JsonDocument.Parse(json);
         var data = doc.RootElement;
         RequireUniqueFields(data);
         string? layout = data.GetProperty("layout").GetString();
         bool large = layout == "large";
+        // Older recovery pages have no QWRT grant. Never infer one from boot_ready.
+        int grant = data.TryGetProperty("qwrt_unlocked", out var unlock) ? unlock.GetInt32() : 0;
+        if (grant is not (0 or 1)) throw new UiText("QWRT 解锁状态无效。", "Invalid QWRT unlock state.").Invalid();
+        qwrtUnlocked = grant == 1;
         string? factory = data.TryGetProperty("factory_source", out var variant) ? variant.GetString() : "";
         if (layout == "unknown") throw new UiText("未识别到受支持的分区布局。",
             "Unsupported partition layout.").Invalid();
@@ -60,24 +71,24 @@ internal static partial class Recovery
                 data.GetProperty("uboot_part").GetString() != "" || string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()))
                 throw new UiText("原厂布局未通过迁移检查。",
                     "Stock layout failed migration checks.").Invalid();
-            return new(false, false, data.GetProperty("boot_sha256").GetString() == BootPins.SecondSha, factory, block);
+            return new(layout, false, data.GetProperty("boot_sha256").GetString() == BootPins.SecondSha, factory, block);
         }
         if (factory != "") throw new UiText("布局与迁移状态冲突。",
             "Layout conflicts with migration status.").Invalid();
         // Backup-only also works with earlier project recovery pages. Never write to those.
         long max = data.GetProperty("firmware_max").GetInt64();
         if (string.IsNullOrWhiteSpace(data.GetProperty("u_boot").GetString()) || max <= 0 || max < bytes || max > ((large ? 1024L : 129L) << 20) ||
-            data.GetProperty("layout").GetString() != (large ? "large" : "mainline") ||
+            layout is not ("mainline" or "large" or "qwrt") ||
             data.GetProperty("kernel_pad").GetInt64() != ((large ? 32L : 7L) << 20) ||
             data.GetProperty("rootarg").GetString() != (large ? "PARTLABEL=rootfs" : "/dev/mmcblk0p27") ||
             data.GetProperty("uboot_part").GetString() != (large ? "0#chainloader" : "0#rsvd_2") ||
-            data.GetProperty("firmware_locked").GetInt32() != (blocked ? 1 : 0))
+            data.GetProperty("firmware_locked").GetInt32() != (blocked || layout == "qwrt" && !qwrtUnlocked ? 1 : 0))
             throw new UiText("恢复环境、容量或分区布局不符，停止安装。",
                 "Unexpected recovery environment, capacity or layout. Installation stopped.").Invalid();
         int ready = data.TryGetProperty("boot_ready", out var state) ? state.GetInt32() : -1;
         bool paired = ready is 0 or 1 && data.TryGetProperty("sbe_api", out var api) && api.GetInt32() == 4 &&
             data.TryGetProperty("boot_sha256", out var pin) && pin.GetString() == BootPins.SecondSha;
-        return new(large, paired && ready == 1, paired, Block: block);
+        return new(layout, paired && ready == 1, paired, Block: block);
     }
 
     static HttpClient Client(Link link) => new(new SocketsHttpHandler

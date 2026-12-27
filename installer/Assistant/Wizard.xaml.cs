@@ -35,6 +35,7 @@ public partial class Wizard : Window
         KeepBoot.Checked += (_, _) => UpdateImpact();
         Standard.Checked += (_, _) => UpdateImpact();
         Expanded.Checked += (_, _) => UpdateImpact();
+        Qwrt.Checked += (_, _) => UpdateImpact();
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         BackupOnly.Checked += ModeChanged;
@@ -402,9 +403,10 @@ public partial class Wizard : Window
         resetPrompted = false;
         backup = saved;
         bool blocked = saved.Device.Block != "" || !backupOnly && (!saved.Device.Paired || firmware == null);
-        backupOnly |= blocked;
+        bool incompatible = !backupOnly && !blocked && !ChoosePlan(saved, firmware!.Info);
+        backupOnly |= blocked || incompatible;
         Step(4, backupOnly);
-        UiText layout = saved.Device.Factory != "" ? new UiText("原厂布局", "Stock layout") : saved.Device.Large ? new UiText("大分区", "Large layout") : new UiText("默认布局", "Mainline layout");
+        UiText layout = ProfileName(saved.Device.Profile);
         UiText hint = blocked ? (saved.Device.Block switch
             {
                 "gpt" => new UiText("分区表未通过写入校验。", "Partition table failed preflight checks. "),
@@ -413,6 +415,7 @@ public partial class Wizard : Window
                 "profile" => new UiText("启动设置与分区布局不符。", "Boot settings do not match the partition layout. "),
                 _ => saved.Device.Paired ? new UiText("缺少已校验的固件。", "No verified firmware. ") : new UiText("恢复环境与助手不匹配。", "Recovery environment does not match the assistant. ")
             }) + new UiText("仅可备份，请勿刷写。", "Backup only. Do not flash.")
+            : incompatible ? new UiText("固件与可用布局不符。请保留备份并更换固件。", "No compatible layout. Keep your backup and choose different firmware.")
             : backupOnly ? new UiText("未刷入固件。退出后手动恢复网卡原设置。", "No firmware written. After exiting, restore the original adapter settings manually.")
             : layout + " · " + (saved.Device.Ready ? new UiText("已识别 Web U-Boot", "Web U-Boot detected") : new UiText("需安装 Web U-Boot", "Web U-Boot required"));
         if (blocked) Log(layout + new UiText("：", ": ") + hint);
@@ -424,10 +427,7 @@ public partial class Wizard : Window
         InstallOptions.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
         if (!backupOnly)
         {
-            Caption(CheckedFile, (firmware!.Pin == null ? new UiText("手选 · CRC32 通过\n", "Manually selected · CRC32 verified\n") : new UiText("同版 · SHA-256 通过\n", "Same release · SHA-256 verified\n")) + imageName);
-            KeepBoot.Visibility = saved.Device.Ready ? Visibility.Visible : Visibility.Collapsed;
-            Standard.Visibility = saved.CanMainline ? Visibility.Visible : Visibility.Collapsed;
-            (saved.Device.Ready ? KeepBoot : saved.Device.Large ? Expanded : Standard).IsChecked = true;
+            Caption(CheckedFile, Verification(firmware!) + "\n" + imageName);
             UpdateImpact();
         }
         Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;
@@ -529,7 +529,7 @@ public partial class Wizard : Window
                     }
                 }
                 token.ThrowIfCancellationRequested();
-                Log((firmware.Pin == null ? new UiText("固件结构与 CRC32 通过：", "Firmware structure and CRC32 verified: ") : new UiText("同版固件校验通过：", "Same-release firmware verified: ")) + imageName);
+                Log(Verification(firmware) + " · " + imageName);
                 Present(Power, new UiText("正在准备引导", "Preparing to boot"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
             }
             var saved = await Task.Run(async () =>

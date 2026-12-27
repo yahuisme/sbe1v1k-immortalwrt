@@ -6,6 +6,7 @@
 #include <asm/io.h>
 #include <asm/unaligned.h>
 #include <dm.h>
+#include <env.h>
 #include <fdt_support.h>
 #include <linux/err.h>
 #include <malloc.h>
@@ -27,6 +28,9 @@
 #define SBE1V1K_SOC_VERSION_MINOR	1U
 
 #define SBE1V1K_QSDK_COMPATIBLE	"spectrum,sbe1v1k"
+#define SBE1V1K_QWRT_R260616_MODEL	"Spectrum SBE1V1K ( WIFI 7 )"
+#define SBE1V1K_FSTOOLS_IGNORE_PARTNAME	"fstools_ignore_partname=1"
+#define SBE1V1K_LARGE_ROOTPART	"/dev/mmcblk0p29"
 #define SBE1V1K_BOOTARGS_MAX		2048U
 
 static void sbe1v1k_watchdog_kick(void)
@@ -140,13 +144,23 @@ static int sbe1v1k_fdt_get_string(const void *blob, int node,
 	return 0;
 }
 
+static bool sbe1v1k_uses_large_layout(void)
+{
+	const char *rootpart = env_get("rootpart");
+
+	return rootpart && !strcmp(rootpart, SBE1V1K_LARGE_ROOTPART);
+}
+
 static int sbe1v1k_apply_qsdk_bootargs(void *blob, int root)
 {
 	const char *bootargs;
 	const char *append;
+	const char *model;
 	char *combined;
-	size_t bootargs_len, append_len;
+	size_t bootargs_len, append_len, model_len;
 	size_t combined_len;
+	bool legacy_qwrt;
+	bool use_rootdisk_overlay;
 	int chosen, ret;
 
 	/* QSDK's bootloader carries this non-standard property into bootargs. */
@@ -165,10 +179,21 @@ static int sbe1v1k_apply_qsdk_bootargs(void *blob, int root)
 				     &append_len);
 	if (ret)
 		return ret;
-	if (!append_len)
+	ret = sbe1v1k_fdt_get_string(blob, root, "model", &model, &model_len);
+	if (ret)
+		return ret;
+
+	legacy_qwrt = model &&
+		model_len == strlen(SBE1V1K_QWRT_R260616_MODEL) &&
+		!memcmp(model, SBE1V1K_QWRT_R260616_MODEL, model_len);
+	use_rootdisk_overlay = legacy_qwrt && !sbe1v1k_uses_large_layout();
+	if (!append_len && !legacy_qwrt)
 		return 0;
 
-	combined_len = bootargs_len + append_len + (bootargs_len ? 1 : 0) + 1;
+	combined_len = bootargs_len + append_len +
+		(bootargs_len && append_len ? 1 : 0) +
+		(use_rootdisk_overlay ?
+		 sizeof(" " SBE1V1K_FSTOOLS_IGNORE_PARTNAME) - 1 : 0) + 1;
 	if (combined_len > SBE1V1K_BOOTARGS_MAX)
 		return -E2BIG;
 
@@ -179,9 +204,19 @@ static int sbe1v1k_apply_qsdk_bootargs(void *blob, int root)
 	combined[0] = '\0';
 	if (bootargs_len)
 		strlcpy(combined, bootargs, combined_len);
-	if (bootargs_len && append[0] != ' ')
-		strlcat(combined, " ", combined_len);
-	strlcat(combined, append, combined_len);
+	if (append_len) {
+		if (bootargs_len && append[0] != ' ')
+			strlcat(combined, " ", combined_len);
+		strlcat(combined, append, combined_len);
+	}
+
+	/* Mainline has only a small rootfs tail; large uses its p30 data volume. */
+	if (use_rootdisk_overlay &&
+	    !strstr(combined, SBE1V1K_FSTOOLS_IGNORE_PARTNAME)) {
+		if (combined[0] && combined[strlen(combined) - 1] != ' ')
+			strlcat(combined, " ", combined_len);
+		strlcat(combined, SBE1V1K_FSTOOLS_IGNORE_PARTNAME, combined_len);
+	}
 
 	ret = fdt_setprop_string(blob, chosen, "bootargs", combined);
 	free(combined);

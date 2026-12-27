@@ -24,7 +24,7 @@ SBE1V1K Assistant detects firmware from the same release. You can also select a 
 - Switch between Simplified Chinese and English offline in the upper right of the Assistant or Web U-Boot.
 - With the original low-level bootloader intact, you don't need to restore the stock OS. The Assistant backs up and verifies critical partitions by default, or all partitions on request, before installation.
 - If the Assistant detects a compatible bootloader, it defaults to **Reinstall System Only**. **Full Install** also updates Web U-Boot.
-- One image supports both the default (`mainline`) and large (`large`) layouts. Use **Full Install** to [switch in either direction](sbe1v1k-first-flash.en.md#layout).
+- One image supports both the default (`mainline`) and large (`large`) layouts. Use **Full Install** to [switch in either direction](sbe1v1k-first-flash.en.md#layout). Web U-Boot and the Assistant also recognize QWRT for compatible third-party firmware.
 - Software and hardware flow offloading are enabled by default. Results depend on the driver and traffic type.
 - Includes Simplified Chinese translations for LuCI and the Aurora theme.
 
