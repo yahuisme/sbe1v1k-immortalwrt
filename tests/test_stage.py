@@ -206,6 +206,14 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(nodes['Back'].get('Click'), 'GoBack')
         self.assertEqual(nodes['ShowBackup'].get('Visibility'), 'Collapsed')
 
+    def test_flashing_version(self):
+        _, nodes = self.wizard_nodes()
+        version = nodes['ToolVersion'].get('Text')
+        self.assertIn(nodes['ToolVersion'], nodes['Sidebar'].iter())
+        self.assertRegex(version, r'^\d{8}-r[1-9]\d*$')
+        page = Path('uboot/files/lib/lwip/httpd/htdocs/index.html').read_text()
+        self.assertIn(f'</span> · {version}</footer>', page)
+
     def test_wizard_sidebar(self):
         _, nodes = self.wizard_nodes()
         self.assertIn('Sidebar', nodes)

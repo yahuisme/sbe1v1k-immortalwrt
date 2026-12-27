@@ -8,14 +8,14 @@
 
 [下载固件](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [免拆安装与重装](sbe1v1k-first-flash.md#first) · [日常升级](sbe1v1k-first-flash.md#upgrade) · [网页恢复](sbe1v1k-first-flash.md#recovery) · [更新 Web U-Boot](sbe1v1k-first-flash.md#web-uboot)
 
-刷机助手可自动识别同版固件，也可手选兼容的 OpenWrt 或 ImmortalWrt。日常升级和网页恢复只需固件。操作前请[核对布局与校验值](sbe1v1k-first-flash.md#files)。
+刷机助手可自动识别同版固件，也可手选兼容的 OpenWrt 或 ImmortalWrt。日常升级和网页恢复只需固件。操作前请[确认布局与文件兼容性](sbe1v1k-first-flash.md#files)。
 
 | 文件 | 用途 |
 | --- | --- |
 | `*-squashfs-sysupgrade.bin` | 安装、升级和恢复通用，无需解压 |
 | `SBE1V1K-Assistant-win-x64.zip` | Windows x64 离线刷机助手，完整解压后运行 `SBE1V1K 刷机助手.exe` |
 | `SBE1V1K-Web-U-Boot.itb` | 仅用于网页更新已有的兼容 Web U-Boot，不重装系统 |
-| `SHA256SUMS` | 核对以上三个文件的 SHA-256 |
+| `SHA256SUMS` | 可选，供核对上述文件的 SHA-256 |
 
 **安装、重装和网页恢复会清空系统与配置。** 网页恢复和单独更新引导都要求设备已安装支持相应功能的 Web U-Boot。
 

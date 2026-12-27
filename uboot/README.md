@@ -4,6 +4,8 @@
 
 ## 自动构建
 
+助手和 Web U-Boot 共用页脚版本号 `YYYYMMDD-rN`。任一工具有改动时同步更新，按香港日期从 `r1` 起，当天后续更新递增。仅重新构建不改号。
+
 [构建工作流](https://github.com/yahuisme/sbe1v1k-immortalwrt/blob/main/.github/workflows/SBE1V1K.yaml)并行构建固件和引导。引导校验通过后构建 Windows 助手，发布时再与同版固件配对。
 
 1. **Web U-Boot**：在 Ubuntu 24.04 上构建并校验前置启动器和带中文恢复页的 Web U-Boot。

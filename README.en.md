@@ -8,14 +8,14 @@ Firmware for the Spectrum / Askey SBE1V1K, built from the [official ImmortalWrt 
 
 [Latest release](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [Install or reinstall](sbe1v1k-first-flash.en.md#first) · [Upgrade](sbe1v1k-first-flash.en.md#upgrade) · [Web recovery](sbe1v1k-first-flash.en.md#recovery) · [Update Web U-Boot](sbe1v1k-first-flash.en.md#web-uboot)
 
-SBE1V1K Assistant detects firmware from the same release. You can also select a compatible OpenWrt or ImmortalWrt image. Upgrades and web recovery need only the firmware. [Check the layout and checksums](sbe1v1k-first-flash.en.md#files) first.
+SBE1V1K Assistant detects firmware from the same release. You can also select a compatible OpenWrt or ImmortalWrt image. Upgrades and web recovery need only the firmware. [Check layout and file compatibility](sbe1v1k-first-flash.en.md#files) first.
 
 | File | Use |
 | --- | --- |
 | `*-squashfs-sysupgrade.bin` | Install, upgrade or recover. Do not unpack. |
 | `SBE1V1K-Assistant-win-x64.zip` | Offline assistant for Windows x64. Extract the entire ZIP and run `SBE1V1K 刷机助手.exe`. |
 | `SBE1V1K-Web-U-Boot.itb` | Update an existing compatible Web U-Boot through its web interface without reinstalling the system. |
-| `SHA256SUMS` | SHA-256 checksums for all three files. |
+| `SHA256SUMS` | Optional SHA-256 checksums for all three files. |
 
 **Installation, reinstallation and web recovery erase the system and settings.** Web recovery and standalone bootloader updates each require an installed version of Web U-Boot that supports the operation.
 

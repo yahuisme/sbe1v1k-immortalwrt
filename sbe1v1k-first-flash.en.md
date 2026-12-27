@@ -20,21 +20,15 @@ The Assistant follows the Windows display language; Web U-Boot follows the brows
 
 The Assistant needs the original network bootloader, not the stock OS. Replacing the OS or second-stage bootloader doesn't necessarily replace the low-level bootloader. The Assistant can't verify its origin. **Do not flash if the low-level bootloader has been replaced or its origin is unknown.**
 
-### Download and verify
+### Download files
 
-Download the files and matching `SHA256SUMS` from the [same release](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest). Verify the ZIP before extraction and the `.bin` before manual selection, LuCI upgrade or web recovery. The Assistant automatically verifies images it detects from the same release.
+Get the files you need from the [release page](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest). The Assistant automatically verifies matching firmware next to the EXE. Web U-Boot checks the update file and transfer integrity, not the source. **If verification fails, stop and download the file again.**
 
-In Windows Terminal, replace the path and run:
-
-```cmd
-certutil -hashfile "path to file" SHA256
-```
-
-Compare the result with the entry for that filename in `SHA256SUMS`. **If they differ, stop. Download the file again and recheck.**
+If your installed recovery page still has a SHA-256 field, save the `.itb` line from the same release’s `SHA256SUMS` before going offline.
 
 ### Other firmware
 
-Use a complete OpenWrt, ImmortalWrt or QWRT SquashFS sysupgrade image for this device. For official, third-party or custom builds, verify compatibility and check the publisher's SHA-256 and login instructions.
+Use a complete OpenWrt, ImmortalWrt or QWRT SquashFS sysupgrade image for this device. For official, third-party or custom builds, use a trusted source, confirm compatibility and follow the publisher's login instructions.
 
 | Target layout | Max kernel | Max root filesystem | Max image (Assistant or web) | Kernel partition for later upgrades |
 | --- | --- | --- | --- | --- |
@@ -79,7 +73,7 @@ Note your original IP and DNS settings. Set these values manually on your PC’s
 
 Click **Choose Folder** and select a non-synced folder on a local fixed drive. Keep backups private and use them only on this device. Even a full backup doesn't guarantee a complete restore.
 
-- **Install or reinstall:** Click **Boot & Back Up** and select the verified image if prompted. To override automatic detection, click **Choose Other Firmware** instead. Boot and backup start automatically after verification.
+- **Install or reinstall:** Click **Boot & Back Up** and select a compatible image if prompted. To override automatic detection, click **Choose Other Firmware** instead. Boot and backup start automatically after verification.
 - **Backup Only:** Select this option to skip flashing. With the router off, click **Boot & Back Up**. If already on the recovery page and no write has started, click **Back Up Only (Already in Recovery)**. Don't press Reset in that case.
 
 ### 03 Boot & Backup
@@ -138,7 +132,7 @@ At **Firmware written**, keep power and Ethernet connected. **Wait until you see
 This keeps your layout and Web U-Boot. No Assistant is needed.
 
 1. Open **System → Backup / Flash Firmware** (系统 → 备份与更新) and export your configuration.
-2. Upload the [verified image](#files). Don't keep settings when changing distributions or build configurations. Proceed only if validation passes. Never force an upgrade.
+2. Upload the [compatible image](#files). Don't keep settings when changing distributions or build configurations. Proceed only if validation passes. Never force an upgrade.
 3. Wait for the automatic reboot, log in and check the version. If you kept settings, use the previous address. Otherwise use the new firmware's default ([192.168.6.1](http://192.168.6.1/) for this build).
 
 **If the status is unclear, don't power off or flash again.** Use [web recovery](#recovery) only if LuCI reports a write failure and you've confirmed writing has stopped. After reinstalling, restore your configuration from backup.
@@ -153,7 +147,7 @@ Requires this project's Web U-Boot to be installed. Choose either system recover
 
 ### Open the recovery page
 
-1. [Download and verify the files](#files). Confirm no write is in progress or unresolved. Don't run the Assistant. Disconnect other networks, connect the PC directly to **LAN1 (2.5G)** and set the adapter to obtain an IP address automatically.
+1. [Download the required files](#files). Confirm no write is in progress or unresolved. Don't run the Assistant. Disconnect other networks, connect the PC directly to **LAN1 (2.5G)** and set the adapter to obtain an IP address automatically.
 2. **Power on without pressing Reset.** Press and hold Reset while the **green LED flashes rapidly (5 seconds)**. Release Reset when the LED **pulses in multiple colors**.
 3. Open [172.16.252.1](http://172.16.252.1/) and look for **SBE1V1K Recovery Center**. If the PC gets no address, [set one manually](#ipv4). For a QWRT lock, [review the risk and unlock](#layout) first. **Don't flash if the layout doesn't match or writes are locked.** If **Partition Backup** opens automatically, follow the prompts to download partitions.
 
@@ -163,7 +157,7 @@ For a single partition, select it under **Partition Backup**, click **Download P
 
 **Erases the system and settings. Keeps the layout and Web U-Boot.**
 
-1. Click **Flash Firmware → Choose Firmware** and select the verified `*-squashfs-sysupgrade.bin`. If the image doesn't specify a layout, [check compatibility](#files) first.
+1. Click **Flash Firmware → Choose Firmware** and select the `*-squashfs-sysupgrade.bin`. If the image doesn't specify a layout, [check compatibility](#files) first.
 2. Once the page recognizes the SBE1V1K firmware, click **Upload and Flash Firmware**. Check the filename and layout, then click **Confirm Flash**. Don't disconnect power or Ethernet, refresh the page or reboot manually.
 3. Wait for **Firmware Flash Complete** and the automatic reboot. Set IP and DNS to automatic. Log in to the new firmware ([192.168.6.1](http://192.168.6.1/) for this build), check the version and restore the PC's original settings.
 
@@ -173,13 +167,13 @@ For a single partition, select it under **Partition Backup**, click **Download P
 
 This updates only the bootloader. It keeps the partition table, boot settings, system and configuration. **Power loss can leave the router unable to boot. There is no automatic rollback.**
 
-1. Get `SBE1V1K-Web-U-Boot.itb` and `SHA256SUMS` from the [same release](#files). [Open the recovery page](#open-recovery) without booting through the Assistant. Stop if updates are locked.
+1. Download `SBE1V1K-Web-U-Boot.itb` from the [project release](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest). [Open the recovery page](#open-recovery) without booting through the Assistant. Stop if updates are locked.
 2. Click **Update Web U-Boot → Back Up Bootloader**. Wait for the download to finish and check its size: Mainline `P40 · rsvd_2` (32 MiB), Large `P27 · chainloader` (4 MiB). If there's no backup button, download that partition under **Partition Backup**.
-3. Click **Choose Update**, select the `.itb` and paste the entire matching line from `SHA256SUMS` or its 64-character hash. Never upload the `.itb` as system firmware.
+3. Click **Choose Update**, select the `.itb` and wait for the automatic check. Never upload the `.itb` as system firmware.
 4. Click **Update Web U-Boot**, check the target partition and click **Confirm Update**. The device erases only after verification passes. Keep power and Ethernet connected. Don't refresh or resubmit.
 5. Wait for **Web U-Boot Update Complete** and the automatic reboot. Restore the adapter settings and check the system at its previous address. Check the bootloader version next time you open the recovery page.
 
-If verification failed and the page confirms nothing was written, nothing was erased. Check the device, file and checksum before refreshing. For other errors, see [Write errors](#write-error). If an older version has no update option, use the Assistant's [Full Install](#first) with the current layout. **This erases the system and settings.**
+If verification failed and the page confirms nothing was written, nothing was erased. Check the device and file before refreshing. For other errors, see [Write errors](#write-error). If an older version has no update option, use the Assistant's [Full Install](#first) with the current layout. **This erases the system and settings.**
 
 <a id="help"></a>
 
@@ -196,7 +190,7 @@ If verification failed and the page confirms nothing was written, nothing was er
 | Problem | Action |
 | --- | --- |
 | Can't continue after selecting an adapter | Check the [adapter settings](#network), click **Refresh** and reconfirm the cable connection. |
-| Image next to the EXE fails verification | Keep the router off. Check the source and SHA-256, then select a verified compatible image when prompted. |
+| Image next to the EXE fails verification | Keep the router off. Download the matching firmware again or select another trusted, compatible image when prompted. |
 | Boot fails or times out | Release Reset as prompted. Check **Activity Log**, LAN1 and inbound firewall rules. |
 | Write not started, or device refused without writing | Check **Activity Log**, the device, image, backup and adapter. Don't flash if the cause is unclear. |
 | Backup folder ends in `.partial` | The backup is incomplete. Confirm the device is still in recovery and no write has started. Keep power and the direct connection intact. Fix the problem, then click **Retry Backup** (backup only). |

@@ -22,8 +22,8 @@ internal static class Images
                 "Unknown file.").Invalid()
         };
         if (!SHA256.HashData(data).AsSpan().SequenceEqual(Convert.FromHexString(expected)))
-            throw new UiText(name + " SHA-256 不符，请重新解压校验通过的助手 ZIP。",
-                $"{name}: SHA-256 mismatch. Verify the assistant ZIP and extract it again.").Invalid();
+            throw new UiText(name + " SHA-256 不符，请重新下载并解压助手 ZIP。",
+                $"{name}: SHA-256 mismatch. Download and extract the assistant ZIP again.").Invalid();
     }
 
     internal static void VerifyFirmware(byte[] bytes, string pin)

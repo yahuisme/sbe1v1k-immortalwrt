@@ -105,7 +105,7 @@ public partial class Wizard
         if (MessageBox.Show(this,
              $"SBE1V1K · {ProfileName(profile).Get(english)}\n{imageName}\n\n" +
             InstallHint.Text + T("备份不保证整机还原。", " A backup cannot guarantee full recovery.") + $"\n{Impact.Text}\n\n" +
-            (package.Pin == null ? T("来源未验证，请核对发布者的 SHA-256。\n", "Source unverified. Check the publisher’s SHA-256.\n") : "") +
+            (package.Pin == null ? T("来源未验证，仅使用可信固件。\n", "Source unverified. Use only trusted firmware.\n") : "") +
             (warning.Zh.Length == 0 ? "" : warning.Get(english) + "\n") +
             T($"底层引导已更换或不明，请选「否」。\n\n确认{action}？", $"Select No if the low-level bootloader was replaced or its origin is unknown.\n\nProceed with {action}?"), T("确认写入", "Confirm Flash"), MessageBoxButton.YesNo, MessageBoxImage.Warning,
             MessageBoxResult.No) != MessageBoxResult.Yes) return;

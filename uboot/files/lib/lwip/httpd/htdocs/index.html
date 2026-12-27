@@ -231,8 +231,6 @@ button{touch-action:manipulation}
   cursor:pointer;
   font-weight:680;
 }
-#digest-field{margin-top:16px}
-#update-digest{padding:0 12px;min-height:42px;font:13px ui-monospace,monospace;cursor:text}
 #confirm-update{width:min(400px,92vw);padding:22px;border:0;border-radius:16px;color:var(--ink);background:var(--surface)}
 #confirm-file{overflow-wrap:anywhere;font-size:13px;color:var(--muted)}
 #confirm-risk{color:var(--danger);font-weight:650}
@@ -428,10 +426,6 @@ button{touch-action:manipulation}
             <span class="file-size" id="file-size"></span>
           </div>
           <p class="file-help" id="file-help" aria-live="polite"></p>
-          <div id="digest-field" hidden>
-            <label class="file-label" for="update-digest" data-en="Release SHA-256">发布页 SHA-256</label>
-            <input class="partition-select" id="update-digest" type="text" autocomplete="off" spellcheck="false" placeholder="粘贴校验值或 SHA256SUMS 中对应的一行">
-          </div>
         </div>
 
         <p class="status-message" id="status-message" role="status" hidden></p>
@@ -492,7 +486,7 @@ button{touch-action:manipulation}
           </div>
         </section>
       </section>
-      <footer class="footer" id="footer-version">SBE1V1K · Web U-Boot</footer>
+      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261227-r1</footer>
     </div>
   </main>
 </div>
@@ -532,7 +526,6 @@ function setLanguage(lang){
   for(var button of languageButtons)button.setAttribute("aria-pressed",button.getAttribute("data-lang")===lang);
   for(var group of document.querySelectorAll("[data-label]"))
     group.setAttribute("aria-label",group.getAttribute(language?"data-label":"data-zh"));
-  digestInput.setAttribute("placeholder",language?"Paste hash or matching SHA256SUMS line":"粘贴校验值或 SHA256SUMS 中对应的一行");
   labels.forEach((value,node)=>show(node,value));
 }
 class FileError extends Error{
@@ -541,7 +534,6 @@ class FileError extends Error{
 
 var activeView="firmware";
 var updateMode=false,updateReady=false,updateDigest="",updateId="";
-var digestInput=document.getElementById("update-digest");
 var confirmUpdate=document.getElementById("confirm-update");
 var selectedFile=null;
 var selectedFileFormat="",firmwareInfo=null;
@@ -566,14 +558,14 @@ var profiles={
     limitLabel:["固件上限","Firmware limit"],
     limit:["待核对","Pending"],
     help:["仅限当前布局的 sysupgrade 固件。","Choose a sysupgrade image for this layout."],
-    warning:["擦除内核、rootfs 和 rootfs_data，不可回滚。勿断电、拔线或重启。CRC32 未验证来源，请核对 SHA-256。","Erases kernel, rootfs and rootfs_data. No rollback. Keep power and Ethernet connected. Do not reboot. CRC32 does not verify origin. Check SHA-256."],
+    warning:["擦除内核、rootfs 和 rootfs_data，不可回滚。勿断电、拔线或重启。CRC32 不验证来源，请使用可信固件。","Erases kernel, rootfs and rootfs_data. No rollback. Keep power and Ethernet connected. Do not reboot. CRC32 does not verify origin. Use trusted firmware."],
     action:["上传并刷入固件","Upload and Flash Firmware"]
   },
   uboot:{
     title:["更新 Web U-Boot","Update Web U-Boot"],
     copy:["保留分区布局、系统和配置。","Keeps the layout, system and settings."],
     target:["待核对","Pending"],methodLabel:["方式","Method"],method:["原位更新","In-place update"],limitLabel:["文件上限","File limit"],limit:"4 MiB",
-    help:["选择同版 SBE1V1K-Web-U-Boot.itb。","Choose SBE1V1K-Web-U-Boot.itb from the same release."],
+    help:["请选择发布页的 SBE1V1K-Web-U-Boot.itb。","Choose SBE1V1K-Web-U-Boot.itb from the project release."],
     warning:["先备份。断电可能导致设备无法启动。","Back up first. Power loss may prevent booting."],
     action:["更新 Web U-Boot","Update Web U-Boot"]
   },
@@ -879,16 +871,48 @@ function restoreNavigation(){
 function clearSelection(){
   fileInspection++;
   fileInput.value="";
-  if(selectedFile)digestInput.value="";
+  updateDigest="";
   selectedFile=null;
   firmwareInfo=null;
   selectedFileFormat="";
   if(confirmUpdate.open)confirmUpdate.close();
 }
 
-function expectedDigest(){
-  var match=digestInput.value.trim().match(/^([a-fA-F0-9]{64})(?:[ \t]+SBE1V1K-Web-U-Boot\.itb)?$/);
-  return match?match[1].toLowerCase():"";
+// Recovery runs over plain HTTP without crypto.subtle. ITBs are capped at 4 MiB.
+function updateSha256(bytes){
+  var k=[
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ];
+  var state=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  var w=new Uint32Array(64),length=bytes.byteLength;
+  var data=new DataView(new ArrayBuffer(Math.ceil((length+9)/64)*64));
+  new Uint8Array(data.buffer).set(new Uint8Array(bytes));
+  data.setUint8(length,0x80);
+  data.setUint32(data.byteLength-4,length*8);
+  function rotate(x,n){return (x>>>n)|(x<<(32-n));}
+  for(var offset=0;offset<data.byteLength;offset+=64){
+    for(var i=0;i<16;i++)w[i]=data.getUint32(offset+4*i);
+    for(i=16;i<64;i++){
+      var x=w[i-15],y=w[i-2];
+      w[i]=w[i-16]+(rotate(x,7)^rotate(x,18)^(x>>>3))+w[i-7]+(rotate(y,17)^rotate(y,19)^(y>>>10));
+    }
+    var [a,b,c,d,e,f,g,h]=state;
+    for(i=0;i<64;i++){
+      var t1=h+(rotate(e,6)^rotate(e,11)^rotate(e,25))+((e&f)^(~e&g))+k[i]+w[i];
+      var t2=(rotate(a,2)^rotate(a,13)^rotate(a,22))+((a&b)^(a&c)^(b&c));
+      h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0;
+    }
+    state[0]+=a;state[1]+=b;state[2]+=c;state[3]+=d;
+    state[4]+=e;state[5]+=f;state[6]+=g;state[7]+=h;
+  }
+  return Array.from(state,x=>x.toString(16).padStart(8,"0")).join("");
 }
 
 function inspectUpdate(bytes){
@@ -896,6 +920,7 @@ function inspectUpdate(bytes){
   if(bytes.byteLength<40||header.getUint32(0)!==0xd00dfeed||header.getUint32(4)!==bytes.byteLength||
      !tarText(new Uint8Array(bytes,0,Math.min(4096,bytes.byteLength))).includes("yahuisme,sbe1v1k-web-uboot-v1\0"))
     throw new FileError("不是本项目支持的 Web U-Boot 更新文件。","Unsupported Web U-Boot update file.");
+  return updateSha256(bytes);
 }
 
 async function inspectSelectedFile(file){
@@ -915,7 +940,7 @@ async function inspectSelectedFile(file){
     var snapshot=new Blob([bytes]);
     snapshot.name=file.name;
     selectedFile=snapshot;
-    if(updateMode)inspectUpdate(bytes);
+    if(updateMode)updateDigest=inspectUpdate(bytes);
     else firmwareInfo=inspectSysupgrade(bytes);
     if(epoch!==fileInspection)return;
     selectedFileFormat=updateMode?"itb":"tar";
@@ -939,7 +964,7 @@ function fileError(){
   var locked=writeLock();
   if(locked)return locked;
   if(selectedFileFormat!==(updateMode?"itb":"tar"))return selectedFileFormat==="pending"?"":selectedFileFormat;
-  if(updateMode)return digestInput.value&&!expectedDigest()?["请核对更新文件的 SHA-256。","Check the update file’s SHA-256."]:"";
+  if(updateMode)return "";
   var pin=firmwareInfo.layout;
   if((pin&&pin!=="unknown"&&pin!==activeLayout)||
      (firmwareInfo.spectrum?pin==="unknown"&&activeLayout==="large":activeLayout==="qwrt"))
@@ -956,7 +981,7 @@ function canSelectFile(){
 
 function canUpload(){
   return !backupActive&&activeView!=="backup"&&!!selectedFile&&!fileError()&&
-    selectedFileFormat===(updateMode?"itb":"tar")&&(!updateMode||!!expectedDigest());
+    selectedFileFormat===(updateMode?"itb":"tar")&&(!updateMode||!!updateDigest);
 }
 
 function setState(label,tone,message=""){
@@ -1000,9 +1025,9 @@ function validateFile(){
       show(fileHelp,error);
       fileHelp.classList.add("error");
     }else{
-      show(fileHelp,updateMode?["已识别引导文件，写入前校验 SHA-256。","Device will verify SHA-256 before writing."]:
+      show(fileHelp,updateMode?["已识别引导文件，写入前自动校验。","Boot file recognized. The device will check it before writing."]:
         firmwareInfo.crc?["已识别 SBE1V1K 固件 · CRC32 通过","SBE1V1K firmware recognized. CRC32 passed."]:
-        ["固件无 fwtool 校验信息，请核对 SHA-256。","No fwtool checksum. Check SHA-256."]);
+        ["固件无 fwtool 校验信息，仅检查结构。","No fwtool checksum. Structure checked only."]);
       fileHelp.classList.add("ok");
     }
   }
@@ -1017,7 +1042,7 @@ function validateFile(){
   else if(selectedFileFormat==="pending")setState(["检查中","Checking"],"idle");
   else if(!uploadButton.disabled)setState(["就绪","Ready"],"success",
     !updateMode&&firmwareInfo.layout==="unknown"?["固件未声明布局，请先核实兼容性。","No layout specified. Check compatibility first."]:"");
-  else setState(["待操作","Idle"],"idle",updateMode&&selectedFile?["请粘贴对应的 SHA-256。","Paste the matching SHA-256."]:"");
+  else setState(["待操作","Idle"],"idle");
 }
 
 function beginWrite(){
@@ -1131,7 +1156,7 @@ function invalidatePartitions(){
 function setView(view){
   if(busy||(backupOnly&&view!=="backup")||!Object.prototype.hasOwnProperty.call(profiles,view))return;
   if(confirmUpdate.open&&view!==activeView)confirmUpdate.close();
-  if(updateMode!==(view==="uboot")){clearSelection();digestInput.value="";}
+  if(updateMode!==(view==="uboot"))clearSelection();
   updateMode=view==="uboot";
   activeView=view;
   var p=profiles[view];
@@ -1155,7 +1180,6 @@ function setView(view){
   document.getElementById("progress-section").hidden=true;
   resetProgress();
   if(!backup){
-    document.getElementById("digest-field").hidden=!updateMode;
     show("file-label",updateMode?["Web U-Boot 更新文件","Web U-Boot update file"]:["系统固件","System firmware"]);
     show(chooseButton,updateMode?["选择更新文件","Choose Update"]:["选择固件","Choose Firmware"]);
     fileInput.accept=updateMode?".itb":"";
@@ -1302,7 +1326,7 @@ async function pollStatus(epoch){
       stopPolling();
       pollOutcome=-2;
       show("view-title",["校验未通过，未写入","Verification Failed — Nothing Written"]);
-      show("view-copy",["请核对设备、文件和 SHA-256 后刷新页面。","Check the device, file and SHA-256 before refreshing."]);
+      show("view-copy",["请核对设备和文件后刷新。","Check the device and file before refreshing."]);
       setState(["已停止","Stopped"],"error",["设备已拒绝更新，未擦除。","Device rejected the update. Nothing erased."]);
       return;
     }
@@ -1411,7 +1435,6 @@ function startWrite(){
   writeSeen=false;
   checkingPrepare=false;
   if(updateMode){
-    updateDigest=expectedDigest();
     // A lost response must not let a previous attempt with the same file claim this result.
     updateId=Array.from(window.crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,"0")).join("");
     setState(["上传中","Uploading"],"working",["上传并校验引导文件，勿断电。","Uploading and verifying boot file. Keep power on."]);
@@ -1482,7 +1505,6 @@ filePicker.addEventListener("drop",function(event){
   if(files&&files[0])inspectSelectedFile(files[0]);
 });
 uploadButton.addEventListener("click",upload);
-digestInput.addEventListener("input",validateFile);
 document.getElementById("cancel-update").addEventListener("click",function(){confirmUpdate.close()});
 document.getElementById("confirm-write").addEventListener("click",function(){
   if(!confirmUpdate.open||busy||!canUpload())return;

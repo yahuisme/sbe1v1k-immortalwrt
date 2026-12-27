@@ -400,14 +400,19 @@ async function checkUpdate() {
   if (!file) bytes.write('yahuisme,sbe1v1k-web-uboot-v1\0', 76);
   const digest = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
   const ready = {boot_sha256: '', web_update: 1};
-  async function select(p, data = bytes, sha = digest) {
+  async function select(p, data = bytes) {
     await p.select(new Blob([data]), name);
-    const input = p.visible('update-digest');
-    input.value = sha; input.emit('input');
     return p.visible('upload-button');
   }
   const lost = await page(ready, partitions(), '#uboot');
-  (await select(lost)).emit('click'); lost.get('confirm-write').emit('click');
+  for (const size of [0, 55, 56, 63, 64, 65, 4 * MiB]) {
+    const input = new Uint8Array(size).fill(0xa5);
+    assert.equal(lost.context.updateSha256(input.buffer),
+      require('node:crypto').createHash('sha256').update(input).digest('hex'), `SHA-256: ${size} bytes`);
+  }
+  const action = await select(lost);
+  assert.equal(action.disabled, false, 'selecting an ITB alone should enable update');
+  action.emit('click'); lost.get('confirm-write').emit('click');
   lost.posts[0].emit('error'); lost.finished(1);
   lost.status.update_sha256 = digest; delete lost.status.update_id;
   await flush(); await lost.timers[500](); await flush(); await lost.advance(91000);
@@ -448,7 +453,6 @@ async function checkUpdate() {
     assert.match(p.visible('status-message').textContent, /download/);
     assert.ok(save.disabled && selected.disabled && p.context.backupPending);
     assert.equal(p.context.selectedFile, snapshot);
-    assert.equal(p.get('update-digest').value, digest);
     p.get('lang-zh').emit('click');
     p.info.backup_active = 1;
     await p.advance(1100); await p.timers[1000]();
@@ -456,8 +460,8 @@ async function checkUpdate() {
     assert.ok(save.disabled && selected.disabled && !p.posts.length);
     p.info.backup_active = 0; await p.timers[1000]();
     assert.ok(!save.disabled && !selected.disabled && p.context.selectedFile);
-    assert.equal(p.get('update-digest').value, digest);
-    const button = await select(p, bytes, `${digest}  ${name}`);
+    const button = selected;
+    assert.equal(p.context.updateDigest, digest);
     assert.equal(button.disabled, false, p.get('file-help').textContent);
     assert.equal(p.get('file-input').accept, '.itb');
     button.emit('click');
@@ -501,16 +505,16 @@ async function checkUpdate() {
   blocked.emit('click');
   assert.ok(blocked.disabled && !conflict.get('confirm-update').open && !conflict.posts.length,
     'known GPT conflicts with /about: keep update locked across reconnect');
-  const early = await page(ready, partitions(), '#uboot');
-  early.visible('update-digest').value = digest;
-  early.get('update-digest').emit('input');
-  await early.select(new Blob([bytes]), name);
-  assert.equal(early.get('upload-button').disabled, false, 'paste before file selection');
   const p = await page(ready, partitions(), '#uboot');
+  let finish;
+  const pending = p.select({size: bytes.length, arrayBuffer: () => new Promise(resolve => { finish = resolve; })}, name);
+  assert.ok(p.visible('upload-button').disabled);
+  await select(p);
+  finish(new ArrayBuffer(0)); await pending;
+  assert.equal(p.context.updateDigest, digest);
   for (const blob of [image(), fit(), bytes.subarray(0, -1), Buffer.alloc(4 * MiB + 1)])
     assert.ok((await select(p, blob)).disabled);
-  for (const sha of ['', digest.slice(1), digest+'0', digest+'  other.itb'])
-    assert.ok((await select(p, bytes, sha)).disabled);
+  assert.equal(p.context.updateDigest, '');
   (await select(p)).emit('click');
   p.info.boot_ready = 0; await p.timers[1000]();
   p.get('confirm-write').emit('click'); assert.equal(p.posts.length, 0);
@@ -647,8 +651,8 @@ async function checkLanguages() {
   assert.equal(context.document.title, 'SBE1V1K Recovery Center');
   assert.equal(get('lang-en').getAttribute('aria-pressed'), 'true');
   assert.match(get('device-layout').textContent, /Mainline/);
-  assert.match(get('warning-copy').textContent, /rootfs_data.*CRC32.*SHA-256/);
-  assert.match(get('update-digest').getAttribute('placeholder'), /Paste/);
+  assert.match(get('warning-copy').textContent, /rootfs_data.*CRC32.*origin/);
+  assert.doesNotMatch(html, /update-digest|SHA256SUMS|粘贴|Paste hash/);
   for (const el of nodes) {
     if (!el['data-lang']) assert.doesNotMatch(el.textContent + (el['aria-label'] || ''), /\p{Script=Han}/u, el.id);
   }
@@ -729,7 +733,7 @@ async function checkQwrt() {
   await p.timers[1000]();
   assert.deepEqual(p.reads.slice(before), ['/about']);
   assert.ok(!flash.disabled && !p.posts.length);
-  assert.match(p.visible('file-help').textContent, /no fwtool.*SHA-256/i);
+  assert.match(p.visible('file-help').textContent, /no fwtool.*structure/i);
   flash.emit('click');
   assert.match(p.visible('confirm-target').textContent, /QWRT.*0:HLOS.*system/);
   assert.match(p.visible('confirm-risk').textContent, /QWRT.*erase.*CDT.*boot/);
@@ -1036,7 +1040,7 @@ async function main() {
   assert.match(p.visible('file-help').textContent, /已识别 SBE1V1K 固件/);
   assert.equal(p.get('status-message').hidden, true, 'do not repeat file checks');
   assert.match(p.visible('warning-copy').textContent, /rootfs_data.*回滚.*断电.*重启/);
-  assert.match(p.visible('warning-copy').textContent, /CRC32.*未验证.*来源.*SHA-256/);
+  assert.match(p.visible('warning-copy').textContent, /CRC32.*不验证来源.*可信固件/);
   assert.ok(html.indexOf('id="warning-copy"') < html.indexOf('id="upload-button"'));
   assert.equal(p.posts.length, 0);
   flashFirmware(p);
@@ -1180,7 +1184,7 @@ async function main() {
     const device = partitions();
     const r = await page({}, device);
     await r.select(image());
-    assert.match(r.visible('warning-copy').textContent, /CRC32.*未验证.*来源.*SHA-256/);
+    assert.match(r.visible('warning-copy').textContent, /CRC32.*不验证来源.*可信固件/);
     const flash = r.get('upload-button');
     assert.equal(flash.disabled, false);
     const online = r.context.fetch;
