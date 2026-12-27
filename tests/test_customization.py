@@ -284,7 +284,7 @@ exec /sbin/uci-real "$@"
             with self.subTest(fault=fault):
                 _, after, _, exists = self.run_boot(fault=fault, main=True)
                 self.assertIn("system.main.hostname='SBE1V1K'", after)
-                self.assertIn("network.lan.ipaddr='192.168.6.1/24'", after)
+                self.assertIn("network.lan.ipaddr='192.168.8.1/24'", after)
                 self.assertIn("aurora.theme.toolbar_enabled='0'", after)
                 self.assertIn("system.main.description='earlier-default'", after)
                 self.assertIn(f"{NAV}='{'mega-menu' if fault else 'sidebar'}'", after)

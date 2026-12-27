@@ -574,7 +574,7 @@ async function checkUpdate() {
     assert.doesNotMatch(p.get('view-title').textContent, /完成/);
     p.status.write_done++; await p.timers[500](); await flush();
     assert.equal(p.get('view-title').textContent, 'Web U-Boot 更新完成');
-    assert.doesNotMatch(p.get('view-copy').textContent, /192\.168\.6\.1/);
+    assert.doesNotMatch(p.get('view-copy').textContent, /192\.168\.8\.1/);
   }
   for (const info of [{web_update: 0}, {web_update: undefined}, {boot_ready: 0}, {firmware_locked: 1},
                       {boot_sha256: 'a'.repeat(64)}, {layout: 'qwrt'}, largeInfo]) {
@@ -1121,7 +1121,7 @@ async function main() {
   assert.match(unknown, /写入结果未确认.*保持供电.*重复提交/);
   assert.doesNotMatch(missed.get('view-title').textContent, /完成/);
   assert.match(missed.visible('view-copy').textContent, /保留本页.*勿.*改网.*手动重启/);
-  assert.doesNotMatch(missed.visible('view-copy').textContent, /自动获取|192\.168\.6\.1/);
+  assert.doesNotMatch(missed.visible('view-copy').textContent, /自动获取|192\.168\.8\.1/);
   late({ok: true, json: async () => ({ok: 1, reboot: 1})});
   upload.emit('error');
   upload.upload.emit('progress', {lengthComputable: true, loaded: 1, total: 2});
@@ -1173,11 +1173,11 @@ async function main() {
   assert.equal(p.visible('view-title').textContent, '固件写入完成');
   assert.match(result, /勿断电.*手动重启/);
   p.get('lang-en').emit('click');
-  assert.match(p.get('view-copy').textContent, /IP.*DNS.*192\.168\.6\.1/);
+  assert.match(p.get('view-copy').textContent, /IP.*DNS.*192\.168\.8\.1/);
   assert.equal(p.get('write-percent').textContent, '100%');
   p.get('lang-zh').emit('click');
   assert.equal(p.get('status-message').textContent, result);
-  assert.match(p.get('view-copy').textContent, /自动获取.*192\.168\.6\.1/);
+  assert.match(p.get('view-copy').textContent, /自动获取.*192\.168\.8\.1/);
   assert.doesNotMatch(p.get('view-copy').textContent, /助手|选择固件/);
   assert.equal(p.get('upload-view').hidden, true);
   assert.equal(p.get('firmware-actions').hidden, true);

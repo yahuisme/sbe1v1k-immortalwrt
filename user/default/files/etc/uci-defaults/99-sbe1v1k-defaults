@@ -153,9 +153,9 @@ wuci -q set system.@system[0].timezone='HKT-8'
 wuci -q set system.@system[0].hostname='SBE1V1K'
 
 # Replace the address first so deleting it has no "not found" exception.
-wuci -q set network.lan.ipaddr='192.168.6.1/24'
+wuci -q set network.lan.ipaddr='192.168.8.1/24'
 wuci -q delete network.lan.ipaddr
-wuci -q add_list network.lan.ipaddr='192.168.6.1/24'
+wuci -q add_list network.lan.ipaddr='192.168.8.1/24'
 wuci -q set dhcp.lan.dhcpv6='disabled'
 wuci -q set dhcp.lan.ra='server'
 wuci -q set luci.main.lang='zh-cn'

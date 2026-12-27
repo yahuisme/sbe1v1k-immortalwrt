@@ -260,7 +260,7 @@ esac
                 self.assertEqual(again.returncode, 0, again.stderr)
                 current = sh('uci export').stdout
                 if early_reboot == 'unchanged':
-                    self.assertIn("list ipaddr '192.168.6.1/24'", current)
+                    self.assertIn("list ipaddr '192.168.8.1/24'", current)
                     self.assertIn("option ssid 'private'", current)
                     self.assertIn("option description 'earlier-default'", current)
                 elif early_reboot == 'incomplete':
@@ -328,7 +328,7 @@ esac
                 if edit_failed_package == 'deleted':
                     self.assertFalse((root / 'etc/config/network').exists())
                 if not edit_failed_package:
-                    self.assertIn("list ipaddr '192.168.6.1/24'", (root / 'etc/config/network').read_text())
+                    self.assertIn("list ipaddr '192.168.8.1/24'", (root / 'etc/config/network').read_text())
                 if fault == 'short-write':
                     self.assertEqual(sh('/sbin/uci-real get network.wan6.proto').stdout.strip(), 'dhcpv6')
                 for name, data in saved.items():
@@ -462,7 +462,7 @@ esac
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse(retained, calls)
                 self.assertIn("option hostname 'SBE1V1K'", after)
-                self.assertIn("list ipaddr '192.168.6.1/24'", after)
+                self.assertIn("list ipaddr '192.168.8.1/24'", after)
                 self.assertEqual(pending, '')
 
     def test_nonzero_after_publish_is_success_and_preserves_operator_changes(self):
@@ -471,7 +471,7 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(retained, calls)
         self.assertIn("option description 'earlier-default'", after)
-        self.assertIn("list ipaddr '192.168.6.1/24'", after)
+        self.assertIn("list ipaddr '192.168.8.1/24'", after)
         self.assertEqual(pending, '')
 
     def test_signal_before_publish_restores_earlier_defaults(self):
@@ -519,7 +519,7 @@ esac
         self.assertFalse(retained or pending, (result.stderr, calls))
         self.assertIn("option ssid 'private'", after)
         self.assertIn("option ssid 'anonymous-b'", after)
-        self.assertIn("list ipaddr '192.168.6.1/24'", after)
+        self.assertIn("list ipaddr '192.168.8.1/24'", after)
 
     def test_reapplying_complete_defaults_is_idempotent(self):
         self.run_boot(reapply=True)
@@ -528,7 +528,7 @@ esac
         result, before, after, calls, retained, pending = self.run_boot()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(retained, (result.stderr, calls))
-        for expected in ("option hostname 'SBE1V1K'", "list ipaddr '192.168.6.1/24'",
+        for expected in ("option hostname 'SBE1V1K'", "list ipaddr '192.168.8.1/24'",
                          "option description 'earlier-default'", "option flow_offloading_hw '1'",
                          "option ssid 'private'"):
             self.assertIn(expected, after)
@@ -547,7 +547,7 @@ esac
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(retained, (result.stderr, calls))
             self.assertFalse(any('wireless' in c for c in calls), calls)
-            for expected in ("option hostname 'SBE1V1K'", "list ipaddr '192.168.6.1/24'",
+            for expected in ("option hostname 'SBE1V1K'", "list ipaddr '192.168.8.1/24'",
                              "option ra 'server'", "option lang 'zh-cn'",
                              "option flow_offloading_hw '1'", "option ssid 'private'"):
                 self.assertIn(expected, after)

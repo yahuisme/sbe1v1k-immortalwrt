@@ -660,7 +660,7 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(fields[fields.index(label) + 1], value)
         for path in ('README.md', GUIDE, 'installer/Assistant/Link.cs', 'installer/Assistant/Wizard.xaml'):
             self.assertNotIn('/16', Path(path).read_text(), path)
-        for value in ('172.16.252.252', '255.255.0.0', 'http://172.16.252.1/', 'http://192.168.6.1/'):
+        for value in ('172.16.252.252', '255.255.0.0', 'http://172.16.252.1/', 'http://192.168.8.1/'):
             self.assertIn(value, guide)
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text().splitlines()
         for key, value in [('STATIC_IPADDR', '172.16.252.1'), ('STATIC_NETMASK', '255.255.0.0'),
@@ -891,7 +891,7 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn('二阶段', recovery)
         self.assertNotIn('安装 Web U-Boot', recovery)
         cues = ['接通电源', '绿灯', '5 秒', '按住 Reset', '彩色', '松开 Reset',
-                'http://172.16.252.1/', '选择固件', '固件写入完成', 'http://192.168.6.1/']
+                'http://172.16.252.1/', '选择固件', '固件写入完成', 'http://192.168.8.1/']
         self.assertEqual(sorted(cues, key=recovery.index), cues)
 
     def test_lwip_post_header_boundary(self):

@@ -126,7 +126,7 @@ At **Firmware written**, keep power and Ethernet connected. **Wait until you see
 **First login**
 
 1. After exiting, set the Ethernet adapter to obtain IP and DNS addresses automatically.
-2. Once the PC has a new address, open [192.168.6.1](http://192.168.6.1/) for this firmware. Log in as `root` with a blank password. Check the model and version, set an administrator password and change the Wi-Fi password.
+2. Once the PC has a new address, open [192.168.8.1](http://192.168.8.1/) for this firmware. Log in as `root` with a blank password. Check the model and version, set an administrator password and change the Wi-Fi password.
 3. Reboot the router and confirm it starts without the Assistant. Then reconnect to the internet and restore your PC's original settings.
 
 <a id="upgrade"></a>
@@ -137,7 +137,7 @@ This keeps your layout and Web U-Boot. No Assistant is needed.
 
 1. Open **System → Backup / Flash Firmware** (系统 → 备份与更新) and export your configuration.
 2. Upload the [compatible image](#files). Don't keep settings when changing distributions or build configurations. Proceed only if validation passes. Never force an upgrade.
-3. Wait for the automatic reboot, log in and check the version. If you kept settings, use the previous address. Otherwise use the new firmware's default ([192.168.6.1](http://192.168.6.1/) for this build).
+3. Wait for the automatic reboot, log in and check the version. If you kept settings, use the previous address. Otherwise use the new firmware's default ([192.168.8.1](http://192.168.8.1/) for this build).
 
 **If the status is unclear, don't power off or flash again.** Use [web recovery](#recovery) only if LuCI reports a write failure and you've confirmed writing has stopped. After reinstalling, restore your configuration from backup.
 
@@ -163,7 +163,7 @@ For a single partition, select it under **Partition Backup**, click **Download P
 
 1. Click **Flash Firmware → Choose Firmware** and select the `*-squashfs-sysupgrade.bin`. If the image doesn't specify a layout, [check compatibility](#files) first.
 2. Once the page recognizes the SBE1V1K firmware, click **Upload and Flash Firmware**. Check the filename and layout, then click **Confirm Flash**. Don't disconnect power or Ethernet, refresh the page or reboot manually.
-3. Wait for **Firmware Flash Complete** and the automatic reboot. Set IP and DNS to automatic. Log in to the new firmware ([192.168.6.1](http://192.168.6.1/) for this build), check the version and restore the PC's original settings.
+3. Wait for **Firmware Flash Complete** and the automatic reboot. Set IP and DNS to automatic. Log in to the new firmware ([192.168.8.1](http://192.168.8.1/) for this build), check the version and restore the PC's original settings.
 
 <a id="web-uboot"></a>
 

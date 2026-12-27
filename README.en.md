@@ -45,7 +45,7 @@ Update the theme, configuration app and Chinese language pack through [Aurora's 
 
 These apply after a fresh install or an upgrade without keeping settings. Set an administrator password and change the Wi-Fi password at first login.
 
-- LuCI: [192.168.6.1](http://192.168.6.1/)
+- LuCI: [192.168.8.1](http://192.168.8.1/)
 - Username: `root` (leave the password blank)
 - Wi-Fi password: `12345678`
 - Hostname: `SBE1V1K`
