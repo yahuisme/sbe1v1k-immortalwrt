@@ -34,7 +34,7 @@
    <Setter Property="Template">
     <Setter.Value>
      <ControlTemplate TargetType="Button">
-      <Border x:Name="Frame" CornerRadius="14" Background="{TemplateBinding Background}"
+      <Border x:Name="Frame" CornerRadius="24" Background="{TemplateBinding Background}"
               BorderBrush="Transparent" BorderThickness="2" Padding="{TemplateBinding Padding}">
        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
       </Border>
@@ -53,10 +53,10 @@
    </Setter>
   </Style>
   <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-   <Setter Property="Background" Value="{StaticResource Accent}"/>
+   <Setter Property="Background" Value="#0071E3"/>
    <Setter Property="Foreground" Value="White"/>
    <Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="MinHeight" Value="46"/>
+   <Setter Property="MinHeight" Value="48"/>
    <Setter Property="MinWidth" Value="216"/>
    <Setter Property="Margin" Value="0,24,0,0"/>
    <Setter Property="HorizontalAlignment" Value="Center"/>
@@ -167,7 +167,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261227-r6" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261227-r7" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -339,7 +339,7 @@
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock x:Name="FolderNote" Style="{StaticResource Note}">本地目录，勿同步或分享 · 仅限本机</TextBlock>
+     <TextBlock x:Name="FolderNote" Style="{StaticResource Note}">备份仅存本机，勿同步或分享。</TextBlock>
      <CheckBox x:Name="BackupOnly" Margin="0,16,0,0" HorizontalAlignment="Center">仅备份，不刷入固件</CheckBox>
      <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0"/>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
@@ -389,7 +389,7 @@
             StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M26,48 L42,64 71,33"/>
      </Grid>
      <TextBlock x:Name="CompleteTitle" Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive">刷机完成</TextBlock>
-     <TextBlock Style="{StaticResource Note}" FontSize="16"><Run x:Name="CompleteHint">固件写入完成，勿断电、拔线。</Run><LineBreak/><Run x:Name="RebootHint">助手无法检测重启。看到设备自动重启后再点「完成」。</Run></TextBlock>
+     <TextBlock Style="{StaticResource Note}" FontSize="16"><Run x:Name="CompleteHint">固件写入完成，勿断电、拔线。</Run><LineBreak/><Run x:Name="RebootHint">助手无法检测重启。看到自动重启后再点「完成」。</Run></TextBlock>
      <Expander x:Name="LoginDetails" IsExpanded="False" Margin="0,16,0,0" HorizontalAlignment="Center">
       <Expander.Header>
        <TextBlock x:Name="LoginTitle" Foreground="{StaticResource Muted}">首次登录</TextBlock>

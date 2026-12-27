@@ -49,8 +49,8 @@ public partial class Wizard
             "QWRT 可能擦除 CDT，导致无法启动。\n本次解锁：10 秒内短按 Reset 5 次。",
             "QWRT may erase CDT and prevent booting.\nSession unlock: press Reset 5 times within 10 seconds.");
         if (profile == "expanded") return new UiText(
-            "仅用支持大分区的固件：升级写入 p28 0:HLOS 和 p27 rootfs。",
-            "Use Expanded firmware that upgrades p28 0:HLOS and p27 rootfs.");
+            "固件升级须写入 p28 0:HLOS 和 p27 rootfs。",
+            "Upgrades must target p28 0:HLOS and p27 rootfs.");
         if (info.Layout is not (Images.Mark.Unspecified or Images.Mark.Spectrum)) return "";
         UiText target = ProfileName(profile) + (profile == "large"
             ? new UiText("（升级写入 kernel）", " (kernel)") : new UiText("（升级写入 0:HLOS）", " (0:HLOS)"));
@@ -78,12 +78,12 @@ public partial class Wizard
         if (profile == "expanded")
         {
             impact += saved.Device.ChangesGeometry(profile)
-                ? new UiText("第 25 分区改名为 stock_hlos，保留内容，不保证可恢复。",
-                    " Renames partition 25 to stock_hlos and keeps its contents. Recovery is not guaranteed.")
-                : new UiText("保留第 25 分区 stock_hlos，不保证可恢复。",
-                    " Keeps partition 25 (stock_hlos). Recovery is not guaranteed.");
-            impact += new UiText("\n内核 32 MiB · 根分区 512 MiB · 整包 ≤ 545 MiB\np29 可写 1 GiB · p42 user_data（4.70 GiB）需手动挂载",
-                "\nKernel 32 MiB · Rootfs 512 MiB · Full package ≤ 545 MiB\np29: 1 GiB overlay · Mount p42 user_data (4.70 GiB) manually.");
+                ? new UiText("第 25 分区改名为 stock_hlos，保留内容。",
+                    " Renames partition 25 to stock_hlos without erasing it.")
+                : new UiText("保留第 25 分区 stock_hlos。",
+                    " Keeps partition 25 (stock_hlos).");
+            impact += new UiText("不保证可恢复。\n上限：内核 32 MiB · 根分区 512 MiB · 整包 545 MiB\np29 可写 1 GiB · p42 user_data（4.70 GiB）需手动挂载",
+                " Recovery is not guaranteed.\nLimits: kernel 32 MiB · rootfs 512 MiB · image 545 MiB\np29: 1 GiB overlay · Mount p42 user_data (4.70 GiB) manually.");
         }
         else if (saved.Device.Profile == "expanded")
             impact += new UiText("覆盖第 25 分区 stock_hlos。", " Overwrites the contents of partition 25 (stock_hlos).");

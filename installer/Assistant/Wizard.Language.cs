@@ -48,7 +48,7 @@ public partial class Wizard
         Register(FullBackup, "All partitions (slower)");
         Register(Pick, "Choose Folder");
         Register(EmptyPath, "Backup folder");
-        Register(FolderNote, "Local folder · This device only. Never sync or share.");
+        Register(FolderNote, "Save locally. Do not sync or share.");
         Register(BackupOnly, "Backup Only");
         Register(Start, "Boot & Back Up");
         Register(ChooseImage, "Choose Other Firmware…");
@@ -64,7 +64,7 @@ public partial class Wizard
         Register(CopyDiagnostics, "Copy Diagnostic Summary");
         Register(CompleteTitle, "Complete");
         Register(CompleteHint, "Firmware written. Keep power and Ethernet connected.");
-        Register(RebootHint, "The assistant cannot detect a reboot. Click Finish only after you see the router reboot automatically.");
+        Register(RebootHint, "The assistant cannot detect reboots. Click Finish only after you see the router reboot automatically.");
         Register(LoginTitle, "First login");
         Register(RestoreTip, "After exit, manually set IP and DNS to automatic.");
         Register(LoginTip, "See the firmware release notes for the address and login details.");

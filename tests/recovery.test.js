@@ -763,6 +763,7 @@ async function checkLanguages() {
   get('lang-en').emit('click');
   assert.equal(get('file-name').textContent, name);
   assert.match(p.visible('status-message').textContent, /layout/);
+  assert.equal(get('state').getAttribute('data-tone'), 'review');
   get('upload-button').emit('click');
   assert.match(get('confirm-target').textContent, /Mainline.*0:HLOS.*cancel.*system/i);
   get('dialog-zh').emit('click');
@@ -778,7 +779,7 @@ async function checkLanguages() {
   const deadlines = [...p.deadlines], epoch = context.pollEpoch;
   get('lang-zh').emit('click');
   assert.equal(get('upload-percent').textContent, '50%');
-  assert.equal(get('state').textContent, '传输中');
+  assert.match(get('state').textContent, /传输.*校验/);
   assert.deepEqual([...p.deadlines], deadlines);
   assert.equal(context.pollEpoch, epoch);
   assert.equal(p.posts.length, 2);
@@ -821,6 +822,8 @@ async function checkQwrt() {
   assert.deepEqual(p.reads.slice(before), ['/about']);
   assert.ok(!flash.disabled && !p.posts.length);
   assert.match(p.visible('file-help').textContent, /no fwtool.*structure/i);
+  assert.equal(p.get('state').textContent, 'Check compatibility');
+  assert.notEqual(p.get('state').getAttribute('data-tone'), 'success');
   flash.emit('click');
   assert.match(p.visible('confirm-target').textContent, /QWRT.*0:HLOS.*system/);
   assert.match(p.visible('confirm-risk').textContent, /QWRT.*erase.*CDT.*boot/);
@@ -1013,7 +1016,8 @@ async function main() {
   hang.finished(1);
   hang.timers[500]();
   await flush();
-  assert.match(hang.visible('status-message').textContent, /固件写入完成/);
+  assert.equal(hang.visible('view-title').textContent, '固件写入完成');
+  assert.match(hang.visible('status-message').textContent, /勿断电.*手动重启/);
   assert.equal(hang.get('state').textContent, '等待重启');
   assert.equal(hang.posts.length, 2);
 
@@ -1059,7 +1063,16 @@ async function main() {
   // Receiving into RAM is also phase 2, but no erase plan exists yet.
   Object.assign(verify.status, {prepared: 0, phase: 2, in_progress: 1});
   await verify.timers[500](); await flush();
-  assert.match(verify.get('state').textContent, /校验/);
+  const receiving = verify.get('state').textContent;
+  assert.match(receiving, /传输.*校验/);
+  verify.posts[1].upload.emit('progress', {lengthComputable: true, loaded: 1, total: 2});
+  assert.equal(verify.get('state').textContent, receiving, 'XHR and RAM status share one phase');
+  assert.equal(verify.get('upload-percent').textContent, '50%');
+  verify.posts[1].emit('load'); await flush();
+  assert.equal(verify.get('state').textContent, receiving);
+  verify.posts[1].upload.emit('progress', {lengthComputable: true, loaded: 3, total: 4});
+  assert.equal(verify.get('upload-percent').textContent, '100%');
+  assert.equal(verify.get('progress-detail').textContent, '');
   assert.doesNotMatch(verify.get('row-write').className, /active/);
   // All bytes transferred, but readback is still in phase 2: no early success.
   Object.assign(verify.status, {prepared: 0, phase: 2, in_progress: 1, erase_total: 3, erase_done: 3, write_done: 8192, write_total: 8192});
@@ -1131,6 +1144,7 @@ async function main() {
   await p.select(candidate);
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
   assert.match(p.visible('file-help').textContent, /已识别 SBE1V1K 固件/);
+  assert.equal(p.get('state').getAttribute('data-tone'), 'success');
   assert.equal(p.get('status-message').hidden, true, 'do not repeat file checks');
   assert.match(p.visible('warning-copy').textContent, /rootfs_data.*回滚.*断电.*重启/);
   assert.match(p.visible('warning-copy').textContent, /CRC32.*不验证来源.*可信固件/);
@@ -1156,7 +1170,8 @@ async function main() {
   assert.equal(p.reads.length, before + 1, 'do not overlap pending status reads');
   await flush();
   const result = p.get('status-message').textContent;
-  assert.match(result, /写入完成.*自动重启/);
+  assert.equal(p.visible('view-title').textContent, '固件写入完成');
+  assert.match(result, /勿断电.*手动重启/);
   p.get('lang-en').emit('click');
   assert.match(p.get('view-copy').textContent, /IP.*DNS.*192\.168\.6\.1/);
   assert.equal(p.get('write-percent').textContent, '100%');
