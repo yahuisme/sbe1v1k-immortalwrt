@@ -87,8 +87,18 @@ async function storageTests() {
     const view = Function('baseclass','rpc','L','E','_',storage)(baseclass,rpc,L,E,s => s);
     const data = await view.load();
     const text = view.render(data).textContent;
-    assert.match(text, /Samsung.*ABC123.*7\.82 GB/);
+    assert.match(text, /eMMC details.*Samsung.*ABC123.*7\.82 GB/);
     assert.match(text, /A 0–10%.*B >100%.*Warning/);
+    const wear = life => {
+        const table = view.render([{}, [], {life, eol:'0x01'}]);
+        assert.equal(table.rows[table.rows.length - 1].cells[1].textContent, 'Normal');
+        return table.rows[table.rows.length - 2].cells[1].textContent;
+    };
+    assert.equal(wear('0x01 0x00'), '0–10%');
+    assert.equal(wear('0x00 0x02'), '10–20%');
+    assert.equal(wear('0x01'), '0–10%');
+    assert.equal(wear('0x0a 0x0a'), '90–100%');
+    assert.equal(wear('0x00 0xff'), 'Unknown');
     await view.load();
     assert.equal(count, 1);
     assert.match(view.render([{},[],{life:'0x00 0xff',eol:'0x00'}]).textContent, /Unknown.*Unknown/);

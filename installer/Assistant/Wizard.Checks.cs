@@ -301,7 +301,14 @@ public partial class Wizard
             if (!Write.IsEnabled || FirmwareHint.Visibility != Visibility.Visible ||
                 !FirmwareHint.Text.Contains(large ? "kernel" : "0:HLOS") || !CheckedFile.Text.Contains("手选"))
                 throw new InvalidOperationException("Missing target-specific upgrade warning");
+            string keepSummary = FlashSummary(backup!.Device, Selection, sample, profile);
+            if (!keepSummary.Contains("保留分区表和 Web U-Boot") || keepSummary.Contains("重建") || !keepSummary.Contains("来源未验证"))
+                throw new InvalidOperationException("Misleading reinstall confirmation");
             Expanded.IsChecked = true;
+            string expandedSummary = FlashSummary(backup!.Device, Selection, sample, "expanded");
+            if (!expandedSummary.Contains("更新 Web U-Boot") || expandedSummary.Contains("第 27 分区起") != (profile != "expanded") ||
+                expandedSummary.Contains("MiB") || expandedSummary.Contains("挂载"))
+                throw new InvalidOperationException("Wrong expanded confirmation");
             if (Selection != Recovery.Plan.Expanded || Impact.Text.Contains("重建") != (profile != "expanded") ||
                 Impact.Text.Contains("改名") != (profile != "expanded") || !Impact.Text.Contains("stock_hlos") ||
                 Impact.Text.Contains("覆盖第 25 分区") || !Impact.Text.Contains("40") || !Impact.Text.Contains("1 GiB") ||
@@ -374,6 +381,9 @@ public partial class Wizard
         Verified(saved with { Device = new("expanded", true, true) }, false);
         if (Selection != Recovery.Plan.Qwrt || !Impact.Text.Contains("覆盖第 25 分区") || !FirmwareHint.Text.Contains("CDT"))
             throw new InvalidOperationException("Leaving expanded for QWRT must warn about p25 and CDT");
+        string qwrtSummary = FlashSummary(backup!.Device, Selection, firmware!, "qwrt");
+        if (!qwrtSummary.Contains("CDT") || !qwrtSummary.Contains("覆盖第 25 分区"))
+            throw new InvalidOperationException("Missing QWRT confirmation warnings");
         Verified(saved, false);
         if (Selection != Recovery.Plan.Qwrt || Standard.Visibility != Visibility.Collapsed || Qwrt.Visibility != Visibility.Collapsed ||
             !Write.Content.ToString()!.Contains("QWRT") || Impact.Text.Contains("重建") || !FirmwareHint.Text.Contains("CDT"))
@@ -475,6 +485,9 @@ public partial class Wizard
         Log(new UiText("保留记录", "Keep this entry"));
         SetLanguage(true);
         LayoutPage();
+        string summary = FlashSummary(backup!.Device, Selection, selected!, "expanded");
+        if (!summary.Contains("partition 27 onward") || summary.Contains("unverified") || summary.Contains("MiB"))
+            throw new InvalidOperationException("Wrong English flash confirmation");
         if (!ReferenceEquals(firmware, selected) || Output.Text != folder || !CheckedFile.Text.Contains(imageName) ||
             !LogBox.Text.Contains("Keep this entry") || !Impact.Text.Contains("partition 27 onward") ||
             !Impact.Text.Contains("stock_hlos") || !Impact.Text.Contains("545 MiB") || !FirmwareHint.Text.Contains("p28 0:HLOS") ||

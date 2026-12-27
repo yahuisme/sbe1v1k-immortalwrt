@@ -101,6 +101,8 @@ class PublishTests(unittest.TestCase):
                     self.assertIn('`SBE1V1K-Web-U-Boot.itb`', notes)
                     self.assertIn('/sbe1v1k-first-flash.md#web-uboot)', notes)
                     self.assertIn('已安装本项目', notes)
+                    self.assertIn('大分区（expanded）', notes)
+                    self.assertNotRegex(notes, r'旧版?大分区|\blarge\b')
                     self.assertIn(f'/{EN_GUIDE}#first)', notes)
                     self.assertIn('不改变分区布局和系统', notes)
                     self.assertEqual((output / 'version.txt').read_text().strip(), 'SBE1V1K-ImmortalWrt-r51-26.01.03_08.00.00')
@@ -664,6 +666,21 @@ class PublishTests(unittest.TestCase):
         for key, value in [('STATIC_IPADDR', '172.16.252.1'), ('STATIC_NETMASK', '255.255.0.0'),
                            ('DHCP_CLIENT_IPADDR', '172.16.252.252'), ('DHCP_BROADCAST_IPADDR', '172.16.255.255')]:
             self.assertIn(['#define', 'RECOVERY_' + key, f'"{value}"'], [line.split() for line in source])
+
+    def test_public_layout_names(self):
+        for name in ('README.md', 'README.en.md', GUIDE, EN_GUIDE):
+            with self.subTest(name=name):
+                text = Path(name).read_text().lower()
+                self.assertIn('expanded', text)
+                self.assertNotRegex(text, r'旧版?大分区|\blarge\b|p27 · chainloader')
+
+    def test_flash_confirmation(self):
+        install = Path('installer/Assistant/Wizard.Install.cs').read_text()
+        prompt = install.split('async void InstallNow(')[1].split('await RunInstall(')[0]
+        self.assertIn('MessageBoxResult.No) != MessageBoxResult.Yes) return;', prompt)
+        self.assertNotIn('Impact.Text', prompt)
+        self.assertIn('imageName', prompt)
+        self.assertIn('ProfileName(profile)', prompt)
 
     def test_first_install_in_assistant(self):
         assistant = Path('installer/Assistant')

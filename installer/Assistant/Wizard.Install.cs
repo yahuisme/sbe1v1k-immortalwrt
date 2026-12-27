@@ -119,6 +119,27 @@ public partial class Wizard
         Log(text);
     }
 
+    string FlashSummary(Recovery.Device source, Recovery.Plan plan, Images.Package package, string profile)
+    {
+        string effect;
+        if (plan == Recovery.Plan.SystemOnly)
+            effect = T("保留分区表和 Web U-Boot。", "Keeps the partition table and Web U-Boot.");
+        else
+        {
+            effect = T("更新 Web U-Boot 和启动设置。", "Updates Web U-Boot and boot settings. ");
+            effect += source.ChangesGeometry(profile)
+                ? T("重建分区表，第 27 分区起的数据将丢失。", "Rebuilds the partition table. Data from partition 27 onward will be lost.")
+                : T("保留分区表。", "Keeps the partition table.");
+            if (profile != "expanded" && (source.Profile == "expanded" || source.Large || source.Factory != ""))
+                effect += T("覆盖第 25 分区。", " Overwrites partition 25.");
+        }
+        if (profile == "qwrt")
+            effect += T("\n可能擦除 CDT，导致无法启动。", "\nQWRT may erase CDT and prevent booting.");
+        if (package.Pin == null)
+            effect += T("\n来源未验证，请确认固件可信且兼容。", "\nSource unverified. Use only trusted, compatible firmware.");
+        return InstallHint.Text + T("备份不保证还原。\n", " Recovery is not guaranteed.\n") + effect;
+    }
+
     async void InstallNow(object sender, RoutedEventArgs e)
     {
         if (installing || attempted || done == null || done.Task.IsCompleted ||
@@ -127,15 +148,12 @@ public partial class Wizard
         var plan = Selection;
         string profile = Recovery.Target(plan, saved.Device);
         if (!package.Info.Accepts(profile)) return;
-        UiText warning = Compatibility(package.Info, profile);
         string action = plan == Recovery.Plan.SystemOnly ? T("仅重装系统", "Reinstall System") : T("完整安装", "Full Install");
-        if (MessageBox.Show(this,
-             $"SBE1V1K · {ProfileName(profile).Get(english)}\n{imageName}\n\n" +
-            InstallHint.Text + T("备份不保证整机还原。", " Backups cannot guarantee full recovery.") + $"\n{Impact.Text}\n\n" +
-            (package.Pin == null ? T("来源未验证，仅使用可信固件。\n", "Source unverified. Use only trusted firmware.\n") : "") +
-            (warning.Zh.Length == 0 ? "" : warning.Get(english) + "\n") +
-            T($"底层引导已更换或不明，选「否」。\n\n确认{action}？", $"Choose No for a replaced or unknown low-level bootloader.\n\nProceed with {action}?"), T("确认写入", "Confirm Flash"), MessageBoxButton.YesNo, MessageBoxImage.Warning,
-            MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        string prompt = $"SBE1V1K · {ProfileName(profile).Get(english)}\n{imageName}\n\n" +
+            FlashSummary(saved.Device, plan, package, profile) +
+            T("\n底层引导已更换或不明，请选「否」。", "\nChoose No if the low-level bootloader was replaced or is unknown.");
+        if (MessageBox.Show(this, prompt, T($"确认{action}？", $"Confirm: {action}?"),
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         await RunInstall(() => Task.Run(() => Recovery.Install(link, saved, package, plan, ReportInstall)));
     }
 
@@ -211,13 +229,13 @@ public partial class Wizard
         if (writeFailed || !writeRequestConfirmed)
         {
             string reason = writeFailed ? T("设备报告写入失败。", "Device reports a write failure. ") : T("未确认最终写入请求。", "Final write request unconfirmed. ");
-            return MessageBox.Show(this, reason + T("保留窗口、备份和运行记录。\n保持供电和连接，勿改网、重启或重复提交。\n\n仍要退出？", "Keep this window, your backup and the activity log.\nKeep power and Ethernet connected. Do not change network settings, reboot or resubmit.\n\nExit anyway?"),
+            return MessageBox.Show(this, reason + T("请保留窗口、备份和记录。\n保持供电和连接，勿改网、重启或重复提交。\n仍要退出？", "Keep this window, backup and log.\nDo not disconnect power or Ethernet, change settings, reboot or resubmit.\nExit anyway?"),
                 T("保留现场", "Keep the Session Open"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
         }
         return MessageBox.Show(this,
             (completed ? T("请确认看到设备已自动重启。", "Confirm that you saw the router reboot automatically.") :
-                T("写入结果未确认，退出不代表成功。\n设备确认最终写入请求后，亲眼看到设备自动重启了吗？", "Write result unconfirmed. Exiting does not mean success.\nDid you see the router reboot automatically after it acknowledged the final write request?")) +
-            T("\n退出后，手动将有线网卡设为自动获取 IP 和 DNS。", "\nAfter exiting, manually set Ethernet to obtain IP and DNS automatically."),
+                T("写入结果未确认，退出不代表成功。\n最终写入请求确认后，是否亲眼看到设备自动重启？", "Write unconfirmed. Exiting does not mean success.\nDid you see the router reboot automatically after it accepted the final write request?")) +
+            T("\n退出后，手动将有线网卡设为自动获取 IP 和 DNS。", "\nAfter exit, set Ethernet IP and DNS to automatic."),
             T("确认自动重启", "Confirm Automatic Reboot"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 }

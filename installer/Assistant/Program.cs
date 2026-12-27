@@ -31,7 +31,7 @@ internal static class Program
         }
         if (args.Length != 0) return 1;
         using var mutex = new Mutex(true, @"Local\SBE1V1K-Assistant", out bool first);
-        if (!first) { MessageBox.Show(Wizard.UseEnglish ? "The assistant is already running. Return to its window." : "向导已启动，请返回原窗口。"); return 1; }
+        if (!first) { MessageBox.Show(Wizard.UseEnglish ? "Return to the open Assistant window." : "请返回已打开的刷机助手。"); return 1; }
         return new Application().Run(new Wizard());
     }
 }

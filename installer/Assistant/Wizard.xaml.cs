@@ -95,7 +95,7 @@ public partial class Wizard : Window
         if (active != null || sender is not System.Windows.Documents.Hyperlink { IsEnabled: true } link ||
             e.Uri != link.NavigateUri) return;
         try { Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true }); }
-        catch (Exception) { MessageBox.Show(this, T("请恢复联网后再访问：", "Reconnect to the Internet to open: ") + e.Uri.AbsoluteUri, T("未能打开链接", "Cannot Open Link")); }
+        catch (Exception) { MessageBox.Show(this, T("联网后再打开：", "Open when online: ") + e.Uri.AbsoluteUri, T("未能打开链接", "Cannot Open Link")); }
     }
 
     Action<string> copyText = Clipboard.SetText;
@@ -163,7 +163,7 @@ public partial class Wizard : Window
         try { Clipboard.SetText(Repository.NavigateUri.AbsoluteUri); }
         catch (System.Runtime.InteropServices.ExternalException)
         {
-            MessageBox.Show(this, T("剪贴板不可用，请稍后重试。", "Clipboard unavailable. Try again later."), T("未能复制仓库链接", "Cannot Copy Repository Link"));
+            MessageBox.Show(this, T("剪贴板不可用，请稍后重试。", "Clipboard unavailable. Try again later."), T("复制失败", "Copy Failed"));
         }
     }
 
@@ -589,7 +589,7 @@ public partial class Wizard : Window
                     {
                         token.ThrowIfCancellationRequested();
                         Log(UiText.Error(ex));
-                        if (MessageBox.Show(this, UiText.Error(ex).Get(english) + T("\n请核对来源。改选其他固件？", "\nCheck the source. Choose different firmware?"), T("固件校验未通过", "Firmware Verification Failed"),
+                        if (MessageBox.Show(this, UiText.Error(ex).Get(english) + T("\n请核对来源。重新选择固件？", "\nCheck the source. Choose another file?"), T("固件校验失败", "Firmware Verification Failed"),
                             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                         { outcome = Outcome.Failed; retry = true; return; }
                         path = null;
@@ -667,7 +667,7 @@ public partial class Wizard : Window
             message = StopMessage(message);
             if (closeAfterStop)
             {
-                if (message.Zh.Length != 0) MessageBox.Show(this, message.Get(english) + T("\n未写入可手动恢复原网络设置。状态不明请保持连接，勿改网。", "\nIf nothing was written, restore your network settings manually. If unsure, stay connected and do not change them."), T("结束助手", "Exit Assistant"));
+                if (message.Zh.Length != 0) MessageBox.Show(this, message.Get(english) + T("\n确认未写入再恢复原网络设置。状态不明请保持连接，勿改网。", "\nRestore network settings only if nothing was written. If unsure, stay connected and leave settings unchanged."), T("结束助手", "Exit Assistant"));
                 Close();
             }
             else ReturnToSetup(link, message, retry, atPage);

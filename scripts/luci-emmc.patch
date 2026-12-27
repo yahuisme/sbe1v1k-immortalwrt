@@ -18,13 +18,13 @@
 +		const n = Number(value);
 +		if (n === 11)
 +			return '>100%';
-+		return Number.isInteger(n) && n >= 1 && n <= 10 ? `${(n-1)*10}–${n*10}%` : unknown;
++		return Number.isInteger(n) && n >= 1 && n <= 10 ? `${(n-1)*10}–${n*10}%` : null;
 +	};
-+	const [a, b = unknown] = (info.life || '').split(/\s+/).map(wear);
++	const [a, b] = (info.life || '').trim().split(/\s+/).map(wear);
 +	const eol = [unknown, _('Normal'), _('Warning'), _('Critical')][Number(info.eol)];
 +	const rows = [
-+		['eMMC', [model, capacity].filter(Boolean).join(' · ') || unknown],
-+		[_('Estimated wear'), a === b ? a : `A ${a} · B ${b}`],
++		[_('eMMC details'), [model, capacity].filter(Boolean).join(' · ') || unknown],
++		[_('Estimated wear'), a && b && a !== b ? `A ${a} · B ${b}` : (a || b || unknown)],
 +		[_('Pre-EOL status'), eol || unknown]
 +	];
 +	for (const [name, value] of rows)
@@ -97,16 +97,19 @@
  		}
 --- a/modules/luci-base/po/zh_Hans/base.po
 +++ b/modules/luci-base/po/zh_Hans/base.po
-@@ -3776,6 +3776,12 @@
+@@ -3776,6 +3776,15 @@
  #: modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/25_storage.js:59
  msgid "Disk space"
  msgstr "磁盘空间"
 +
++msgid "eMMC details"
++msgstr "eMMC 详情"
++
 +msgid "Estimated wear"
-+msgstr "预计寿命损耗"
++msgstr "硬盘损耗"
 +
 +msgid "Pre-EOL status"
-+msgstr "寿命预警"
++msgstr "健康预警"
  
  #: modules/luci-base/htdocs/luci-static/resources/form.js:651
  #: modules/luci-base/htdocs/luci-static/resources/form.js:3641
