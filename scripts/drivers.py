@@ -37,6 +37,18 @@ PAYLOAD = {
         '81af710039a9343454baa27c4d920d32eabc4a8eebacdc5cb3dff067157c5c9d',
     'ath12k/958-sbe1v1k-tpe-restart.patch':
         '35a350940cea0a1bf655d75d979beaea67ec487e3ef1ca59afbad5a8de8922bb',
+    'ath12k/959-sbe1v1k-qmi-mem-size.patch':
+        'f9c4dbf13b051054a943ea65db007eba8323fa9ed1d1e03a6d7df43071062b31',
+    'ath12k/960-sbe1v1k-tx-status.patch':
+        '9e79b21e2d9ed88b285cbbcd57747f1daebb95d92ce84bcb39252fa5e0e469dc',
+    'ath12k/961-sbe1v1k-vdev-count.patch':
+        'eaa618bbb27f942aea26daf1d46466b3059d0a4b76da629d564127173f945d07',
+    'ath12k/962-sbe1v1k-tx-dma.patch':
+        'd81e0485cbf56a20f4b514cdb36571619b0268d644706a99192496bff5d18c1e',
+    'ath12k/963-sbe1v1k-reoq-lut.patch':
+        'f8d8ecd51ddf47e1380ae15537e5c8510ea2928650f43a960b48607e5feb5f8e',
+    'ath12k/964-sbe1v1k-he-ba.patch':
+        '5bc1fb032dde9accbf7e9f64198c54ecf36368e019310afa7e4c3503444f6e5b',
     FAN_PATCH: '3637af7ed6050cb3cd5fd4731387e87eb19b7f05a58827b96b6a1ea77e6b3a76',
 }
 
@@ -69,7 +81,7 @@ def install(root, source):
 
     fresh = any(p.parent == wireless for p, _ in pending)
     text = makefile.read_bytes()
-    native = text if fresh else text.replace(b'PKG_RELEASE:=26\n', b'PKG_RELEASE:=24\n')
+    native = text if fresh else text.replace(b'PKG_RELEASE:=27\n', b'PKG_RELEASE:=24\n')
     if sha256(native).hexdigest() != MAC_RECIPE or (not fresh and native == text):
         raise ValueError('Review mac80211 recipe, backports version and local release')
     entries = {}
@@ -122,7 +134,7 @@ def install(root, source):
             out.write(data)
         print('Installed', path.name)
     if fresh:
-        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=26\n'))
+        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=27\n'))
 
 
 if __name__ == '__main__':

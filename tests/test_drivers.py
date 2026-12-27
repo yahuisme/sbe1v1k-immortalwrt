@@ -19,12 +19,15 @@ class Drivers(unittest.TestCase):
         from scripts.drivers import PAYLOAD as expected
         self.assertEqual({p.relative_to(PAYLOAD).as_posix() for p in PAYLOAD.rglob('*.patch')}, set(expected))
         patches = sorted((PAYLOAD / 'ath12k').glob('*.patch'))
-        self.assertEqual(len(patches), 9)
         for p, token in zip(patches, ['htc->wmi_ep_count = min_t', 'ath12k_fw_stats_init(ar);',
                                       'ahvif->link[link_id]', 'ath12k_wifi7_dp_tx_encap_eapol',
                                       'kfree(wiphy->addresses);', 'reo_cmd_quarantine',
                                       'if (new_qbuf)', 'rx_tid_active_bitmask &=',
-                                      'tpc_info->tpe_present = false;']):
+                                      'tpc_info->tpe_present = false;', 'chunk->size = 0;',
+                                      'if (status.sta)', 'if (!restart)',
+                                      'dma_unmap_single(dp->dev, skb_cb->paddr, skb->len,',
+                                      'ath12k_dp_reoq_lut_addr_reset(ath12k_ab_to_dp(ab));',
+                                      'if (arvif->is_up && info->he_support) {'], strict=True):
             added = [line for line in p.read_text().splitlines() if line.startswith('+')]
             self.assertTrue(any(token in line for line in added), p.name)
         self.assertIn('HAL_DESC_REO_NON_QOS_TID', patches[2].read_text())
@@ -90,7 +93,7 @@ ubus() { echo "$*"; }
                 path.write_bytes(b'different')
                 with self.assertRaisesRegex(ValueError, 'EDMA'):
                     install(tree, PAYLOAD)
-                self.assertFalse(list(d.glob('95*.patch')))
+                self.assertFalse(list(d.glob('9*.patch')))
                 path.unlink()
                 with self.assertRaisesRegex(ValueError, 'EDMA'):
                     install(tree, PAYLOAD)
@@ -107,7 +110,7 @@ ubus() { echo "$*"; }
             board.write_bytes(original + b'\n')
             with self.assertRaises(ValueError):
                 install(tree, PAYLOAD)
-            self.assertFalse(list(d.glob('95*.patch')))
+            self.assertFalse(list(d.glob('9*.patch')))
             board.write_bytes(original)
             recipe = tree / UCI / 'Makefile'
             original = recipe.read_bytes()
@@ -127,14 +130,14 @@ ubus() { echo "$*"; }
             mac = tree / MAC / 'Makefile'
             native = mac.read_bytes()
             self.assertIn(b'PKG_RELEASE:=24\n', native)
-            mac.write_bytes(native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=27\n'))
+            mac.write_bytes(native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=26\n'))
             with self.assertRaisesRegex(ValueError, 'mac80211 recipe'):
                 install(tree, PAYLOAD)
-            self.assertFalse(list(d.glob('95*.patch')))
+            self.assertFalse(list(d.glob('9*.patch')))
             mac.write_bytes(native)
             for _ in range(2):
                 install(tree, PAYLOAD)
-                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=26\n'))
+                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=27\n'))
             trigger = tree / 'package/network/config/wifi-scripts/files/etc/hotplug.d/ieee80211/11-ath12k-trigger'
             self.check_hotplug(trigger)
             self.assertEqual(native_state(), before)

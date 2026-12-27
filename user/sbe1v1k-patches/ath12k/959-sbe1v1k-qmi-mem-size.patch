@@ -1,0 +1,44 @@
+From 824978e229de404073e5bed742c5c5cd6f387afc Mon Sep 17 00:00:00 2001
+From: Goran Sustek <gsustek@gmail.com>
+Date: Tue, 10 Nov 2026 01:21:20 +0100
+Subject: [PATCH] wifi: ath12k: report size 0 for unsupported target memory
+ types
+
+For a target memory segment of an unsupported type,
+ath12k_qmi_alloc_target_mem_chunk() warns, clears the DMA address in
+chunk->paddr and keeps the requested size. The response then carries
+address 0 with a non-zero size for that segment.
+
+QCN9274 firmware WLAN.WBE.1.6-01243 requests such a segment at every
+boot: type 0xa (QMI_WLFW_AFC_MEM_V01), 8 KiB for an Automated Frequency
+Coordination response, which ath12k does not support:
+
+  ath12k_wifi7_pci 0000:06:00.0: memory type 10 not supported
+
+The firmware treats a non-zero size as a provided region and maps the
+given address. Nothing visible follows with this firmware: memory ready,
+firmware ready and all radios come up with or without this change. The
+response is still wrong, since it claims a region the host did not
+provide.
+
+Clear the size as well, so that an unsupported type is answered with
+address 0 and size 0, which the firmware treats as not provided. The
+warning is unchanged.
+
+Tested-on: QCN9274 hw2.0 PCI WLAN.WBE.1.6-01243-QCAHKSWPL_SILICONZ-1
+
+Signed-off-by: Goran Sustek <gsustek@gmail.com>
+Reviewed-by: Rameshkumar Sundaram <rameshkumar.sundaram@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261110002121.90167-2-gsustek@gmail.com
+Signed-off-by: Jeff Johnson <jeff.johnson@oss.qualcomm.com>
+
+--- a/drivers/net/wireless/ath/ath12k/qmi.c
++++ b/drivers/net/wireless/ath/ath12k/qmi.c
+@@ -2692,6 +2692,7 @@ static int ath12k_qmi_alloc_target_mem_chunk(struct ath12k_base *ab)
+ 				    chunk->type);
+ 			chunk->paddr = 0;
+ 			chunk->v.addr = NULL;
++			chunk->size = 0;
+ 			break;
+ 		}
+ 	}

@@ -1,0 +1,76 @@
+From 08b74cea6b1234f1bd23f02424322b2c23ea2bcf Mon Sep 17 00:00:00 2001
+From: Vitor Soares <vitor.soares@toradex.com>
+Date: Thu, 26 Nov 2026 17:53:23 +0000
+Subject: [PATCH] wifi: ath12k: report TX status for broadcast and multicast
+ frames
+
+In AP mode, once a station is associated, broadcast and multicast frames
+sent by the AP log:
+
+  ath12k_wifi7_pci 0003:01:00.0: dp_tx: failed to find the peer with peer_id 2
+
+These frames complete against the AP's own peer. That peer has no
+station, and since commit 981050b918fc ("wifi: ath12k: Fix TX status
+reporting to mac80211 when offload is enabled") a missing station is
+treated as a missing peer: the frame is dropped and an error is logged.
+Before that commit, the TX status of these frames was reported without a
+station.
+
+Report the TX status without a station when the peer has none, and add
+rate information only when a station is present. Only drop the frame
+when the peer is not found.
+
+Tested-on: WCN7850 hw2.0 PCI WLAN.HMT.1.1.c7-00108-QCAHMTSWPL_V1.0_V2.0_SILICONZ_UPSTREAM-3
+
+Fixes: 981050b918fc ("wifi: ath12k: Fix TX status reporting to mac80211 when offload is enabled")
+Cc: stable@vger.kernel.org
+Signed-off-by: Vitor Soares <vitor.soares@toradex.com>
+Reviewed-by: Rameshkumar Sundaram <rameshkumar.sundaram@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261126175323.2390231-2-ivitro@gmail.com
+Signed-off-by: Jeff Johnson <jeff.johnson@oss.qualcomm.com>
+---
+Backport to 7.2: use the existing peer->sta under RCU, without the
+newer link peer accessor. Copy the rate directly into status_rate.
+
+--- a/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c
+@@ -751,7 +751,6 @@
+ 	struct ieee80211_tx_status status = {};
+ 	struct ieee80211_rate_status status_rate = {};
+ 	struct ath12k_dp_link_peer *peer;
+-	struct rate_info rate;
+ 
+ 	if (WARN_ON_ONCE(ts->buf_rel_source != HAL_WBM_REL_SRC_MODULE_TQM)) {
+ 		/* Must not happen */
+@@ -846,7 +845,7 @@
+ 	ath12k_wifi7_dp_tx_update_txcompl(dp_pdev, ts);
+ 
+ 	peer = ath12k_dp_link_peer_find_by_peerid(dp_pdev, ts->peer_id);
+-	if (!peer || !peer->sta) {
++	if (!peer) {
+ 		ath12k_err(ab,
+ 			   "dp_tx: failed to find the peer with peer_id %d\n",
+ 			   ts->peer_id);
+@@ -855,15 +854,15 @@
+ 	}
+ 
+ 	status.sta = peer->sta;
++	if (status.sta) {
++		status_rate.rate_idx = peer->last_txrate;
++		status_rate.try_count = 1;
++		status.rates = &status_rate;
++		status.n_rates = 1;
++	}
++
+ 	status.info = info;
+ 	status.skb = msdu;
+-	rate = peer->last_txrate;
+-
+-	status_rate.rate_idx = rate;
+-	status_rate.try_count = 1;
+-
+-	status.rates = &status_rate;
+-	status.n_rates = 1;
+ 	ieee80211_tx_status_ext(ath12k_pdev_dp_to_hw(dp_pdev), &status);
+ 
+ exit:
