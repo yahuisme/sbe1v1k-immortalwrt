@@ -112,15 +112,16 @@ async function powerTests() {
         assert.match(widget.textContent, /Current power: 23 dBm/);
         return widget.querySelector('select');
     }
-    for (const list of [[255], [], [0, 20, 23], [23, 25]]) {
+    for (const list of [[0, 23, 24], [23, 25, 30], [255], [], [0, 20, 23], [23, 25]]) {
         const select = await render(list, '25');
         assert.equal(select.value, '25');
         assert.equal(select.selectedOptions[0].disabled, !list.includes(25));
-        assert.equal(select.selectedOptions[0].textContent, list.includes(25) ? '25 dBm (316 mW)' : '25 dBm');
+        assert.equal(select.selectedOptions[0].textContent, '25 dBm (316 mW)');
         assert(!select.querySelector('[value="255"]'));
         select.value = '';
         assert.equal(select.value, '');
     }
+    assert.equal((await render([], '23')).selectedOptions[0].textContent, '23 dBm (199 mW)');
     assert.equal((await render([255], null)).value, '');
     assert.equal((await render([0, 23], '0')).value, '0');
     console.log('OK: saved limit, current power, missing and invalid power lists');
