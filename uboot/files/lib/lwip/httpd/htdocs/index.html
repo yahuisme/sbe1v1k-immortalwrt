@@ -30,7 +30,6 @@
   --warn-head:#765019;
   --danger:#a63d35;
   --danger-soft:#fcecea;
-  --footer-ink:#616167;
 }
 @media(prefers-color-scheme:dark){
   :root{
@@ -55,7 +54,6 @@
     --warn-head:#dfc084;
     --danger:#e0685e;
     --danger-soft:#331d1b;
-    --footer-ink:#a8a8ae;
   }
 }
 *{box-sizing:border-box}
@@ -74,6 +72,8 @@ button{touch-action:manipulation}
   animation:page-in .28s ease both;
 }
 .sidebar{
+  display:flex;
+  flex-direction:column;
   margin:8px;
   padding:16px 10px;
   border-radius:20px;
@@ -252,7 +252,12 @@ button{touch-action:manipulation}
 .backup-help{min-height:20px;margin:8px 0 0;color:var(--muted);font-size:13px}
 .backup-help.error{color:var(--danger)}
 .backup-help.ok{color:var(--green)}
-.footer{padding:14px 3px 0;color:var(--footer-ink);font-size:12px;text-align:right;overflow-wrap:anywhere}
+#recovery-nav{margin-bottom:16px}
+.footer{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin:auto 10px 0;padding-top:8px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+.footer a{color:var(--accent);text-decoration:none}
+.footer a:hover,.footer a:focus-visible{text-decoration:underline}
+.footer[inert] a{color:inherit}
+#project-link{font-size:14px;margin-bottom:4px}
 [hidden]{display:none!important}
 @keyframes page-in{from{transform:translateY(6px)}to{transform:none}}
 @keyframes view-in{from{transform:translateX(5px)}to{transform:none}}
@@ -260,6 +265,10 @@ button{touch-action:manipulation}
 @media(max-width:780px){
   .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
   .sidebar{padding:12px 10px 10px}
+  #recovery-nav{margin-bottom:8px}
+  .footer{flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 8px;margin:0 3px}
+  .footer>*{white-space:nowrap}
+  #project-link{font-size:12px;margin:0}
   .brand{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 3px 8px}
   .nav{grid-template-columns:1fr 1.55fr 1fr;gap:4px}
   .nav-button{justify-content:center;padding:0 7px;font-size:12px;text-align:center}
@@ -282,7 +291,7 @@ button{touch-action:manipulation}
   .fact:first-child{border-top:0}
   .workspace{padding:16px}
   .main{padding-inline:0}
-  .topbar,.surface-head,.facts,.progress-section,.status-message,.footer{margin-inline:16px}
+  .topbar,.surface-head,.facts,.progress-section,.status-message{margin-inline:16px}
   #upload-view{padding-bottom:0}
   .file-picker{grid-template-columns:minmax(0,1fr)}
   #choose-button{min-height:44px;font-size:15px}
@@ -319,6 +328,11 @@ button{touch-action:manipulation}
       <button class="nav-button" type="button" data-view="backup"><svg class="nav-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15l2-10h12l2 10v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 14h16M8 17h1"/></svg><span data-en="Partition Backup">分区备份</span></button>
     </nav>
     </div>
+    <footer class="footer" id="project-info">
+      <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
+      <span id="tool-version">20261228-r4</span>
+      <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
+    </footer>
   </aside>
 
   <main class="main">
@@ -416,7 +430,6 @@ button{touch-action:manipulation}
           </div>
         </section>
       </section>
-      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261228-r3</footer>
     </div>
   </main>
 </div>
@@ -989,6 +1002,7 @@ function validateFile(){
 
 function beginWrite(){
   busy=true;
+  document.getElementById("project-info").inert=true;
   document.getElementById("upload-view").hidden=true;
   document.getElementById("firmware-actions").hidden=true;
   document.getElementById("progress-section").hidden=false;
@@ -1243,6 +1257,7 @@ async function pollPreparation(data,epoch){
   stopPolling();
   pollOutcome=-2;
   busy=false;
+  document.getElementById("project-info").inert=false;
   if(restoreNavigation())return;
   setView("firmware");
   if(canUpload())setState(["已停止","Stopped"],"idle",["未上传、未写入。请核对文件后重试。","Nothing uploaded or written. Check the file and retry."]);
@@ -1492,9 +1507,7 @@ async function refreshAbout(){
   }catch(error){}
   if(epoch!==pollEpoch)return;
   readingAbout=null;
-  if(data&&data.u_boot){
-    document.getElementById("footer-version").textContent=data.u_boot;
-  }else{
+  if(!data||!data.u_boot){
     data=null;
     if(partitionsLoaded)invalidatePartitions();
   }

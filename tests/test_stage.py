@@ -217,7 +217,19 @@ class PublishTests(unittest.TestCase):
         self.assertIn(nodes['ToolVersion'], nodes['Sidebar'].iter())
         self.assertRegex(version, r'^\d{8}-r[1-9]\d*$')
         page = Path('uboot/files/lib/lwip/httpd/htdocs/index.html').read_text()
-        self.assertIn(f'</span> · {version}</footer>', page)
+        sidebar = page.split('<aside class="sidebar">', 1)[1].split('</aside>', 1)[0]
+        self.assertIn(f'<span id="tool-version">{version}</span>', sidebar)
+        footer = ET.fromstring(sidebar[sidebar.index('<footer'):])
+        links = footer.findall('.//a')
+        self.assertEqual([link.get('href') for link in links],
+                         [nodes[key].get('NavigateUri') for key in ('Repository', 'Author')])
+        self.assertEqual([link.text for link in links], ['GitHub 仓库 ↗', 'RyanZ'])
+        self.assertIn('© 2026 RyanZ', ''.join(footer.itertext()))
+        for link in links:
+            self.assertEqual(link.get('target'), '_blank')
+            self.assertEqual(link.get('rel'), 'noopener noreferrer')
+        self.assertNotIn('footer-version', page)
+        self.assertNotIn('textContent=data.u_boot', page)
 
     def test_wizard_sidebar(self):
         _, nodes = self.wizard_nodes()

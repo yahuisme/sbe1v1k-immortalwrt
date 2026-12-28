@@ -998,6 +998,10 @@ async function main() {
   await checkLarge();
   assert.equal(html.split('<strong>172.16.252.1</strong>').length - 1, 1);
   assert.equal((html.match(/id="[^"]*-version"/g) || []).length, 1);
+  const sidebar = await page();
+  assert.match(sidebar.visible('tool-version').textContent, /^\d{8}-r\d+$/);
+  sidebar.get('lang-en').emit('click');
+  assert.equal(sidebar.visible('project-link').textContent, 'GitHub ↗');
   assert.ok(!html.includes('恢复页已加载'));
   assert.ok(!html.includes('192.168.255.'));
   assert.ok(html.includes('id="status-message" role="status"'));
@@ -1042,6 +1046,7 @@ async function main() {
     const refused = await page();
     await refused.select(image());
     flashFirmware(refused);
+    assert.equal(refused.get('project-info').inert, true);
     if (upload) {
       refused.prepared();
       refused.posts[0].emit('load');
@@ -1052,6 +1057,7 @@ async function main() {
     await flush();
     if (upload) assert.match(refused.visible('view-title').textContent, /未写入/);
     else assert.equal(refused.visible('upload-button').disabled, false);
+    assert.equal(refused.get('project-info').inert, upload, 'restore links only on return to preparation');
     refused.context.window.emit('beforeunload', {preventDefault: () => assert.fail('refusal locked refresh')});
     if (upload) refused.get('upload-button').emit('click');
     assert.equal(refused.posts.length, upload ? 2 : 1);
