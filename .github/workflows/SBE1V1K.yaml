@@ -75,21 +75,13 @@ jobs:
         wait "$checks_pid" || status=$?
         wait "$cc_pid" || status=$?
         wait "$image_pid" || status=$?
-        [ "$status" = 0 ] || exit "$status"
-        # Previous archives contain the ccache tree directly. Keep its warm objects.
-        if [ ! -d compiler/ccache ]; then
-          mv compiler old-ccache
-          mkdir compiler
-          mv old-ccache compiler/ccache
-        fi
-        mkdir -p compiler/go-build
-        for dir in compiler/ccache compiler/go-build; do test ! -L "$dir"; done
+        exit "$status"
     - name: Prepare build environment
       id: environment
       env:
         RESTORED_DL_KEY: ${{ steps.dl_restore.outputs.matched-key }}
       run: |
-        mkdir -p build-record openwrt_bin dlcache tcarchive ccarchive dlarchive
+        mkdir -p build-record openwrt_bin compiler/ccache compiler/go-build dlcache tcarchive ccarchive dlarchive
 
         # The runner owns GITHUB_OUTPUT, not the elevated cache helper.
         # shellcheck disable=SC2024
@@ -153,6 +145,7 @@ jobs:
           cp -r "$DK_PROFILE/files/" .
           git -C feeds/luci apply /cache-scripts/luci-overview.patch
           git -C feeds/luci apply /cache-scripts/luci-wireless.patch /cache-scripts/luci-emmc.patch /cache-scripts/luci-temperature.patch
+          bash /cache-scripts/firewall4.sh
           bash /cache-scripts/packages.sh "$DK_OPENWRT"
           cp .custom-revisions.tsv /build-record/custom-revisions.tsv
           python3 /cache-scripts/drivers.py "$DK_USER/sbe1v1k-patches"

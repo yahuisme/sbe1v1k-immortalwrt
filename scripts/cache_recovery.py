@@ -36,7 +36,7 @@ def extract_rolling(candidate, root):
             raise ValueError(f'{codec} decoding failed')
 
 
-def validate_compiler_cache(root):
+def prepare_compiler_cache(root):
     def check(path, expected):
         try:
             mode = path.lstat().st_mode
@@ -45,10 +45,18 @@ def validate_compiler_cache(root):
         if not expected(mode):
             raise ValueError(f'invalid compiler cache path: {path.relative_to(root)}')
 
-    for name in ('ccache', 'go-build', 'go-host'):
+    layout = {'ccache', 'go-build', 'go-host'}
+    names = {p.name for p in root.iterdir()}
+    ccache = root / 'ccache'
+    if not names & layout:
+        # Promote the previous flat ccache archive once, before Docker mounts it.
+        ccache.mkdir()
+        for name in names:
+            (root / name).rename(ccache / name)
+    elif 'ccache' not in names or names - layout:
+        raise ValueError('invalid compiler cache layout: mixed or incomplete generations')
+    for name in layout:
         check(root / name, stat.S_ISDIR)
-    # Legacy archives store the ccache tree directly at root.
-    ccache = root / 'ccache' if (root / 'ccache').is_dir() else root
     for name in (*'0123456789abcdef', 'tmp'):
         check(ccache / name, stat.S_ISDIR)
     # cmp and go_host.py would block on a FIFO before deciding hit or miss.
@@ -86,7 +94,7 @@ def restore(kind, root, archive, expected, restored, outcome):
                     raise ValueError('missing/linked cache archive')
                 extract_rolling(candidate, root)
                 if kind == 'ccache':
-                    validate_compiler_cache(root)
+                    prepare_compiler_cache(root)
             hit = True
     except (ValueError, EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error,
             subprocess.CalledProcessError) as exc:

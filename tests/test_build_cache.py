@@ -284,7 +284,8 @@ class BuildCache(unittest.TestCase):
         root = self.root / 'compiler'
         (root / 'go-build').mkdir(parents=True)
         (root / 'go-build/object').write_bytes(b'compiled')
-        (root / 'stats').write_bytes(b'stats')
+        (root / 'ccache').mkdir()
+        (root / 'ccache/stats').write_bytes(b'stats')
         for broken in (False, True):
             cache.pack(root, self.out, 'ccache', '')
             file = self.out / 'ccache.tar.zst'
@@ -298,7 +299,19 @@ class BuildCache(unittest.TestCase):
                 self.assertEqual(list(root.iterdir()), [])
             else:
                 self.assertEqual((root / 'go-build/object').read_bytes(), b'compiled')
-                self.assertEqual((root / 'stats').read_bytes(), b'stats')
+                self.assertEqual((root / 'ccache/stats').read_bytes(), b'stats')
+
+    def test_mixed_compiler_cache_is_cold(self):
+        root = self.root / 'compiler'
+        for layout in ('ccache', 'go-build'):
+            with self.subTest(layout=layout):
+                (root / layout).mkdir(parents=True)
+                (root / 'stats').touch()
+                cache.pack(root, self.out, 'ccache', '')
+                with contextlib.redirect_stdout(io.StringIO()) as result:
+                    cache_recovery.restore('ccache', root, self.out, '', 'cc-test', 'success')
+                self.assertIn('hit=false', result.getvalue())
+                self.assertFalse(list(root.iterdir()))
 
     def test_compiler_cache_paths_checked_before_hit(self):
         root = self.root / 'compiler'
@@ -316,7 +329,7 @@ class BuildCache(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()) as result:
                     cache_recovery.restore('ccache', root, self.out, '', 'cc-test', 'success')
                 self.assertIn('hit=true', result.getvalue())
-                self.assertEqual((bucket / 'object').read_bytes(), b'warm')
+                self.assertEqual((root / 'ccache/a/object').read_bytes(), b'warm')
                 cache.clear(root)
 
         for name, kind in [('a', 'file'), ('ccache/tmp', 'link'), ('go-host', 'link'),
@@ -324,6 +337,8 @@ class BuildCache(unittest.TestCase):
                            ('go-host/key', 'fifo'), ('go-host/key', 'link')]:
             with self.subTest(name=name, kind=kind):
                 cache.clear(root)
+                if name.startswith('go-'):
+                    (root / 'ccache').mkdir(parents=True)
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 if kind == 'fifo':
