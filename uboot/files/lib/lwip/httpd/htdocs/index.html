@@ -278,9 +278,9 @@ button{touch-action:manipulation}
 }
 @media(max-width:620px){
   .upload-view,.backup-view{animation:none}
-  .topbar{gap:8px;min-height:0;margin-bottom:16px}
+  .topbar{gap:8px;min-height:0;margin-bottom:8px}
   .endpoint{display:none}
-  .surface-head{gap:8px}
+  .surface-head{gap:8px;margin-bottom:8px}
   .state{min-width:0;max-width:40%;text-align:center;overflow-wrap:anywhere}
   .surface-head>div{min-width:0;overflow-wrap:anywhere}
   .surface-head h1{font-size:23px}
@@ -293,11 +293,15 @@ button{touch-action:manipulation}
   .main{padding-inline:0}
   .topbar,.surface-head,.facts,.progress-section,.status-message{margin-inline:16px}
   #upload-view{padding-bottom:0}
-  .file-picker{grid-template-columns:minmax(0,1fr)}
+  .file-picker{grid-template-columns:minmax(0,1fr) auto}
   #choose-button{min-height:44px;font-size:15px}
-  .file-size{display:none}
-  .file-name{padding:8px 12px}
-  .actions{align-items:stretch;flex-direction:column;gap:8px;margin-top:16px}
+  .file-size:empty{display:none}
+  .file-size{grid-row:1;grid-column:2;padding:0 8px}
+  .file-name{grid-column:1/-1;padding:8px 8px 0}
+  .file-name.selected{padding-block:8px 0}
+  .file-label,.topbar-label,.method{display:none}
+  .warning{margin-top:8px;padding-top:8px}
+  .actions{align-items:stretch;flex-direction:column;gap:8px;margin-top:8px}
   .primary-button{width:100%}
   .progress-section{padding:16px 0}
 }
@@ -330,7 +334,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261228-r5</span>
+      <span id="tool-version">20261228-r6</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -363,7 +367,7 @@ button{touch-action:manipulation}
 
         <div class="facts" id="facts">
           <div class="fact"><span class="fact-label" data-en="Target">目标</span><span class="fact-value" id="target-value" data-en="Pending">待核对</span></div>
-          <div class="fact"><span class="fact-label" id="method-label" data-en="Method">方式</span><span class="fact-value" id="method-value" data-en="Verify before flashing">校验后写入</span></div>
+          <div class="fact method"><span class="fact-label" id="method-label" data-en="Method">方式</span><span class="fact-value" id="method-value" data-en="Verify before flashing">校验后写入</span></div>
           <div class="fact"><span class="fact-label" id="limit-label" data-en="Size">大小</span><span class="fact-value" id="limit-value" data-en="Pending">待核对</span></div>
         </div>
 
@@ -401,7 +405,7 @@ button{touch-action:manipulation}
 
           <div class="warning">
             <strong data-en="Keep backups private">妥善保管备份</strong>
-            <p data-en="May contain keys and calibration data. Never share or use on other devices.">可能含密钥和校准数据，勿公开或跨设备使用。</p>
+            <p data-en="May contain keys and calibration data. Never share or use on other devices.">可能含密钥和校准数据，勿分享或跨设备使用。</p>
           </div>
 
           <div class="actions">
@@ -509,7 +513,7 @@ var profiles={
     copy:["保留分区布局、系统和配置。","Keeps the layout, system and settings."],
     target:["待核对","Pending"],methodLabel:["方式","Method"],method:["原位更新","In-place update"],limitLabel:["文件上限","File limit"],limit:"4 MiB",
     help:["选择发布页的 SBE1V1K-Web-U-Boot.itb。","Choose SBE1V1K-Web-U-Boot.itb from the project release."],
-    warning:["先备份。断电可能导致设备无法启动。","Back up first. Power loss may prevent booting."],
+    warning:["请先备份。断电可能导致无法启动。","Back up first. Power loss may prevent booting."],
     action:["更新 Web U-Boot","Update Web U-Boot"]
   },
   backup:{
@@ -619,6 +623,7 @@ var backupButton=document.getElementById("backup-button");
 var bootBackup=document.getElementById("backup-boot");
 var backupActive=false,backupPending=false;
 var backupHelp=document.getElementById("backup-help");
+var viewCopy=document.getElementById("view-copy");
 var state=document.getElementById("state");
 var statusMessage=document.getElementById("status-message");
 var partitions=[];
@@ -993,7 +998,7 @@ function validateFile(){
       show(fileHelp,error);
       fileHelp.classList.add("error");
     }else{
-      show(fileHelp,updateMode?["已识别引导文件 · 写入前校验","Boot file recognized. Device verification pending."]:
+      show(fileHelp,updateMode?["已识别引导 · 待设备校验","Boot file recognized · Device check pending"]:
         firmwareInfo.crc?["已识别 SBE1V1K 固件 · CRC32 通过","SBE1V1K · CRC32 verified"]:
         ["仅检查结构，无 fwtool 校验信息。","No fwtool checksum. Structure checked only."]);
       if(!review)fileHelp.classList.add("ok");
@@ -1004,6 +1009,7 @@ function validateFile(){
   uploadButton.disabled=busy||!canUpload();
   if(confirmUpdate.open&&uploadButton.disabled)confirmUpdate.close();
   if(busy||activeView==="backup")return;
+  viewCopy.hidden=!updateMode&&!uploadButton.disabled;
   if(backupActive)setState(["备份中","Backing up"],"working",["下载完成后再继续。","Wait for the download to finish."]);
   else if(locked)setState(["已锁定","Locked"],"idle");
   else if(error)setState(["未通过","Invalid"],"error");
@@ -1020,7 +1026,8 @@ function beginWrite(){
   document.getElementById("upload-view").hidden=true;
   document.getElementById("firmware-actions").hidden=true;
   document.getElementById("progress-section").hidden=false;
-  show("view-copy",["勿断电、拔线、刷新或手动重启。","Do not disconnect power or cables, refresh or reboot manually."]);
+  viewCopy.hidden=false;
+  show(viewCopy,["勿断电、拔线、刷新或手动重启。","Do not disconnect power or cables, refresh or reboot manually."]);
   document.getElementById("view-title").focus();
   chooseButton.disabled=fileInput.disabled=uploadButton.disabled=true;
   partitionSelect.disabled=backupButton.disabled=true;
@@ -1042,10 +1049,10 @@ function updateBackupSelection(){
   backupHelp.className=partitionsLoaded?"backup-help":"backup-help error";
   if(!part){
     if(!backupActive&&!partitionsLoaded)setState(["不可用","Unavailable"],"error");
-    show("target-value",["请选择分区","Select a partition"]);
+    show("target-value",partitionsLoaded?["请选择分区","Select a partition"]:"—");
     show("limit-value",partitionsLoaded?["未选择","None selected"]:["正在读取分区表","Reading partition table"]);
     if(partitionsLoaded){
-      show(backupHelp,["请选择 eMMC 启动区或 GPT 分区。","Select an eMMC boot area or GPT partition."]);
+      show(backupHelp,["可备份 eMMC 启动区或 GPT 分区。","Select an eMMC boot area or GPT partition."]);
       if(!backupActive)setState(["待操作","Idle"],"idle");
     }
     return;
@@ -1083,11 +1090,15 @@ async function loadPartitions(){
   try{
     var data=await readJSON("/partitions");
     if(!data||!Array.isArray(data.partitions))throw new Error("invalid partition response");
+    if(!data.partitions.length){
+      partitionMismatch=true; // Retry read-only backup without clearing the write lock.
+      return invalidatePartitions();
+    }
     partitions=data.partitions;
     clearOptions();
     var placeholder=document.createElement("option");
     placeholder.value="";
-    show(placeholder,partitions.length?["请选择分区","Select a partition"]:["未找到分区","No partitions found"]);
+    show(placeholder,["请选择分区","Select a partition"]);
     partitionSelect.appendChild(placeholder);
     for(var i=0;i<partitions.length;i++){
       var part=partitions[i];
@@ -1099,7 +1110,7 @@ async function loadPartitions(){
     partitionLayout=matchesRows(mainlineRows)?"mainline":matchesRows(expandedRows)?"expanded":matchesRows(largeRows)?"large":"";
     if(!partitionLayout)partitionMismatch=true;
     partitionsLoaded=true;
-    partitionSelect.disabled=busy||!partitions.length;
+    partitionSelect.disabled=busy;
     if(activeView==="backup")updateBackupSelection();
   }catch(error){
     invalidatePartitions();
@@ -1116,7 +1127,7 @@ function invalidatePartitions(){
   show(failed,["无法读取分区表","Cannot read partition table"]);
   partitionSelect.appendChild(failed);
   partitionSelect.disabled=backupButton.disabled=true;
-  show(backupHelp,["分区表读取失败，正在重试。请检查网线。","Cannot read the partition table. Check the cable. Retrying automatically."]);
+  show(backupHelp,["未读到分区，正在重试。请检查网线。","Cannot read the partition table. Check the cable. Retrying automatically."]);
   updateBackupSelection();
 }
 
@@ -1134,7 +1145,8 @@ function setView(view){
     else navButtons[i].removeAttribute("aria-current");
   }
   show("view-title",p.title);
-  show("view-copy",p.copy);
+  viewCopy.hidden=false;
+  show(viewCopy,p.copy);
   show("target-value",p.target);
   show("method-label",p.methodLabel);
   show("method-value",p.method);
@@ -1173,7 +1185,7 @@ function updateServerProgress(data){
   setProgress("erase",erase,erase===100?"complete":phase===1?"active":"");
   setProgress("write",write,phase===2?"active":"");
   if(phase===1){
-    setState(["擦除中","Erasing"],"working",["正在擦除目标分区。","Erasing target partitions."]);
+    setState(["擦除中","Erasing"],"working");
   }else{
     setState(["写入中","Writing"],"working",
       data.write_total&&data.write_done===data.write_total?
@@ -1210,7 +1222,7 @@ function afterReboot(){
 function finishWrite(){
   var title=updateMode?["Web U-Boot 更新完成","Web U-Boot Update Complete"]:["固件写入完成","Firmware Flash Complete"];
   show("view-title",title);
-  show("view-copy",combine(["设备自动重启后，","After automatic reboot, "],afterReboot()));
+  show(viewCopy,combine(["设备自动重启后，","After automatic reboot, "],afterReboot()));
   setState(["等待重启","Awaiting reboot"],"success",["勿断电或手动重启。","Do not power off or reboot manually."]);
 }
 
@@ -1222,7 +1234,7 @@ function freezeProgress(){
 function failOperation(label,message){
   freezeProgress();
   pollOutcome=-1;
-  show("view-copy",["保留本页和报错，勿断电、拔线、改网或手动重启。","Keep this page and the error message. Do not disconnect power or cables, change network settings or reboot manually."]);
+  show(viewCopy,["保留本页和报错，勿拔线、改网或手动重启。","Keep this page and error. Do not unplug Ethernet, change network settings or reboot."]);
   stopPolling();
   setState(label,"error",combine(message,["保持供电，勿刷新或重复提交。"," Keep power on. Do not refresh or resubmit."]));
 }
@@ -1301,7 +1313,7 @@ async function pollStatus(epoch){
       pollOutcome=-2;
       freezeProgress();
       show("view-title",["校验未通过，未写入","Verification Failed — Nothing Written"]);
-      show("view-copy",["请核对设备和文件后刷新。","Check the device and file before refreshing."]);
+      show(viewCopy,["请核对设备和文件后刷新。","Check the device and file before refreshing."]);
       setState(["已停止","Stopped"],"error",["设备已拒绝更新，未擦除。","Device rejected the update. Nothing erased."]);
       return;
     }
@@ -1312,6 +1324,8 @@ async function pollStatus(epoch){
       show("view-title",["设备报告写入失败","Device Reported a Write Failure"]);
       failOperation(["失败","Failed"],["设备报告写入失败。","Device reported a write failure."]);
     }else if(data.in_progress){
+      // A stale upload or earlier write sample must not rewind eMMC progress.
+      if(data.done<lastDone||(writeSeen&&data.phase===2&&!data.erase_total))return;
       if(data.done>lastDone){lastDone=data.done;waitForResult()}
       updateServerProgress(data);
     }else if(idle&&data.phase===3&&data.ok===1&&data.prepared===0&&
@@ -1420,13 +1434,13 @@ function startWrite(){
     startPolling();
     return;
   }
-  setState(["准备中","Preparing"],"working",["准备接收固件，勿断电。","Preparing to receive firmware. Keep power on."]);
+  setState(["准备中","Preparing"],"working");
   waitForResult();
   var xhr=new XMLHttpRequest();
   function receipt(accepted){
     if(epoch!==pollEpoch||pollOutcome!==0||pollTimer)return;
     if(!accepted)return reconcilePrepare();
-    setState(["等待设备","Waiting"],"working",["等待设备就绪。","Waiting for the device to be ready."]);
+    setState(["等待设备","Waiting for device"],"working");
     startPolling();
   }
   xhr.addEventListener("load",function(){receipt(!missingAck(xhr))});

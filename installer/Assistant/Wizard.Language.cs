@@ -34,13 +34,13 @@ public partial class Wizard
         Register(Brand, "Flash Assistant");
         Register(ProjectLink, "GitHub ↗");
         Register(ConnectTitle, "Connect directly to LAN1");
-        Register(DisconnectTip, "Disconnect other networks. Turn off sharing, bridging and forwarding.");
+        Register(DisconnectTip, "Disconnect other networks. Disable sharing, bridging and forwarding.");
         Register(RefreshButton, "Refresh");
         Register(IpLabel, "PC IPv4");
         Register(MaskLabel, "Subnet mask");
         Register(CopyHint, "Click to copy");
         Register(SetupHint, " · Manual IP, no gateway or DNS. Save and refresh.");
-        Register(ConfirmLabel, "Manual IP set · Connected directly to LAN1");
+        Register(ConfirmLabel, "Manual IP set · Direct LAN1 connection");
         Register(Next, "Continue");
         Register(Back, "〈 Back");
         Register(PrepTitle, "Preparation");
@@ -64,10 +64,10 @@ public partial class Wizard
         Register(CopyDiagnostics, "Copy Diagnostic Summary");
         Register(CompleteTitle, "Complete");
         Register(CompleteHint, "Firmware written. Keep power and Ethernet connected.");
-        Register(RebootHint, "The assistant cannot detect reboots. Click Finish only after you see the router reboot automatically.");
+        Register(RebootHint, "Click Finish only after you see an automatic reboot. The assistant cannot detect it.");
         Register(LoginTitle, "First login");
         Register(RestoreTip, "After exit, manually set IP and DNS to automatic.");
-        Register(LoginTip, "See the firmware release notes for the address and login details.");
+        Register(LoginTip, "See the firmware release notes for login details and address.");
         Register(PasswordTip, "Check model and version. Set admin and Wi-Fi passwords.");
         Register(FinishInstall, "Finish");
         SetLanguage(UseEnglish);

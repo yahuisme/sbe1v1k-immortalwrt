@@ -54,7 +54,7 @@ public partial class Wizard
             UiText reason = info.Kernel > limits.Kernel ? new UiText("内核超过默认上限。", "Kernel exceeds Mainline limits. ")
                 : info.Root > limits.Root ? new UiText("根文件系统超过默认上限。", "Root filesystem exceeds Mainline limits. ")
                 : info.Total > limits.Total ? new UiText("整包超过默认上限。", "Image exceeds Mainline limits. ") : new UiText("", "");
-            return reason + new UiText("请确认大分区升级写入 p28 0:HLOS 和 p27 rootfs。",
+            return reason + new UiText("确认升级目标：p28 0:HLOS、p27 rootfs。",
                 "Verify Expanded upgrades target p28 0:HLOS and p27 rootfs.");
         }
         if (info.Layout is not (Images.Mark.Unspecified or Images.Mark.Spectrum)) return "";
@@ -87,7 +87,7 @@ public partial class Wizard
                     " Renames partition 25 to stock_hlos without erasing it.")
                 : new UiText("保留第 25 分区 stock_hlos。",
                     " Keeps partition 25 (stock_hlos).");
-            impact += new UiText("不保证可恢复。\n上限：内核 32 MiB · 根分区 512 MiB · 整包 545 MiB\np29 可写 1 GiB · p42 user_data（4.70 GiB）需手动挂载",
+            impact += new UiText("不保证可恢复。\n上限：内核 32 MiB · rootfs 512 MiB · 整包 545 MiB\np29 可写 1 GiB · p42 user_data 4.70 GiB，需手动挂载",
                 " Recovery is not guaranteed.\nLimits: kernel 32 MiB · rootfs 512 MiB · image 545 MiB\np29: 1 GiB overlay · Mount p42 user_data (4.70 GiB) manually.");
         }
         else if (saved.Device.Profile == "expanded")
@@ -141,7 +141,7 @@ public partial class Wizard
         if (profile == "qwrt")
             effect += T("\n可能擦除 CDT，导致无法启动。", "\nQWRT may erase CDT and prevent booting.");
         if (package.Pin == null)
-            effect += T("\n来源未验证，请确认固件可信且兼容。", "\nSource unverified. Use only trusted, compatible firmware.");
+            effect += T("\n来源未验证，请确认可信且兼容。", "\nSource unverified. Use only trusted, compatible firmware.");
         return InstallHint.Text + T("备份不保证还原。\n", " Recovery is not guaranteed.\n") + effect;
     }
 

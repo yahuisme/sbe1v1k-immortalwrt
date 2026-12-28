@@ -247,7 +247,7 @@ public partial class Wizard : Window
         Confirmed.IsEnabled = error == null;
         ManualAddress.Visibility = error == null && !pending ? Visibility.Collapsed : Visibility.Visible;
         Caption(NetworkHint, error != null ? error :
-            pending ? new UiText("已检测到有线网卡，通电后自动检查 IP。", "Ethernet detected. IP check starts at power-on.") : new UiText("网卡配置正常", "Adapter settings verified"));
+            pending ? new UiText("已检测到有线网卡，通电后检查 IP。", "Ethernet detected. IP check starts at power-on.") : new UiText("网卡配置正常", "Adapter settings verified"));
         NetworkHint.Foreground = error != null ? Brushes.Firebrick : pending ? Brushes.DarkSlateGray : Brushes.DarkGreen;
         NetworkHint.Visibility = Visibility.Visible;
     }
@@ -298,7 +298,7 @@ public partial class Wizard : Window
         Caption(PrepTitle, BackupMode ? new UiText("备份准备", "Backup Preparation") : new UiText("安装准备", "Preparation"));
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
         Caption(BootHint, retryBackup ? new UiText("保持供电和连接。", "Keep power and Ethernet connected.")
-            : BackupMode ? new UiText("按提示通电。已在恢复页请保持供电。", "Power on when prompted. If already in recovery, keep power connected.") : new UiText("提示前保持路由器断电。", "Leave the router off until prompted."));
+            : BackupMode ? new UiText("按提示通电。已在恢复页请保持供电。", "Power on when prompted. In recovery, keep power on.") : new UiText("提示前保持路由器断电。", "Leave the router off until prompted."));
         if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
     }
 
@@ -555,7 +555,7 @@ public partial class Wizard : Window
         if (retry && valid && Connected)
         {
             ChooseDestination();
-            if (atPage && Resume.IsEnabled) message += new UiText(" 仍在恢复页且未写入，才可重新备份。", " Retry only in recovery, before any write.");
+            if (atPage && Resume.IsEnabled) message += new UiText(" 仅在恢复页且未写入时重新备份。", " Retry only in recovery, before any write.");
         }
         else
         {
@@ -616,7 +616,7 @@ public partial class Wizard : Window
                         token.ThrowIfCancellationRequested();
                         Log(UiText.Error(ex));
                         WaitForFirmware();
-                        if (MessageBox.Show(this, UiText.Error(ex).Get(english) + T("\n请核对来源。重新选择固件？", "\nCheck the source. Choose another file?"), T("固件校验失败", "Firmware Verification Failed"),
+                        if (MessageBox.Show(this, UiText.Error(ex).Get(english) + T("\n请核对来源。重选固件？", "\nCheck the source. Choose another file?"), T("固件校验失败", "Firmware Verification Failed"),
                             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                         { outcome = Outcome.Failed; retry = true; return; }
                         path = null;

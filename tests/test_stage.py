@@ -791,7 +791,9 @@ class PublishTests(unittest.TestCase):
         mobile = page.split('@media(max-width:620px)')[1].split('@media')[0]
         self.assertIn('.workspace{padding:16px}', mobile)
         self.assertIn('.upload-view,.backup-view{animation:none}', mobile)
-        self.assertIn('.file-picker{grid-template-columns:minmax(0,1fr)}', mobile)
+        self.assertIn('.file-picker{grid-template-columns:minmax(0,1fr) auto}', mobile)
+        self.assertIn('.file-size{grid-row:1;grid-column:2;', mobile)
+        self.assertIn('.file-name{grid-column:1/-1;', mobile)
         self.assertIn('#choose-button{min-height:44px;', mobile)
 
     def test_adapter_preflight(self):

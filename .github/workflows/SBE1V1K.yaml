@@ -43,9 +43,6 @@ jobs:
       with:
         persist-credentials: false
 
-    - name: Check firmware contracts
-      run: PYTHONPATH=tests python3 -m unittest test_image test_layout test_go_host test_apps test_release_inventory
-
     - name: Load cache namespaces
       run: python3 scripts/build_profile.py >> "$GITHUB_ENV"
 
@@ -63,16 +60,19 @@ jobs:
         path: dlarchive
         key: '${{ env.DL_PREFIX }}${{ github.run_id }}.${{ github.run_attempt }}'
         restore-keys: "${{ !inputs.cold_downloads && env.DL_PREFIX || '' }}"
-    - name: Build container image and extract rolling caches
+    - name: Check firmware contracts, build container and extract rolling caches
       id: dl_restore
       run: |
         # The Docker context contains neither cache. Join all workers before mounting either tree.
         docker build --platform linux/arm64 -t "$BUILDER_IMAGE" docker &
         image_pid=$!
+        PYTHONPATH=tests python3 -m unittest test_image test_layout test_go_host test_apps test_release_inventory &
+        checks_pid=$!
         python3 scripts/cache_recovery.py restore ccache compiler ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' &
         cc_pid=$!
         status=0
         python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT" || status=$?
+        wait "$checks_pid" || status=$?
         wait "$cc_pid" || status=$?
         wait "$image_pid" || status=$?
         [ "$status" = 0 ] || exit "$status"

@@ -977,6 +977,18 @@ async function main() {
   await checkPreparation();
   await checkUpdate();
   assert.ok(!/data-view="layout"|repartition|#layout|安装 Web U-Boot|backup-all|backup\/all\.tar|下载全部分区/.test(html), 'recovery only');
+  const rowsAfterRetry = [];
+  const empty = await page({}, rowsAfterRetry, '#backup');
+  assert.ok(empty.get('backup-button').disabled && empty.get('partition-select').disabled);
+  assert.match(empty.visible('backup-help').textContent, /未读到分区.*重试/);
+  assert.equal(empty.get('state').textContent, '不可用');
+  rowsAfterRetry.push(...partitions());
+  await empty.timers[1000]();
+  assert.ok(!empty.get('partition-select').disabled && empty.get('backup-button').disabled);
+  empty.context.setView('firmware');
+  await empty.select(image());
+  assert.ok(empty.get('upload-button').disabled, 'retry must not clear a mismatched partition map');
+  assert.equal(empty.posts.length, 0);
   const backing = await page();
   backing.context.setView('backup');
   const parts = backing.get('partition-select');
@@ -1171,6 +1183,13 @@ async function main() {
   missed.timers[500](); // Device reports a write before the last XHR events.
   await flush();
   assert.match(missed.visible('status-message').textContent, /写入/);
+  // A stale RAM snapshot must not replace eMMC progress.
+  const current = {...missed.status};
+  Object.assign(missed.status, {erase_total: 0, erase_done: 0, done: 0});
+  missed.timers[500](); await flush();
+  assert.equal(missed.get('state').textContent, '写入中');
+  assert.equal(missed.get('erase-percent').textContent, '100%');
+  Object.assign(missed.status, current);
   upload.upload.emit('progress', {lengthComputable: true, loaded: 2, total: 3});
   assert.equal(missed.get('state').textContent, '写入中', 'late progress must not replace device state');
   assert.equal(missed.get('upload-percent').textContent, '100%');
@@ -1216,6 +1235,7 @@ async function main() {
   await p.select(candidate);
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
   assert.match(p.visible('file-help').textContent, /已识别 SBE1V1K 固件/);
+  assert.ok(p.get('view-copy').hidden, 'hide setup guidance after choosing firmware');
   assert.equal(p.get('state').getAttribute('data-tone'), 'success');
   assert.equal(p.get('status-message').hidden, true, 'do not repeat file checks');
   assert.match(p.visible('warning-copy').textContent, /rootfs_data.*回滚.*断电.*重启/);
@@ -1288,7 +1308,7 @@ async function main() {
   flashFirmware(lost);
   assert.equal(lost.get('progress-section').hidden, false);
   assert.equal(lost.get('upload-view').hidden, true);
-  assert.match(lost.get('view-copy').textContent, /断电/);
+  assert.match(lost.visible('view-copy').textContent, /断电/);
   lost.prepared();
   lost.posts[0].emit('error');
   let guarded = false;

@@ -24,18 +24,25 @@ class BuildCache(unittest.TestCase):
         self.builder = job['env']['BUILDER_IMAGE']
         self.steps = {s['name']: s.get('run', '') for s in job['steps']}
 
-    def test_rolling_extraction_joins_both_workers_and_only_exports_download(self):
-        block = self.steps['Build container image and extract rolling caches']
+    def test_parallel_preparation_joins_all_workers_and_only_exports_download(self):
+        block = self.steps['Check firmware contracts, build container and extract rolling caches']
         self.assertIn('docker build', block)
         # Docker and both extractors must overlap. No wall-clock assumptions.
         stub = """
         docker() {
             [ "$*" = 'build --platform linux/arm64 -t sbe1v1k-builder:local docker' ] || return 99
             read -r < builder
+            read -r < contracts
             touch image
             [ "$FAIL" != image ] || return 17
         }
         python3() {
+            if [ "$1" = -m ]; then
+                [ "$*" = '-m unittest test_image test_layout test_go_host test_apps test_release_inventory' ] || return 99
+                echo ready > contracts
+                [ "$FAIL" != contracts ] || return 17
+                return 0
+            fi
             mkdir -p "$4"
             touch "$3"
             if [ "$3" = ccache ]; then read -r < sync; else echo ready > builder; echo ready > sync; fi
@@ -43,11 +50,12 @@ class BuildCache(unittest.TestCase):
             [ "$FAIL" != "$3" ] || return 17
         }
         """
-        for fail in ('', 'ccache', 'dl', 'image'):
+        for fail in ('', 'ccache', 'dl', 'image', 'contracts'):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 os.mkfifo(base / 'sync')
                 os.mkfifo(base / 'builder')
+                os.mkfifo(base / 'contracts')
                 output = base / 'output'
                 result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=base,
                                         env=dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output),
@@ -258,7 +266,6 @@ class BuildCache(unittest.TestCase):
         self.assertIn('GO_BUILD_CACHE_DIR=', compile_step)
         self.assertIn('python3 /cache-scripts/go_host.py prepare', source)
         self.assertIn('MAKEFLAGS=-j', source)
-        self.assertIn('test_layout', self.steps['Check firmware contracts'])
         self.assertIn('timings', compile_step)
 
     def test_go_cache_requires_exact_toolchain(self):
