@@ -22,6 +22,8 @@ PHY_PATCH = 'qualcommbe/0901-net-phy-qca807x-qsgmii-reset.patch'
 PAYLOAD = {
     'iwinfo/998-fix-multi-radio-scan.patch':
         '8b236a18bfed7dfff15ab38862a6f54ac842b1848718453f0012f490e60a092e',
+    'iwinfo/999-fix-txpower-list.patch':
+        'e2077ea582e31e345de2298ac9fa07230687034a53ec00297cf2b0fbd4b19e4a',
     'uci/100-check-commit-writes.patch':
         'cc0c2b3ca140726c565a4cad83e447940e52d8a083efe7303ea2a90dc6ce77de',
     'ath12k/950-sbe1v1k-wmi-phy-count.patch':

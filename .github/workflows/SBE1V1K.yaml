@@ -145,7 +145,7 @@ jobs:
           echo "CONFIG_CCACHE_DIR=\"/ghcache\"" >> .config
           cp -r "$DK_PROFILE/files/" .
           git -C feeds/luci apply /cache-scripts/luci-overview.patch
-          git -C feeds/luci apply /cache-scripts/luci-wireless.patch /cache-scripts/luci-emmc.patch /cache-scripts/luci-temperature.patch
+          git -C feeds/luci apply /cache-scripts/luci-wireless.patch /cache-scripts/luci-temperature.patch
           bash /cache-scripts/firewall4.sh
           bash /cache-scripts/packages.sh "$DK_OPENWRT"
           cp .custom-revisions.tsv /build-record/custom-revisions.tsv

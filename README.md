@@ -23,7 +23,7 @@
 - 默认布局（`mainline`）和大分区（`expanded`）共用一份固件，可写空间分别为 512 MiB 和 1 GiB。[其他固件兼容性](sbe1v1k-first-flash.md#compatibility)
 - 刷机助手和 Web U-Boot 恢复中心支持在右上角离线切换简体中文和英语。
 - 默认开启软件和硬件流量分载，效果取决于驱动和流量类型。
-- 中文 LuCI 预装 Aurora 主题。系统概览显示 eMMC 型号、容量、硬盘损耗和健康预警。
+- 中文 LuCI 预装 Aurora 主题。
 
 ## 预装应用
 

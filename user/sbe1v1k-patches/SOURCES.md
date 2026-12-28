@@ -6,6 +6,7 @@
 
 | 组件与编号 | 用途 | 来源 |
 | --- | --- | --- |
+| iwinfo `999` | 按工作频率从分段回复读取信道功率上限，查不到时不返回 255 dBm | 本项目，沿用 iwinfo 频率列表的 nl80211 查询方式 |
 | iwinfo `998` | 按无线索引匹配共享 PHY 的接口，避免同名递归；参考 [iwinfo #56](https://github.com/openwrt/iwinfo/pull/56) 在单射频 AP 写入扫描结果前过滤其他频段，临时接口启动失败也恢复原 AP | 改自 [W1700K](https://github.com/yahuisme/w1700k-immortalwrt/blob/0697c39ed4afb19ce06a20455e7e27486f253c3f/user/w1700k-patches/tree/package/network/utils/iwinfo/patches/998-fix-multi-radio-scan.patch) |
 | UCI `100` | 暂存写入不完整时报错，提交失败时保留原配置，供首启脚本重试 | [W1700K](https://github.com/yahuisme/w1700k-immortalwrt/blob/46979144fffa0dd421cc8334cc2f44dc4950a9cf/user/w1700k-patches/tree/package/system/uci/patches/100-check-commit-writes.patch) |
 | [wifi-scripts](../../scripts/ath12k-recovery.patch) | 按频段生成首次无线配置；按配置节查找 PHY，仅重启匹配且启动失败的射频 | [OpenWrt PR 27684](https://github.com/openwrt/openwrt/pull/27684)，本项目适配 |

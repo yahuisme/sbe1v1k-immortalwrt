@@ -5,10 +5,11 @@ const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 const { document } = new JSDOM().window;
 function E(tag, attrs = {}, children = []) {
-    if (typeof attrs === 'string') [children, attrs] = [attrs, {}];
+    if (typeof attrs === 'string' || Array.isArray(attrs)) [children, attrs] = [attrs, {}];
     const el = document.createElement(tag);
     for (const [name, value] of Object.entries(attrs))
-        if (typeof value === 'function') el.addEventListener(name, value);
+        if (value == null) continue;
+        else if (typeof value === 'function') el.addEventListener(name, value);
         else el.setAttribute(name, value);
     el.append(...[children].flat());
     return el;
@@ -44,12 +45,26 @@ async function editor(cfg, inventory = wlan, list = freqs) {
     await field.load('test');
     const el = field.renderWidget('test');
     const select = name => el.querySelector('.' + name);
-    return { field, values: n => Array.from(select(n).options, o => o.value),
+    return { field, select, values: n => Array.from(select(n).options, o => o.value),
         change(n, v) { select(n).value = v; select(n).dispatchEvent(new document.defaultView.Event('change')); },
         save: () => field.write('test', field.formvalue('test')) };
 }
 async function radioTests() {
     const cfg = { phy: 'wl0', radio: '0', disabled: '1', band: '6g', channel: '1', htmode: 'EHT320' };
+    // wifi-detect derives max_width from HE/VHT, even with EHT320 in modes.
+    const board = structuredClone(wlan);
+    board.wl0.info.bands['6G'] = { max_width: 160, modes: ['EHT160', 'EHT320'] };
+    const active = { ...cfg, disabled: '0', channel: '37' };
+    const channels = [...freqs, {band:6, channel:37}];
+    const wide = await editor(active, board, channels);
+    assert.equal(wide.select('htmode').value, 'EHT320');
+    assert.deepEqual(wide.field.formvalue('test'), ['EHT320','6g','37']);
+    wide.change('mode', 'ax');
+    wide.change('mode', 'be');
+    assert.equal(wide.select('htmode').value, 'EHT320');
+    board.wl0.info.bands['6G'].modes.pop();
+    const limited = await editor({...active, htmode:'EHT160'}, board, channels);
+    assert(!limited.values('htmode').includes('EHT320'));
     const six = await editor(cfg);
     assert.deepEqual(six.values('mode'), ['ax', 'be']);
     assert.deepEqual(six.values('channel'), ['auto','1']);
@@ -75,6 +90,41 @@ async function radioTests() {
     assert.deepEqual((await editor(cfg, wlan, [])).field.formvalue('test'), ['HE20','6g','1']);
     console.log('OK: shared PHY, mode, width, channel and UCI');
 }
+async function powerTests() {
+    const code = wireless.slice(wireless.indexOf('var CBIWifiTxPowerValue'), wireless.indexOf('var CBIWifiCountryValue'));
+    const form = { ListValue: { ...baseclass, prototype: {
+        load() {}, renderWidget(id, i, cfg) {
+            const select = E('select');
+            for (const [value, label] of this.choices)
+                select.add(E('option', { value, selected: value === cfg ? '' : null }, label));
+            return E('div', {}, select);
+        }
+    } } };
+    async function render(list, cfg) {
+        const env = { L, E, form, _: s => s, dom: { append: (el, n) => el.append(n) },
+            rpc: { declare: () => async () => list.map(dbm => ({dbm, mw:Math.round(10 ** (dbm/10))})) } };
+        const field = Function(...Object.keys(env), code + 'return CBIWifiTxPowerValue;')(...Object.values(env));
+        field.choices = new Map();
+        field.value = (v, label) => field.choices.set(String(v), label);
+        field.wifiNetwork = {getTXPower: () => 23, getTXPowerOffset: () => 0};
+        await field.load('radio0');
+        const widget = field.renderWidget('radio0', 0, cfg);
+        assert.match(widget.textContent, /Current power: 23 dBm/);
+        return widget.querySelector('select');
+    }
+    for (const list of [[255], [], [0, 20, 23], [23, 25]]) {
+        const select = await render(list, '25');
+        assert.equal(select.value, '25');
+        assert.equal(select.selectedOptions[0].disabled, !list.includes(25));
+        assert(!select.querySelector('[value="255"]'));
+        select.value = '';
+        assert.equal(select.value, '');
+    }
+    assert.equal((await render([255], null)).value, '');
+    assert.equal((await render([0, 23], '0')).value, '0');
+    console.log('OK: saved limit, current power, missing and invalid power lists');
+}
+powerTests().catch(e => { console.error(e); process.exitCode = 1; });
 async function temperatureTests() {
     const system = source('mod-status' + views + 'status/include/10_system.js');
     const acl = JSON.parse(source('mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json'));
@@ -88,34 +138,16 @@ async function temperatureTests() {
     console.log('OK: overview temperature row and read access');
 }
 async function storageTests() {
-    let count = 0;
+    const calls = [];
     const rpc = { declare: ({method}) => async () => {
-        if (method === 'getEmmcInfo') {
-            count++;
-            return { name:'ABC123', manfid:'0x000015', size:'15269888', life:'0x01 0x0b', eol:'0x02' };
-        }
+        calls.push(method);
         return method === 'info' ? {} : [];
     } };
     const view = Function('baseclass','rpc','L','E','_',storage)(baseclass,rpc,L,E,s => s);
-    const data = await view.load();
-    const text = view.render(data).textContent;
-    assert.match(text, /eMMC details.*Samsung.*ABC123.*7\.82 GB/);
-    assert.match(text, /A 0–10%.*B >100%.*Warning/);
-    const wear = life => {
-        const table = view.render([{}, [], {life, eol:'0x01'}]);
-        assert.equal(table.rows[table.rows.length - 1].cells[1].textContent, 'Normal');
-        return table.rows[table.rows.length - 2].cells[1].textContent;
-    };
-    assert.equal(wear('0x01 0x00'), '0–10%');
-    assert.equal(wear('0x00 0x02'), '10–20%');
-    assert.equal(wear('0x01'), '0–10%');
-    assert.equal(wear('0x0a 0x0a'), '90–100%');
-    assert.equal(wear('0x00 0xff'), 'Unknown');
-    await view.load();
-    assert.equal(count, 1);
-    assert.match(view.render([{},[],{life:'0x00 0xff',eol:'0x00'}]).textContent, /Unknown.*Unknown/);
-    assert.doesNotMatch(view.render([{},[],{}]).textContent, /0 GB|Normal|0–10%/);
-    console.log('OK: eMMC wear, warning, missing data, single read');
+    const rows = view.render(await view.load()).rows;
+    assert.deepEqual(Array.from(rows, row => row.cells[0].textContent), ['Disk space', 'Temp space']);
+    assert.deepEqual(calls.sort(), ['getMountPoints', 'info']);
+    console.log('OK: stock overview storage rows and queries');
 }
 temperatureTests().catch(e => { console.error(e); process.exitCode = 1; });
 radioTests().catch(e => { console.error(e); process.exitCode = 1; });

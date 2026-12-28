@@ -189,7 +189,7 @@
  				netdevs: {}, bridges: {}, switches: {}, hostapd: {}
  			};
  
-@@ -3599,6 +3599,26 @@
+@@ -3599,6 +3599,30 @@
  		return this.sid;
  	},
  
@@ -208,8 +208,12 @@
 +		const bands = matches.length === 1 ? Object.keys(matches[0].bands || {}) : [];
 +		const key = bands.length === 1 ? bands[0] : null;
 +		const band = key?.toLowerCase() || this.get('band');
-+		if (['2g', '5g', '6g'].includes(band))
-+			return { band, width: info?.bands?.[key]?.max_width };
++		if (['2g', '5g', '6g'].includes(band)) {
++			const caps = info?.bands?.[key];
++			// wifi-detect derives max_width from HE/VHT, not EHT.
++			const wide = band === '6g' && Array.isArray(caps?.modes) && caps.modes.includes('EHT320');
++			return { band, width: wide ? 320 : caps?.max_width };
++		}
 +		return null;
 +	},
 +
@@ -299,3 +303,33 @@
  		uci.set('wireless', section_id, 'htmode', value[0] || null);
  
  		this.useBandOption ?
+@@ -669,8 +704,9 @@
+ 
+ 			this.value('', _('driver default'));
+ 
+-			for (let p of pwrlist)
+-				this.value(p.dbm, `${p.dbm} dBm (${p.mw} mW)`);
++			for (const p of pwrlist)
++				if (Number.isInteger(p.dbm) && p.dbm >= 0 && p.dbm < 255)
++					this.value(p.dbm, `${p.dbm} dBm (${p.mw} mW)`);
+ 
+ 			return form.ListValue.prototype.load.apply(this, [section_id]);
+ 		}, this));
+@@ -679,7 +715,16 @@
+ 	renderWidget: function(section_id, option_index, cfgvalue) {
+ 		const widget = form.ListValue.prototype.renderWidget.apply(this, [section_id, option_index, cfgvalue]);
+ 
+-		widget.firstElementChild.style.width = 'auto';
++		const select = widget.firstElementChild;
++		// Retain the configured limit without offering it as a hardware capability.
++		if (cfgvalue != null && /^\d+$/.test(cfgvalue) && Number(cfgvalue) < 255 &&
++		    select.value !== String(cfgvalue)) {
++			const saved = E('option', { value: cfgvalue, disabled: 'disabled' },
++				`${_('Configuration')}: ${cfgvalue} dBm`);
++			select.add(saved);
++			saved.selected = true;
++		}
++		select.style.width = 'auto';
+ 
+ 		dom.append(widget, E('span', [
+ 			' - ', _('Current power'), ': ',

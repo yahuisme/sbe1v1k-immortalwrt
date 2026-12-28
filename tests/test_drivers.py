@@ -26,6 +26,14 @@ class Drivers(unittest.TestCase):
         self.assertIn('nl80211_get_netdev_data(e->d_name, &data)', delta)
         self.assertIn('nl80211_request(ifname, NL80211_CMD_GET_INTERFACE', delta)
 
+    def test_iwinfo_txpower(self):
+        path = PAYLOAD / 'iwinfo/999-fix-txpower-list.patch'
+        self.assertTrue(path.is_file(), 'missing split-dump txpower lookup')
+        added = '\n'.join(line[1:] for line in path.read_text().splitlines() if line.startswith('+'))
+        for token in ['NL80211_ATTR_SPLIT_WIPHY_DUMP', 'NLM_F_DUMP', 'nl80211_get_frequency(',
+                      'NL80211_FREQUENCY_ATTR_DISABLED', 'limit->mhz', 'limit.dbm < 0']:
+            self.assertIn(token, added)
+
     def test_payload(self):
         from scripts.drivers import PAYLOAD as expected
         self.assertEqual({p.relative_to(PAYLOAD).as_posix() for p in PAYLOAD.rglob('*.patch')}, set(expected))

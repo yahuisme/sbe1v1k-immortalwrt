@@ -23,7 +23,7 @@ Firmware for the Spectrum / Askey SBE1V1K, built from the [official ImmortalWrt 
 - One image supports Mainline (`mainline`, default) and Expanded (`expanded`), with 512 MiB and 1 GiB of writable space respectively. [Other firmware](sbe1v1k-first-flash.en.md#compatibility)
 - Switch between Simplified Chinese and English offline in the upper right of the Assistant or Web U-Boot Recovery Center.
 - Software and hardware flow offloading are on by default. Results depend on the driver and traffic.
-- LuCI includes Simplified Chinese and the Aurora theme. The overview shows the eMMC model, capacity, estimated wear and pre-EOL status.
+- LuCI includes Simplified Chinese and the Aurora theme.
 
 ## Included apps
 
