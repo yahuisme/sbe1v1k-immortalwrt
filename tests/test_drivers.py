@@ -1,4 +1,5 @@
 """Recipe and payload checks; set SBE_SOURCE to a pristine core for full replay."""
+import gzip
 import os
 from pathlib import Path
 import shutil
@@ -38,7 +39,8 @@ class Drivers(unittest.TestCase):
                                       'if (arvif->is_up && info->he_support) {',
                                       'alloc_pages_exact(', 'page_frag_alloc(',
                                       'rhashtable_destroy(rhash_addr_tbl);',
-                                      'return cmd == SET_KEY ? -ENOLINK : 0;'], strict=True):
+                                      'return cmd == SET_KEY ? -ENOLINK : 0;',
+                                      'ieee80211_report_low_ack(sta, 1);'], strict=True):
             added = [line for line in p.read_text().splitlines() if line.startswith('+')]
             self.assertTrue(any(token in line for line in added), p.name)
         self.assertIn('HAL_DESC_REO_NON_QOS_TID', patches[2].read_text())
@@ -65,6 +67,10 @@ class Drivers(unittest.TestCase):
         self.assertEqual(peer.count('+\tif (!dp->rhead_peer_addr)'), 3)
         self.assertIn('+\tspin_lock_init(&dp->dp_lock);', peer)
         self.assertEqual(patches[18].read_text().count('if (!arvif->ar)'), 2)
+        recovery = patches[19].read_text()
+        self.assertIn('if (ahvif && ahvif->vdev_type == WMI_VDEV_TYPE_AP &&', recovery)
+        self.assertIn('ahvif->vdev_subtype == WMI_VDEV_SUBTYPE_NONE)', recovery)
+        self.assertEqual(recovery.count('ieee80211_iterate_stations_atomic(hw,'), 1)
         phy, = (PAYLOAD / 'qualcommbe').glob('0901-*.patch')
         reset = phy.read_text()
         self.assertIn('priv->package_mode == PHY_INTERFACE_MODE_QSGMII;', reset)
@@ -181,15 +187,43 @@ ubus() { echo "$*"; }
                 install(tree, PAYLOAD)
             self.assertFalse(list(d.glob('9*.patch')))
             mac.write_bytes(native)
-            for _ in range(2):
-                install(tree, PAYLOAD)
-                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=29\n'))
             trigger = tree / 'package/network/config/wifi-scripts/files/etc/hotplug.d/ieee80211/11-ath12k-trigger'
+            generic = tree / 'target/linux/generic'
+            for installed in (False, True):
+                for group, name in [('backport', '099-extra.patch.gz'), ('pending', 'series'),
+                                    ('hack', '099-link.patch'), ('pending', '099-dir.patch')]:
+                    with self.subTest(installed=installed, group=group, entry=name):
+                        bad = generic / (group + '-6.18') / name
+                        if name.endswith('link.patch'):
+                            bad.symlink_to(first)
+                        elif name.endswith('dir.patch'):
+                            bad.mkdir()
+                        elif name == 'series':
+                            bad.write_text(next(bad.parent.glob('*.patch')).name + '\n')
+                        else:
+                            bad.write_bytes(gzip.compress(first.read_bytes()))
+                        try:
+                            prior = mac.read_bytes(), trigger.read_bytes()
+                            with self.assertRaisesRegex(ValueError, 'kernel patch order'):
+                                install(tree, PAYLOAD)
+                            self.assertEqual((mac.read_bytes(), trigger.read_bytes()), prior)
+                            self.assertEqual(series.parent.exists(), installed)
+                            self.assertEqual(bool(list(k.glob('09*.patch'))), installed)
+                            self.assertEqual(bool(list(d.glob('9*.patch'))), installed)
+                        finally:
+                            if bad.is_dir():
+                                bad.rmdir()
+                            else:
+                                bad.unlink()
+                install(tree, PAYLOAD)
+                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=30\n'))
             self.check_hotplug(trigger)
+            scan = tree / 'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/iwinfo.uc'
+            self.assertIn('iface?.multi_radio', scan.read_text())
             self.assertEqual(native_state(), before)
             for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent), ('iwinfo', iw)]:
                 for p in (PAYLOAD / group).glob('*.patch'):
                     self.assertEqual(p.read_bytes(), (target / p.name).read_bytes())
-            (d / next((PAYLOAD / 'ath12k').iterdir()).name).unlink()
+            (d / '969-sbe1v1k-ap-reconnect.patch').unlink()
             with self.assertRaises(ValueError):
                 install(tree, PAYLOAD)

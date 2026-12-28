@@ -62,6 +62,8 @@ PAYLOAD = {
         '68790f71bf91b331e0f0d613717a75ee735da6ddfae40aacb760f0ed6635564a',
     'ath12k/968-sbe1v1k-key-restart.patch':
         'dd65ffc77e14595030b38e6526914cc18168650e8d1f2d5dd9bb758650bc2827',
+    'ath12k/969-sbe1v1k-ap-reconnect.patch':
+        'c1a357f4e0bff6a7a6d3dcca0e80872631575a4106fa9b1247ebdd0f63c2e8cd',
     FAN_PATCH: '3637af7ed6050cb3cd5fd4731387e87eb19b7f05a58827b96b6a1ea77e6b3a76',
     PHY_PATCH: '6a40c2bdabad2278133745537be43bc51e463431c5b66a7a1f74ed5e9e1033b1',
 }
@@ -69,6 +71,14 @@ PAYLOAD = {
 
 def chain(entries):
     return sha256(''.join(f'{name}:{entries[name]}\n' for name in sorted(entries)).encode()).hexdigest()
+
+
+def kernel_patches(group):
+    # Native PatchDir also honors series and compressed files, unlike a *.patch glob.
+    for path in group.iterdir():
+        if path.is_symlink() or not path.is_file() or path.suffix != '.patch':
+            raise ValueError(f'Review kernel patch order: {path}')
+        yield path
 
 
 def install(root, source):
@@ -101,7 +111,7 @@ def install(root, source):
 
     fresh = any(p.parent == wireless for p, _ in pending)
     text = makefile.read_bytes()
-    native = text if fresh else text.replace(b'PKG_RELEASE:=29\n', b'PKG_RELEASE:=24\n')
+    native = text if fresh else text.replace(b'PKG_RELEASE:=30\n', b'PKG_RELEASE:=24\n')
     if sha256(native).hexdigest() != MAC_RECIPE or (not fresh and native == text):
         raise ValueError('Review mac80211 recipe, backports version and local release')
     entries = {}
@@ -116,9 +126,7 @@ def install(root, source):
 
     # Native 0371 and 0372 are part of the reviewed EDMA chain.
     entries = {}
-    for path in target.iterdir():
-        if path.is_symlink() or not path.is_file() or path.suffix != '.patch':
-            raise ValueError(f'Review kernel patch order: {path}')
+    for path in kernel_patches(target):
         data = path.read_bytes()
         if path.name.startswith(('0371-', '0372-')) or b'/ppe/edma.c' in data or b'/ppe/edma_rx.c' in data:
             entries[path.name] = sha256(data).hexdigest()
@@ -134,7 +142,7 @@ def install(root, source):
     generic = root / 'target/linux/generic'
     for group in (generic / 'backport-6.18', generic / 'pending-6.18',
                   generic / 'hack-6.18', target):
-        for path in group.glob('*.patch'):
+        for path in kernel_patches(group):
             if group == target and 'qualcommbe/' + path.name in (FAN_PATCH, PHY_PATCH):
                 continue
             data = path.read_bytes()
@@ -146,9 +154,10 @@ def install(root, source):
         raise ValueError('Review native PWM, thermal and board predecessors')
 
     # wifi-scripts installs its files directly. Check the installed side on repeats.
-    recovery = Path(__file__).with_name('ath12k-recovery.patch').resolve()
+    scripts = Path(__file__).resolve().parent
     args = [] if fresh else ['--reverse', '--check']
-    subprocess.run(['git', 'apply', *args, str(recovery)], cwd=root, check=True)
+    subprocess.run(['git', 'apply', *args, scripts / 'ath12k-recovery.patch',
+                    scripts / 'iwinfo-scan.patch'], cwd=root, check=True)
 
     paths['uci'].mkdir(exist_ok=True)
     for path, data in pending:
@@ -156,7 +165,7 @@ def install(root, source):
             out.write(data)
         print('Installed', path.name)
     if fresh:
-        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=29\n'))
+        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=30\n'))
 
 
 if __name__ == '__main__':
