@@ -330,7 +330,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261228-r4</span>
+      <span id="tool-version">20261228-r5</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -701,8 +701,11 @@ function inspectSysupgrade(buffer){
     var sum=0;
     for(var i=0;i<512;i++)sum+=i>=148&&i<156?32:bytes[i];
     var size=tarOctal(bytes,124,12);
-    if(tarField(bytes,257,5)!=="ustar"||bytes[345]||size<0||sum!==tarOctal(bytes,148,8))
-      throw new FileError("仅支持完整的 SBE1V1K sysupgrade tar 固件。","Use a complete SBE1V1K sysupgrade tar image.");
+    var tar=tarField(bytes,257,5)==="ustar";
+    if(!off&&!tar)
+      throw new FileError("不支持独立 FIT/RAW，请选 sysupgrade tar。","Use sysupgrade tar, not standalone FIT/RAW.");
+    if(!tar||bytes[345]||size<0||sum!==tarOctal(bytes,148,8))
+      throw new FileError("固件包头异常，请重新下载。","Invalid tar header. Download again.");
     off+=512;
     return {name:tarField(bytes,0,100),type:bytes[156],size:size};
   }
@@ -886,7 +889,11 @@ async function inspectSelectedFile(file){
   try{
     // Keep preflight and upload on identical bytes even if the local file disappears.
     if(updateMode&&(!/\.itb$/i.test(file.name)||file.size>4*MiB))throw new FileError("请选择不超过 4 MiB 的 .itb 文件。","Choose an .itb file up to 4 MiB.");
-    if(!updateMode&&file.size>(firmwareMax||1024*MiB))throw new FileError("固件超过当前容量上限。","Firmware exceeds the current size limit.");
+    if(!updateMode&&file.size>(firmwareMax||1024*MiB)){
+      if(activeLayout==="mainline"&&file.size>129*MiB&&file.size<=545*MiB)
+        throw new FileError("整包超过 129 MiB，请核对大分区兼容性。","Image exceeds 129 MiB. Check Expanded support.");
+      throw new FileError("固件超过当前容量上限。","Firmware exceeds the current size limit.");
+    }
     var bytes=await file.arrayBuffer();
     if(epoch!==fileInspection)return;
     firmwareInfo=updateMode?inspectUpdate(bytes):inspectSysupgrade(bytes);
@@ -920,10 +927,17 @@ function fileError(){
   if((pin&&pin!=="unknown"&&pin!==(activeLayout==="expanded"?"mainline":activeLayout))||
      (firmwareInfo.spectrum?pin==="unknown"&&activeLayout==="large":activeLayout==="qwrt"))
     return ["固件与当前布局不符。","Firmware does not match this layout."];
-  if(activeLayout==="expanded"&&(firmwareInfo.kernel>32*MiB||firmwareInfo.root>512*MiB))
-    return ["大分区要求内核 ≤ 32 MiB，根文件系统 ≤ 512 MiB。","Expanded requires kernel ≤ 32 MiB and root filesystem ≤ 512 MiB."];
-  if(activeLayout!=="large"&&activeLayout!=="expanded"&&(firmwareInfo.kernel>7*MiB||firmwareInfo.root>122*MiB))
-    return ["当前布局要求内核 ≤ 7 MiB，根文件系统 ≤ 122 MiB。","This layout requires kernel ≤ 7 MiB and root filesystem ≤ 122 MiB."];
+  var kernel=firmwareInfo.kernel,root=firmwareInfo.root;
+  if(activeLayout==="expanded"&&kernel>32*MiB)
+    return ["内核超过 32 MiB，请更换固件。","Kernel exceeds 32 MiB. Choose another image."];
+  if(activeLayout==="expanded"&&root>512*MiB)
+    return ["根文件系统超过 512 MiB，请更换固件。","Root filesystem exceeds 512 MiB. Choose another image."];
+  if(activeLayout!=="large"&&activeLayout!=="expanded"){
+    var next=activeLayout==="mainline"&&kernel<=32*MiB&&root<=512*MiB?
+      ["，请核对大分区兼容性。"," Check Expanded support."]:["，请更换固件。"," Choose another image."];
+    if(kernel>7*MiB)return combine(["内核超过 7 MiB","Kernel exceeds 7 MiB."],next);
+    if(root>122*MiB)return combine(["根文件系统超过 122 MiB","Root filesystem exceeds 122 MiB."],next);
+  }
   if(selectedFile.size>firmwareMax)return combine(["固件不能超过 ","Firmware limit: "],formatBytes(firmwareMax),["。","."]);
   return"";
 }
@@ -995,7 +1009,7 @@ function validateFile(){
   else if(error)setState(["未通过","Invalid"],"error");
   else if(selectedFileFormat==="pending")setState(["检查中","Checking"],"idle");
   else if(!uploadButton.disabled&&review)setState(["核对兼容性","Check compatibility"],"review",
-    firmwareInfo.layout==="unknown"?["固件未声明布局，请核实兼容性。","No layout specified. Check compatibility first."]:"");
+    firmwareInfo.layout==="unknown"?["未声明布局，请核对启动和升级支持。","No layout specified. Check boot and upgrade support."]:"");
   else if(!uploadButton.disabled)setState(["就绪","Ready"],"success");
   else setState(["待操作","Idle"],"idle");
 }

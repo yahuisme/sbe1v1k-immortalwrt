@@ -122,8 +122,8 @@ internal static class Images
         const string askey = "sysupgrade-askey_sbe1v1k/", spectrum = "sysupgrade-spectrum_sbe1v1k/";
         string prefix = bytes.AsSpan().StartsWith("sysupgrade-spectrum_sbe1v1k/"u8) ? spectrum : askey;
         if (prefix == askey && !bytes.AsSpan().StartsWith("sysupgrade-askey_sbe1v1k/"u8))
-            throw new UiText("请选择 SBE1V1K 的 sysupgrade tar 固件，不能使用独立 FIT 或裸镜像。",
-                "Choose an SBE1V1K sysupgrade tar archive, not a standalone FIT or raw image.").Invalid();
+            throw new UiText("不支持独立 FIT/RAW，请选 sysupgrade tar。",
+                "Use sysupgrade tar, not standalone FIT/RAW.").Invalid();
         int offset = 0;
         var members = new Dictionary<string, ReadOnlyMemory<byte>>();
         while (offset <= bytes.Length - 512 && bytes[offset] != 0)

@@ -1,4 +1,4 @@
-// node tests/recovery.test.js <recovery-html> [sysupgrade.bin] [update.itb] — execute the inline script offline.
+// node tests/recovery.test.js <recovery-html> [sysupgrade.bin] [update.itb] [third-party.bin ...] — execute the inline script offline.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -899,7 +899,52 @@ async function checkQwrt() {
   assert.equal(retry.visible('upload-button').disabled, false, 'QWRT still matches Mainline GPT on refusal');
 }
 
+async function checkCompatibility() {
+  const p = await page();
+  for (const head of [fit(), squashfs()]) {
+    await p.select(new Blob([head, Buffer.alloc(8192)]));
+    assert.match(p.visible('file-help').textContent, /FIT.*RAW.*sysupgrade tar/);
+    assert.ok(p.get('upload-button').disabled && !p.posts.length);
+  }
+  await p.select({size: 129 * MiB + 1, arrayBuffer() { assert.fail('read oversized file'); }});
+  assert.match(p.visible('file-help').textContent, /整包.*大分区/);
+  await p.select(image(board));
+  const ctx = p.context;
+  assert.equal(ctx.fileError(), '');
+  ctx.firmwareInfo.kernel = 7 * MiB + 1;
+  assert.match(ctx.fileError()[0], /内核.*7 MiB.*大分区/);
+  ctx.firmwareInfo.kernel--;
+  ctx.firmwareInfo.root = 122 * MiB + 1;
+  assert.match(ctx.fileError()[1], /root.*122 MiB.*Expanded/i);
+  ctx.firmwareInfo.root = 512 * MiB + 1;
+  assert.doesNotMatch(ctx.fileError()[0], /大分区/);
+  ctx.validateFile();
+  assert.ok(p.get('upload-button').disabled && !p.posts.length);
+
+  // Board-only archives: replay the measured kernel/root lengths offline, or supply real images.
+  const samples = [
+    ['openwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin', 6113540, 11010048],
+    ['immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin', 6237832, 13434880],
+    ['qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade-VIKINGYFY-owrt-none-26.12.28-02.27.59.bin', 6012088, 58130432]
+  ];
+  const paths = process.argv.slice(5);
+  for (const [name, kernel, root] of paths.length ? paths.map(path => [path]) : samples) {
+    const file = paths.length ? new Blob([fs.readFileSync(name)]) : image(board,
+      Buffer.concat([squashfs(root)], root), Buffer.concat([fit(kernel)], kernel));
+    for (const view of [await page(), await page(expandedInfo, expandedRows())]) {
+      await view.select(file, require('node:path').basename(name));
+      assert.equal(view.visible('upload-button').disabled, false, name);
+      assert.equal(view.get('state').getAttribute('data-tone'), 'review');
+      assert.match(view.visible('status-message').textContent, /未声明布局.*启动.*升级/);
+      assert.ok(!view.posts.length);
+      flashFirmware(view);
+      assert.equal(view.posts[0].url, `/action/prepare/firmware?format=tar&profile=${view.info.layout}&board=askey_sbe1v1k`);
+    }
+  }
+}
+
 async function main() {
+  await checkCompatibility();
   const hiddenFile = await page();
   await hiddenFile.select(image());
   assert.equal(hiddenFile.get('upload-button').disabled, false);
@@ -1259,7 +1304,7 @@ async function main() {
   for (const control of [board, board + pin]) {
     await q.select(image(control), 'personal.img');
     assert.equal(q.get('upload-button').disabled, false);
-    if (control === board) assert.match(q.visible('status-message').textContent, /未声明布局.*兼容/);
+    if (control === board) assert.match(q.visible('status-message').textContent, /未声明布局.*启动.*升级/);
   }
   for (const bad of [image(board + pin.replace('mainline', 'large')), image(board + dual + pin), image().slice(512),
     image(board + dual.trim()), image(board + dual + '\n'), image('BOARD=spectrum_sbe1v1k\n' + dual),

@@ -98,7 +98,7 @@ One image supports Mainline (`mainline`, default) and Expanded (`expanded`).
 | --- | --- | --- |
 | Keep a compatible bootloader and layout | Reinstall System | Keeps Web U-Boot and boot settings |
 | Use the default layout | Full Install · Mainline | 512 MiB for settings and packages |
-| Get more writable space | Full Install · Expanded | 1 GiB for settings and packages |
+| Use a larger third-party image that supports Expanded, or get more writable space | Full Install · Expanded | 1 GiB for settings and packages |
 
 Use **Full Install** to migrate from stock or switch layouts in either direction. It also updates Web U-Boot and boot settings.
 
@@ -203,7 +203,7 @@ Keeps the partition table, boot settings, system and configuration. **Power loss
 
 ## Other firmware and partitions
 
-Use a trusted, complete OpenWrt, ImmortalWrt or QWRT SquashFS sysupgrade image for this device. Follow its login instructions. **Confirm it boots on your layout and that upgrades target the correct partitions. Model and size alone aren't enough. If unsure, stop.**
+Use a trusted, complete OpenWrt, ImmortalWrt or QWRT SquashFS sysupgrade image for this device. Follow its login instructions. **Confirm it boots on your layout and that upgrades target the correct partitions. Passing file checks does not prove compatibility. If unsure, stop.**
 
 | Target layout | Max kernel | Max root filesystem | Max image (Assistant or web) | Kernel partition for later upgrades |
 | --- | --- | --- | --- | --- |

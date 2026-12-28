@@ -48,14 +48,19 @@ public partial class Wizard
         if (profile == "qwrt") return new UiText(
             "QWRT 可能擦除 CDT，导致无法启动。\n本次解锁：10 秒内短按 Reset 5 次。",
             "QWRT may erase CDT and prevent booting.\nSession unlock: press Reset 5 times within 10 seconds.");
-        if (profile == "expanded") return new UiText(
-            "固件升级须写入 p28 0:HLOS 和 p27 rootfs。",
-            "Upgrades must target p28 0:HLOS and p27 rootfs.");
+        if (profile == "expanded")
+        {
+            var limits = Images.Limits("mainline");
+            UiText reason = info.Kernel > limits.Kernel ? new UiText("内核超过默认上限。", "Kernel exceeds Mainline limits. ")
+                : info.Root > limits.Root ? new UiText("根文件系统超过默认上限。", "Root filesystem exceeds Mainline limits. ")
+                : info.Total > limits.Total ? new UiText("整包超过默认上限。", "Image exceeds Mainline limits. ") : new UiText("", "");
+            return reason + new UiText("请确认大分区升级写入 p28 0:HLOS 和 p27 rootfs。",
+                "Verify Expanded upgrades target p28 0:HLOS and p27 rootfs.");
+        }
         if (info.Layout is not (Images.Mark.Unspecified or Images.Mark.Spectrum)) return "";
-        UiText target = ProfileName(profile) + (profile == "large"
-            ? new UiText("（升级写入 kernel）", " (kernel)") : new UiText("（升级写入 0:HLOS）", " (0:HLOS)"));
-        return new UiText($"固件未声明布局，确认支持{target.Zh}后再写入。",
-            $"No layout specified. Confirm upgrades support {target.En} before flashing.");
+        string kernel = profile == "large" ? "kernel" : "0:HLOS";
+        return new UiText($"未声明布局，请确认可启动且升级写入 {kernel}。",
+            $"No layout specified. Verify boot support and upgrades to {kernel}.");
     }
 
     void UpdateImpact()

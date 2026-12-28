@@ -392,7 +392,7 @@ public partial class Wizard
         if (Selection != Recovery.Plan.Expanded || KeepBoot.Visibility != Visibility.Collapsed || Standard.Visibility != Visibility.Collapsed ||
             Expanded.Visibility != Visibility.Collapsed || Qwrt.Visibility != Visibility.Collapsed || !Write.IsEnabled ||
             !Write.Content.ToString()!.Contains("expanded") || !Impact.Text.Contains("改名") || !Impact.Text.Contains("不保证") ||
-            !FirmwareHint.Text.Contains("p28 0:HLOS"))
+            !FirmwareHint.Text.Contains("内核") || !FirmwareHint.Text.Contains("p28 0:HLOS"))
             throw new InvalidOperationException("Oversized mainline pin must offer only expanded and warn about p25");
         Verified(saved with { Device = new("expanded", true, true) }, false);
         if (Selection != Recovery.Plan.SystemOnly || !Write.IsEnabled || Impact.Text.Contains("改名") || Impact.Text.Contains("重建"))

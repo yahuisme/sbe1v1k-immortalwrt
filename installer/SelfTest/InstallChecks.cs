@@ -120,7 +120,8 @@ internal static class InstallChecks
             catch (InvalidDataException ex)
             {
                 var hint = UiText.Error(ex);
-                check(hint.Zh.Contains("sysupgrade tar") && hint.En.Contains("sysupgrade tar"),
+                check(hint.Zh.Contains("FIT/RAW") && hint.En.Contains("FIT/RAW") &&
+                    hint.Zh.Contains("sysupgrade tar") && hint.En.Contains("sysupgrade tar"),
                     fit ? "standalone FIT" : "raw SquashFS");
             }
         }
