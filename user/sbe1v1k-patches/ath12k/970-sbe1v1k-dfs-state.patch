@@ -1,0 +1,90 @@
+Subject: [PATCH] wifi: cfg80211: retain DFS state on identical multi-radio updates
+
+ath12k can resubmit a shared wiphy's rules on interface addition.
+Do not restart DFS timers or discard completed CAC and radar non-occupancy
+state on an identical self-managed update. Compare under the wiphy lock
+before releasing the old domain. Still apply channel limits and notify the
+driver; changed rules and initial setup follow the original path.
+
+--- a/net/wireless/reg.c
++++ b/net/wireless/reg.c
+@@ -2537,7 +2537,7 @@
+ static void handle_channel_custom(struct wiphy *wiphy,
+ 				  struct ieee80211_channel *chan,
+ 				  const struct ieee80211_regdomain *regd,
+-				  u32 min_bw)
++				  u32 min_bw, bool keep_dfs)
+ {
+ 	u32 bw_flags = 0;
+ 	const struct ieee80211_reg_rule *reg_rule = NULL;
+@@ -2566,8 +2566,10 @@
+ 	power_rule = &reg_rule->power_rule;
+ 	bw_flags = reg_rule_to_chan_bw_flags(regd, reg_rule, chan);
+ 
+-	chan->dfs_state_entered = jiffies;
+-	chan->dfs_state = NL80211_DFS_USABLE;
++	if (!keep_dfs) {
++		chan->dfs_state_entered = jiffies;
++		chan->dfs_state = NL80211_DFS_USABLE;
++	}
+ 
+ 	chan->beacon_found = false;
+ 
+@@ -2596,7 +2598,8 @@
+ 
+ static void handle_band_custom(struct wiphy *wiphy,
+ 			       struct ieee80211_supported_band *sband,
+-			       const struct ieee80211_regdomain *regd)
++			       const struct ieee80211_regdomain *regd,
++			       bool keep_dfs)
+ {
+ 	unsigned int i;
+ 
+@@ -2610,7 +2613,7 @@
+ 	 */
+ 	for (i = 0; i < sband->n_channels; i++)
+ 		handle_channel_custom(wiphy, &sband->channels[i], regd,
+-				      MHZ_TO_KHZ(20));
++				      MHZ_TO_KHZ(20), keep_dfs);
+ }
+ 
+ /* Used by drivers prior to wiphy registration */
+@@ -2628,7 +2631,7 @@
+ 	for (band = 0; band < NUM_NL80211_BANDS; band++) {
+ 		if (!wiphy->bands[band])
+ 			continue;
+-		handle_band_custom(wiphy, wiphy->bands[band], regd);
++		handle_band_custom(wiphy, wiphy->bands[band], regd, false);
+ 		bands_set++;
+ 	}
+ 
+@@ -3158,6 +3161,7 @@
+ 	const struct ieee80211_regdomain *regd;
+ 	enum nl80211_band band;
+ 	struct regulatory_request request = {};
++	bool keep_dfs;
+ 
+ 	ASSERT_RTNL();
+ 	lockdep_assert_wiphy(wiphy);
+@@ -3171,12 +3175,20 @@
+ 		return;
+ 
+ 	tmp = get_wiphy_regdom(wiphy);
++	/* Adding another interface can resubmit the same rules for all radios. */
++	keep_dfs = wiphy->n_radio > 1 && tmp &&
++		   alpha2_equal(tmp->alpha2, regd->alpha2) &&
++		   tmp->dfs_region == regd->dfs_region &&
++		   tmp->n_reg_rules == regd->n_reg_rules &&
++		   !memcmp(tmp->reg_rules, regd->reg_rules,
++			   regd->n_reg_rules * sizeof(*regd->reg_rules));
++
+ 	rcu_assign_pointer(wiphy->regd, regd);
+ 	rcu_free_regdom(tmp);
+ 
+ 	for (band = 0; band < NUM_NL80211_BANDS; band++)
+-		handle_band_custom(wiphy, wiphy->bands[band], regd);
++		handle_band_custom(wiphy, wiphy->bands[band], regd, keep_dfs);
+ 
+ 	reg_process_ht_flags(wiphy);
+ 
+ 	request.wiphy_idx = get_wiphy_idx(wiphy);

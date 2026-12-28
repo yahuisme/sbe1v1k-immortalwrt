@@ -66,7 +66,8 @@ class Drivers(unittest.TestCase):
                                       'alloc_pages_exact(', 'page_frag_alloc(',
                                       'rhashtable_destroy(rhash_addr_tbl);',
                                       'return cmd == SET_KEY ? -ENOLINK : 0;',
-                                      'ieee80211_report_low_ack(sta, 1);'], strict=True):
+                                      'ieee80211_report_low_ack(sta, 1);',
+                                      'if (!keep_dfs) {'], strict=True):
             added = [line for line in p.read_text().splitlines() if line.startswith('+')]
             self.assertTrue(any(token in line for line in added), p.name)
         self.assertIn('HAL_DESC_REO_NON_QOS_TID', patches[2].read_text())
@@ -97,6 +98,14 @@ class Drivers(unittest.TestCase):
         self.assertIn('if (ahvif && ahvif->vdev_type == WMI_VDEV_TYPE_AP &&', recovery)
         self.assertIn('ahvif->vdev_subtype == WMI_VDEV_SUBTYPE_NONE)', recovery)
         self.assertEqual(recovery.count('ieee80211_iterate_stations_atomic(hw,'), 1)
+        dfs = patches[20].read_text()
+        for condition in ('wiphy->n_radio > 1 && tmp', 'alpha2_equal(tmp->alpha2, regd->alpha2)',
+                          'tmp->dfs_region == regd->dfs_region', 'tmp->n_reg_rules == regd->n_reg_rules',
+                          '!memcmp(tmp->reg_rules, regd->reg_rules,',
+                          'regd->n_reg_rules * sizeof(*regd->reg_rules)',
+                          'handle_band_custom(wiphy, wiphy->bands[band], regd, false)',
+                          'handle_band_custom(wiphy, wiphy->bands[band], regd, keep_dfs)'):
+            self.assertIn(condition, dfs)
         phy, = (PAYLOAD / 'qualcommbe').glob('0901-*.patch')
         reset = phy.read_text()
         self.assertIn('priv->package_mode == PHY_INTERFACE_MODE_QSGMII;', reset)
@@ -242,7 +251,7 @@ ubus() { echo "$*"; }
                             else:
                                 bad.unlink()
                 install(tree, PAYLOAD)
-                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=30\n'))
+                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=31\n'))
             self.check_hotplug(trigger)
             scan = tree / 'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/iwinfo.uc'
             self.assertIn('iface?.multi_radio', scan.read_text())
@@ -250,6 +259,6 @@ ubus() { echo "$*"; }
             for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent), ('iwinfo', iw)]:
                 for p in (PAYLOAD / group).glob('*.patch'):
                     self.assertEqual(p.read_bytes(), (target / p.name).read_bytes())
-            (d / '969-sbe1v1k-ap-reconnect.patch').unlink()
+            (d / '970-sbe1v1k-dfs-state.patch').unlink()
             with self.assertRaises(ValueError):
                 install(tree, PAYLOAD)
