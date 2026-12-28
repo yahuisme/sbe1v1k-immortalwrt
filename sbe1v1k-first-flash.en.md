@@ -10,11 +10,11 @@ Confirm the model is Spectrum / Askey SBE1V1K. Download the files from [one rele
 
 | Starting point | Task | Required files |
 | --- | --- | --- |
-| Original low-level bootloader intact | [Install, reinstall or change layout](#first) | `*-squashfs-sysupgrade.bin`<br>`SBE1V1K-Assistant-win-x64.zip` |
+| Original low-level bootloader intact | [Install, reinstall or change layout](#first) | `*-squashfs-sysupgrade.bin`<br>`SBE1V1K-Flash-Assistant-win-x64.zip` |
 | Running this firmware with access to LuCI | [Upgrade](#upgrade) | `*-squashfs-sysupgrade.bin` |
-| System won't boot, this project's Web U-Boot installed | [Web recovery](#recovery) | `*-squashfs-sysupgrade.bin` |
-| Recovery Center offers a bootloader update | [Update Web U-Boot](#web-uboot) | `SBE1V1K-Web-U-Boot.itb` |
-| Save partitions without flashing | [Backup only](#backup) | `SBE1V1K-Assistant-win-x64.zip` |
+| System won't boot, this project's Web U-Boot Recovery Center installed | [Restore the system](#recovery) | `*-squashfs-sysupgrade.bin` |
+| Web U-Boot Recovery Center offers a bootloader update | [Update Web U-Boot Recovery Center](#web-uboot) | `SBE1V1K-Web-U-Boot.itb` |
+| Save partitions without flashing | [Backup only](#backup) | `SBE1V1K-Flash-Assistant-win-x64.zip` |
 
 [Other firmware](#compatibility) · [Troubleshooting](#help)
 
@@ -38,7 +38,7 @@ You need the original low-level bootloader, not the stock OS. The Assistant can'
 
 <a id="network"></a>
 
-4. Run `SBE1V1K 刷机助手.exe` and select the LAN1 adapter.
+4. Run `SBE1V1K-Flash-Assistant.exe` and select the LAN1 adapter.
 5. Note the original IP and DNS settings. Enter these values manually. Click each number in the Assistant to copy it.
 
 | PC IPv4 | Subnet mask | Default gateway and DNS |
@@ -65,11 +65,11 @@ For installation, click **Boot & Back Up** and select `*-squashfs-sysupgrade.bin
 <details>
 <summary>Backup only, without flashing</summary>
 
-You need only the [Assistant ZIP](#files) and a Windows x64 PC. If already in recovery, confirm no write has started. **Keep power and LAN1 connected. Don't press Reset.**
+You need only the [Assistant ZIP](#files) and a Windows x64 PC. If Web U-Boot Recovery Center is already running, confirm no write has started. **Keep power and LAN1 connected. Don't press Reset.**
 
-1. Extract the ZIP. Skip the `.bin`. For a cold start, [connect the device](#connect). If already in recovery, disable other networks and start at [Run the Assistant](#network).
+1. Extract the ZIP. Skip the `.bin`. For a cold start, [connect the device](#connect). If Web U-Boot Recovery Center is already running, disable other networks and start at [Run the Assistant](#network).
 2. Check **Backup Only**. In **Backup Preparation**, select the [backup scope and folder](#scope). Don't select firmware.
-3. With the router off, click **Boot & Back Up** and follow the [Reset prompts](#hold). If already in recovery, click **Back Up Only (Already in Recovery)** instead.
+3. With the router off, click **Boot & Back Up** and follow the [Reset prompts](#hold). If Web U-Boot Recovery Center is already running, click **Back Up Only (Already in Recovery)** instead.
 4. At **Backup Complete**, click **Open Backup Folder** to check the files. Click **Finish** and restore the adapter settings manually. Stop here.
 
 </details>
@@ -90,23 +90,23 @@ Hold Reset once. Follow the screen, not a timer.
 
 ### 04 Flash Firmware
 
-At **Backup Complete**, check the filename and current layout. If the Assistant allows only backups or the layout is wrong or unknown, **stop**. Check **Activity Log**. Don't try to flash through the web interface.
+At **Backup Complete**, check the filename and current layout. If the Assistant allows only backups or the layout is wrong or unknown, **stop**. Check **Activity Log**. Don't try to flash through Web U-Boot Recovery Center.
 
 One image supports Mainline (`mainline`, default) and Expanded (`expanded`).
 
 | Goal | Select | Effect |
 | --- | --- | --- |
-| Keep a compatible bootloader and layout | Reinstall System | Keeps Web U-Boot and boot settings |
+| Keep a compatible bootloader and layout | Reinstall System | Keeps Web U-Boot Recovery Center and boot settings |
 | Use the default layout | Full Install · Mainline | 512 MiB for settings and packages |
 | Use a larger third-party image that supports Expanded, or get more writable space | Full Install · Expanded | 1 GiB for settings and packages |
 
-Use **Full Install** to migrate from stock or switch layouts in either direction. It also updates Web U-Boot and boot settings.
+Use **Full Install** to migrate from stock or switch layouts in either direction. It also updates Web U-Boot Recovery Center and boot settings.
 
 If asked to [rebuild the partition table](#partitions), **all data from partition 27 onward will be lost**, even on Mainline. Back up user data separately first.
 
 QWRT only: some images can erase CDT and prevent booting. [Check the risks before unlocking](#qwrt).
 
-Check the write scope, click **Reinstall System** or **Full Install** and confirm. Don't open the recovery page, exit the Assistant, disconnect power or Ethernet, or reboot. For [write errors](#write-error), don't resubmit.
+Check the write scope, click **Reinstall System** or **Full Install** and confirm. Don't open Web U-Boot Recovery Center, exit the Assistant, disconnect power or Ethernet, or reboot. For [write errors](#write-error), don't resubmit.
 
 ### 05 Complete
 
@@ -124,23 +124,23 @@ At **Firmware written**, keep power and Ethernet connected. The Assistant can't 
 
 ## Upgrade with LuCI
 
-If you can log in to this firmware, [download just the `.bin`](#files). Upgrades keep the layout and Web U-Boot.
+If you can log in to this firmware, [download just the `.bin`](#files). Upgrades keep the layout and Web U-Boot Recovery Center.
 
 1. Open **System → Backup / Flash Firmware** (系统 → 备份与更新) and export your configuration.
 2. Upload `*-squashfs-sysupgrade.bin`. Don't keep settings when changing distributions or build configurations. **Proceed only if validation passes. Never force an upgrade.**
 3. Wait for the automatic reboot. Log in and check the version. If you kept settings, use the previous address. Otherwise use the new firmware's default ([192.168.8.1](http://192.168.8.1/) for this build).
 
-Use [web recovery](#recovery) only after a reported failure and a confirmed stop. If unsure, don't power off or flash again.
+Use [Web U-Boot Recovery Center](#recovery) only after a reported failure and a confirmed stop. If unsure, don't power off or flash again.
 
 <a id="recovery"></a>
 
-## Web recovery with Web U-Boot
+## Web U-Boot Recovery Center
 
 <a id="open-recovery"></a>
 
-### Open Recovery Center
+### Open Web U-Boot Recovery Center
 
-Requires this project's installed Web U-Boot. [Download the files](#files) first. Confirm no write is pending or unresolved. **Don't run the Assistant.**
+This project's Web U-Boot Recovery Center must already be installed. [Download the files](#files) first. Confirm no write is pending or unresolved. **Don't run the Assistant.**
 
 1. Disconnect other networks and connect the PC directly to **LAN1 (2.5G)**. Note your settings and set Ethernet to obtain an IP automatically.
 2. **Power on without pressing Reset.** Hold Reset during the 5 seconds of rapid green blinking. Release when the LED pulses in multiple colors.
@@ -156,7 +156,7 @@ No IP? Set the PC to `172.16.252.252`, mask `255.255.0.0`. Leave gateway and DNS
 
 ### Recover the system
 
-**Erases the system and settings. Keeps the layout and Web U-Boot.** For a bootloader update only, skip to [Update Web U-Boot](#web-uboot).
+**Erases the system and settings. Keeps the layout and Web U-Boot Recovery Center.** For a bootloader update only, skip to [Update Web U-Boot Recovery Center](#web-uboot).
 
 1. Click **Flash Firmware → Choose Firmware**. Select `*-squashfs-sysupgrade.bin`. For other firmware, [check compatibility](#compatibility) first.
 2. Once the page recognizes the image, click **Upload and Flash Firmware**. Check the filename and layout, then click **Confirm Flash**. Don't disconnect power or Ethernet, refresh or reboot manually.
@@ -164,17 +164,17 @@ No IP? Set the PC to `172.16.252.252`, mask `255.255.0.0`. Leave gateway and DNS
 
 <a id="web-uboot"></a>
 
-### Update Web U-Boot
+### Update Web U-Boot Recovery Center
 
 Keeps the partition table, boot settings, system and configuration. **Power loss can prevent booting. There is no automatic rollback.**
 
 1. Download `SBE1V1K-Web-U-Boot.itb` from the [release page](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest). If the page requires SHA-256, save the matching `.itb` line from `SHA256SUMS` before going offline.
-2. [Open Recovery Center](#open-recovery) using the installed Web U-Boot, not the Assistant. Stop if updates are locked.
+2. [Open the installed Web U-Boot Recovery Center](#open-recovery). Do not boot through the Assistant. Stop if updates are locked.
 3. Check the target under **Update Web U-Boot**. Mainline, Expanded and QWRT use `P40 · rsvd_2` (32 MiB). Stop for any other layout or if the target differs.
 4. Click **Back Up Bootloader**. If there's no backup button, download that partition under **Partition Backup**. Verify the download finished and the file is 32 MiB before continuing.
 5. Click **Choose Update** and select the `.itb`. The page checks file and transfer integrity, not the source.
 6. Once checked, click **Update Web U-Boot**, verify the target partition and click **Confirm Update**. Keep power and Ethernet connected. Don't refresh or resubmit.
-7. Wait for **Web U-Boot Update Complete** and the automatic reboot. Restore the adapter settings and check the system at its previous address. Check the bootloader version next time you open Recovery Center.
+7. Wait for **Web U-Boot Update Complete** and the automatic reboot. Restore the adapter settings and check the system at its previous address. Check the bootloader version next time you open Web U-Boot Recovery Center.
 
 **Verification Failed — Nothing Written** means nothing was erased. Check the device and file before refreshing. See [write errors](#write-error) for other failures. If there's no update option, the Assistant's [Full Install](#first) also updates the bootloader but erases the system and settings.
 
@@ -196,7 +196,7 @@ Keeps the partition table, boot settings, system and configuration. **Power loss
 | Image next to the EXE fails verification | Keep the router off. Download the matching firmware again. |
 | Boot fails or times out | Release Reset as prompted. Check **Activity Log**, LAN1 and inbound firewall rules. |
 | Write not started, or device refused without writing | Check **Activity Log**, the device, image, backup and adapter. Don't flash if the cause is unclear. |
-| Backup folder ends in `.partial` | The backup is incomplete. Confirm the device is still in recovery and no write has started. Keep power and the direct connection intact. Fix the problem, then click **Retry Backup** (backup only). |
+| Backup folder ends in `.partial` | The backup is incomplete. Confirm the device is still running Web U-Boot Recovery Center and no write has started. Keep power and the direct connection intact. Fix the problem, then click **Retry Backup** (backup only). |
 | Can't open LuCI after reboot | Check that the PC has a new address. If you kept settings, use the previous router address. |
 
 <a id="compatibility"></a>
@@ -222,7 +222,7 @@ Expanded targets `0:HLOS` (P28), `rootfs` (P27) and `rootfs_data` (P29) by name.
 
 ### Partition changes
 
-- Full Install updates Web U-Boot on partition 40. If partition 26 is missing and must be added, the installer copies partition 25 to verified free space and verifies the copy by reading it back.
+- Full Install updates Web U-Boot Recovery Center on partition 40. If partition 26 is missing and must be added, the installer copies partition 25 to verified free space and verifies the copy by reading it back.
 - Switching to Expanded renames partition 25 to `stock_hlos`. Keeping its contents doesn't restore the stock OS. Switching to Mainline or QWRT overwrites it. Repartitioning isn't a secure erase.
 - Routine upgrades leave Expanded's `P42 · user_data` (about 4.70 GiB) alone. Check for important data before formatting and mounting it manually. Back it up separately before switching layouts.
 

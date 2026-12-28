@@ -158,18 +158,23 @@ class PublishTests(unittest.TestCase):
         self.assertEqual((package['id'], upload['id']), ('package', 'artifact'))
         smoke = window['run']
         package = package['run']
-        exe = 'SBE1V1K 刷机助手.exe'
+        exe = 'SBE1V1K-Flash-Assistant.exe'
         self.assertIn(f"-NewName '{exe}' -PassThru", smoke)
         self.assertIn("Start-Process -FilePath $exe.FullName -ArgumentList '--check-bundle'", smoke)
         self.assertIn('-RedirectStandardError $checkLog', smoke)
         self.assertIn('if ($check.ExitCode -ne 0) { throw', smoke)
         self.assertLess(smoke.index('Get-Content -LiteralPath $checkLog'), smoke.index('$check.ExitCode'))
         self.assertNotIn('CreateFromDirectory', smoke)
+        self.assertEqual(ASSISTANT, 'SBE1V1K-Flash-Assistant-win-x64.zip')
+        self.assertIn(f"$zip = '{ASSISTANT}'", package.splitlines())
+        self.assertEqual(upload['with']['path'], ASSISTANT)
         self.assertIn('CreateFromDirectory', package)
         self.assertIn(f'Copy-Item {GUIDE} output/', package.splitlines())
         self.assertIn(f'Copy-Item {EN_GUIDE} output/', package.splitlines())
         for doc in ('README.md', 'README.en.md', GUIDE, EN_GUIDE):
-            self.assertIn(f'`{exe}`', Path(doc).read_text())
+            text = Path(doc).read_text()
+            self.assertIn(f'`{exe}`', text)
+            self.assertIn(f'`{ASSISTANT}`', text)
         self.assertIn('python3 /cache-scripts/pin_layout.py', str(spec['jobs']['firmware']['steps']))
 
     @staticmethod
@@ -901,7 +906,8 @@ class PublishTests(unittest.TestCase):
         guide = Path(GUIDE).read_text()
         self.assertIn('暂时关闭 Wi-Fi、VPN 和虚拟网卡', guide)
         self.assertNotIn('ncpa.cpl', guide)
-        first, recovery = guide.split('## 网页恢复 · Web U-Boot')
+        first, recovery = guide.split('## Web U-Boot 恢复中心\n')
+        self.assertIn('## Web U-Boot Recovery Center\n', Path(EN_GUIDE).read_text())
         prompts = ['按住 Reset，接通电源', '保持按住 Reset', '松开 Reset']
         self.assertNotIn('再次按住', first)
         self.assertEqual(sorted(prompts, key=first.index), prompts)
@@ -980,7 +986,7 @@ class PublishTests(unittest.TestCase):
                     z.writestr(GUIDE, guide)
                     if english is not None:
                         z.writestr(EN_GUIDE, english)
-                    z.writestr('SBE1V1K 刷机助手.exe', b'fixture')
+                    z.writestr('SBE1V1K-Flash-Assistant.exe', b'fixture')
                     for name, data in bundle.items():
                         z.writestr(name, data)
 
@@ -1029,7 +1035,7 @@ class PublishTests(unittest.TestCase):
                 self.assertEqual(final.read(GUIDE).replace(b'\r\n', b'\n'), Path(GUIDE).read_text().encode())
                 self.assertEqual(final.read('boot/firmware.sha256'), (digest(image) + '\n').encode())
                 self.assertEqual(set(final.namelist()), set(payload) | {
-                    GUIDE, EN_GUIDE, 'SBE1V1K 刷机助手.exe', 'boot/firmware.sha256'})
+                    GUIDE, EN_GUIDE, 'SBE1V1K-Flash-Assistant.exe', 'boot/firmware.sha256'})
             self.assertNotEqual(digest(output / ASSISTANT), digest(archive))
             proof = output / 'accepted-images.json'
             self.assertCountEqual([p.name for p in verify(output, proof, digest(proof))],

@@ -392,7 +392,7 @@ jobs:
         run: |
           $items = (Get-ChildItem output -Force).Name
           if (Compare-Object @('boot','licenses','SBE1V1K.exe') $items) { throw 'Unexpected publish layout' }
-          $exe = Rename-Item -LiteralPath 'output/SBE1V1K.exe' -NewName 'SBE1V1K 刷机助手.exe' -PassThru
+          $exe = Rename-Item -LiteralPath 'output/SBE1V1K.exe' -NewName 'SBE1V1K-Flash-Assistant.exe' -PassThru
           $checkLog = Join-Path $env:RUNNER_TEMP 'assistant-check.log'
           $check = Start-Process -FilePath $exe.FullName -ArgumentList '--check-bundle' -Wait -PassThru -RedirectStandardError $checkLog
           Get-Content -LiteralPath $checkLog | ForEach-Object { Write-Host "Assistant: $_" }
@@ -403,7 +403,7 @@ jobs:
         run: |
           Copy-Item sbe1v1k-first-flash.md output/
           Copy-Item sbe1v1k-first-flash.en.md output/
-          $zip = 'SBE1V1K-Assistant-win-x64.zip'
+          $zip = 'SBE1V1K-Flash-Assistant-win-x64.zip'
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path output).Path, (Join-Path $PWD $zip))
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "sha256=$hash" >> $env:GITHUB_OUTPUT
@@ -412,7 +412,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: assistant-${{ github.run_attempt }}
-          path: SBE1V1K-Assistant-win-x64.zip
+          path: SBE1V1K-Flash-Assistant-win-x64.zip
           compression-level: 0
           retention-days: 1
           if-no-files-found: error

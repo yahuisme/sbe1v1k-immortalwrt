@@ -10,18 +10,18 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `*-squashfs-sysupgrade.bin` | [免拆安装与重装](sbe1v1k-first-flash.md#first)、[日常升级](sbe1v1k-first-flash.md#upgrade)或[网页恢复](sbe1v1k-first-flash.md#recovery)，无需解压 |
-| `SBE1V1K-Assistant-win-x64.zip` | 安装、重装或[仅备份](sbe1v1k-first-flash.md#backup)。在 Windows x64 上完整解压，运行 `SBE1V1K 刷机助手.exe` |
-| `SBE1V1K-Web-U-Boot.itb` | 仅用于[更新已安装的 Web U-Boot](sbe1v1k-first-flash.md#web-uboot)，保留系统和配置 |
+| `*-squashfs-sysupgrade.bin` | [免拆安装与重装](sbe1v1k-first-flash.md#first)、[日常升级](sbe1v1k-first-flash.md#upgrade)或[通过 Web U-Boot 恢复中心恢复系统](sbe1v1k-first-flash.md#recovery)，无需解压 |
+| `SBE1V1K-Flash-Assistant-win-x64.zip` | 安装、重装或[仅备份](sbe1v1k-first-flash.md#backup)。在 Windows x64 上完整解压，运行 `SBE1V1K-Flash-Assistant.exe` |
+| `SBE1V1K-Web-U-Boot.itb` | 仅用于[更新已安装的 Web U-Boot 恢复中心](sbe1v1k-first-flash.md#web-uboot)，保留系统和配置 |
 | `SHA256SUMS` | 核对上述文件的 SHA-256 |
 
-**安装、重装和网页恢复会清空系统与配置。** 安装或重装需同版助手和固件。日常升级和网页恢复只需固件，网页恢复须已安装本项目 Web U-Boot。
+**安装、重装和网页恢复会清空系统与配置。** 安装或重装需同版助手和固件。日常升级和网页恢复只需固件，网页恢复须已安装本项目的 Web U-Boot 恢复中心。
 
 ## 固件特性
 
 - 保留原厂底层引导即可免拆安装。刷机助手会先备份并校验分区，支持[切换布局](sbe1v1k-first-flash.md#layout)。
 - 默认布局（`mainline`）和大分区（`expanded`）共用一份固件，可写空间分别为 512 MiB 和 1 GiB。[其他固件兼容性](sbe1v1k-first-flash.md#compatibility)
-- 刷机助手和 Web U-Boot 支持在右上角离线切换简体中文和英语。
+- 刷机助手和 Web U-Boot 恢复中心支持在右上角离线切换简体中文和英语。
 - 默认开启软件和硬件流量分载，效果取决于驱动和流量类型。
 - 中文 LuCI 预装 Aurora 主题。系统概览显示 eMMC 型号、容量、硬盘损耗和健康预警。
 

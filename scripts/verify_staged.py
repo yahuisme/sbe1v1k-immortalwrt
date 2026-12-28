@@ -7,7 +7,7 @@ import re
 import sys
 
 IMAGE = 'immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin'
-ASSISTANT = 'SBE1V1K-Assistant-win-x64.zip'
+ASSISTANT = 'SBE1V1K-Flash-Assistant-win-x64.zip'
 WEB_UBOOT = 'SBE1V1K-Web-U-Boot.itb'
 ASSETS = (IMAGE, ASSISTANT, WEB_UBOOT, 'SHA256SUMS')
 
