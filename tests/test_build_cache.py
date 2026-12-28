@@ -265,7 +265,9 @@ class BuildCache(unittest.TestCase):
         compile_step = self.steps['Compile firmware']
         self.assertIn('GO_BUILD_CACHE_DIR=', compile_step)
         self.assertIn('python3 /cache-scripts/go_host.py prepare', source)
-        self.assertIn('MAKEFLAGS=-j', source)
+        self.assertNotIn('MAKEFLAGS=-j', source)
+        self.assertLess(source.index('feeds update -a'), source.index('test -s "feeds/$feed.index"'))
+        self.assertLess(source.index('test -s "feeds/$feed.index"'), source.index('feeds install -a'))
         self.assertIn('timings', compile_step)
 
     def test_go_cache_requires_exact_toolchain(self):

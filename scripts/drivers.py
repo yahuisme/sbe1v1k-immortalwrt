@@ -21,7 +21,7 @@ FAN_PATCH = 'qualcommbe/0900-hwmon-pwm-fan-sbe1v1k-cooling-profile.patch'
 PHY_PATCH = 'qualcommbe/0901-net-phy-qca807x-qsgmii-reset.patch'
 PAYLOAD = {
     'iwinfo/998-fix-multi-radio-scan.patch':
-        '448a8168c2b794bc6ad8cb3a725bfdfdf25bd92830af42f250134f0b2b11a119',
+        '8b236a18bfed7dfff15ab38862a6f54ac842b1848718453f0012f490e60a092e',
     'uci/100-check-commit-writes.patch':
         'cc0c2b3ca140726c565a4cad83e447940e52d8a083efe7303ea2a90dc6ce77de',
     'ath12k/950-sbe1v1k-wmi-phy-count.patch':

@@ -20,6 +20,8 @@ class Drivers(unittest.TestCase):
     def test_iwinfo_candidate_lookup(self):
         # A netdev and a UCI wifi-device may have the same name.
         delta = (PAYLOAD / 'iwinfo/998-fix-multi-radio-scan.patch').read_text()
+        self.assertIn('!= sl->band', delta)
+        self.assertIn('if (restore)', delta)
         self.assertNotIn('nl80211_get_if_data(e->d_name', delta)
         self.assertIn('nl80211_get_netdev_data(e->d_name, &data)', delta)
         self.assertIn('nl80211_request(ifname, NL80211_CMD_GET_INTERFACE', delta)

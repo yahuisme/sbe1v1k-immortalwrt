@@ -126,9 +126,10 @@ jobs:
           mountpoint $DK_BIN || { echo "::error::not mounted" >&2; exit 1; }
           ln -sT "$DK_BIN" bin
           ln -sT /dlcache dl
-          # Parallelize native per-feed metadata scans, not feed initialization.
-          MAKEFLAGS=-j"$(nproc)" ./scripts/feeds update -a >/dev/null || { echo "::error::feeds update failed"; exit 1; }
-          for feed in packages luci routing telephony; do test -s "feeds/$feed.index"; done
+          ./scripts/feeds update -a >/dev/null || { echo "::error::feeds update failed"; exit 1; }
+          for feed in packages luci routing telephony; do
+            test -s "feeds/$feed.index" || { echo "::error::Missing or empty feeds/$feed.index" >&2; exit 1; }
+          done
           for feed in feeds/*; do
             [ -e "$feed/.git" ] || continue
             feed_root=$(git -C "$feed" rev-parse --show-toplevel)
