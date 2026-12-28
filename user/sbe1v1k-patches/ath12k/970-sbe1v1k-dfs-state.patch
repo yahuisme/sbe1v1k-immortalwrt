@@ -1,10 +1,10 @@
-Subject: [PATCH] wifi: cfg80211: retain DFS state on identical multi-radio updates
+Subject: [PATCH] wifi: cfg80211: preserve DFS across unrelated 6 GHz updates
 
-ath12k can resubmit a shared wiphy's rules on interface addition.
-Do not restart DFS timers or discard completed CAC and radar non-occupancy
-state on an identical self-managed update. Compare under the wiphy lock
-before releasing the old domain. Still apply channel limits and notify the
-driver; changed rules and initial setup follow the original path.
+Adding a scan interface can make ath12k resubmit the shared domain with
+6 GHz client rules instead of AP rules. Retain DFS state and timers on
+identical updates, and on 5 GHz if only a separate, non-DFS 6 GHz suffix
+changes. Require the same country, DFS region and byte-identical lower
+rules. Apply all limits and notifications, including on retained channels.
 
 --- a/net/wireless/reg.c
 +++ b/net/wireless/reg.c
@@ -58,32 +58,69 @@ driver; changed rules and initial setup follow the original path.
  		bands_set++;
  	}
  
-@@ -3158,6 +3161,7 @@
+@@ -3151,6 +3154,30 @@
+ 	spin_unlock_bh(&reg_pending_beacons_lock);
+ }
+ 
++/* ath12k appends 6 GHz AP or client rules to the same lower bands.
++ * Require a gap at the boundary: AUTO_BW can join adjacent rules.
++ */
++static unsigned int reg_rules_before_6ghz(const struct ieee80211_regdomain *rd)
++{
++	unsigned int i, n = 0;
++
++	for (i = 0; i < rd->n_reg_rules; i++) {
++		const struct ieee80211_reg_rule *rule = &rd->reg_rules[i];
++		const struct ieee80211_freq_range *range = &rule->freq_range;
++
++		if (range->start_freq_khz < MHZ_TO_KHZ(5925)) {
++			if (i != n || range->end_freq_khz >= MHZ_TO_KHZ(5925))
++				return 0;
++			n++;
++		} else if (range->end_freq_khz > MHZ_TO_KHZ(7125) ||
++			   rule->flags & NL80211_RRF_DFS) {
++			return 0;
++		}
++	}
++
++	return n;
++}
++
+ static void reg_process_self_managed_hint(struct wiphy *wiphy)
+ {
+ 	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
+@@ -3158,6 +3185,7 @@
  	const struct ieee80211_regdomain *regd;
  	enum nl80211_band band;
  	struct regulatory_request request = {};
-+	bool keep_dfs;
++	bool same_rules = false, same_5ghz = false;
  
  	ASSERT_RTNL();
  	lockdep_assert_wiphy(wiphy);
-@@ -3171,12 +3175,20 @@
+@@ -3171,12 +3199,26 @@
  		return;
  
  	tmp = get_wiphy_regdom(wiphy);
-+	/* Adding another interface can resubmit the same rules for all radios. */
-+	keep_dfs = wiphy->n_radio > 1 && tmp &&
-+		   alpha2_equal(tmp->alpha2, regd->alpha2) &&
-+		   tmp->dfs_region == regd->dfs_region &&
-+		   tmp->n_reg_rules == regd->n_reg_rules &&
-+		   !memcmp(tmp->reg_rules, regd->reg_rules,
-+			   regd->n_reg_rules * sizeof(*regd->reg_rules));
++	if (wiphy->n_radio > 1 && tmp &&
++	    alpha2_equal(tmp->alpha2, regd->alpha2) &&
++	    tmp->dfs_region == regd->dfs_region) {
++		unsigned int n = reg_rules_before_6ghz(tmp);
++
++		same_rules = tmp->n_reg_rules == regd->n_reg_rules &&
++			     !memcmp(tmp->reg_rules, regd->reg_rules,
++				     regd->n_reg_rules * sizeof(*regd->reg_rules));
++		same_5ghz = n && n == reg_rules_before_6ghz(regd) &&
++			    !memcmp(tmp->reg_rules, regd->reg_rules,
++				    n * sizeof(*regd->reg_rules));
++	}
 +
  	rcu_assign_pointer(wiphy->regd, regd);
  	rcu_free_regdom(tmp);
  
  	for (band = 0; band < NUM_NL80211_BANDS; band++)
 -		handle_band_custom(wiphy, wiphy->bands[band], regd);
-+		handle_band_custom(wiphy, wiphy->bands[band], regd, keep_dfs);
++		handle_band_custom(wiphy, wiphy->bands[band], regd,
++				   same_rules || (band == NL80211_BAND_5GHZ && same_5ghz));
  
  	reg_process_ht_flags(wiphy);
  

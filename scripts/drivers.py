@@ -21,9 +21,9 @@ FAN_PATCH = 'qualcommbe/0900-hwmon-pwm-fan-sbe1v1k-cooling-profile.patch'
 PHY_PATCH = 'qualcommbe/0901-net-phy-qca807x-qsgmii-reset.patch'
 PAYLOAD = {
     'iwinfo/998-fix-multi-radio-scan.patch':
-        '8b236a18bfed7dfff15ab38862a6f54ac842b1848718453f0012f490e60a092e',
+        '102c27c7f074dad4f1874973cab950d2ddd11734995aa76b4ccc4e9246cc7523',
     'iwinfo/999-fix-txpower-list.patch':
-        '4798983ae7c069152247dc1dbac0fe87ed60db0ffa8967037b1f608e877ffc42',
+        '70fb565a2bd4ab12566dfa42b5f7663c9b96fcc270bd156631b4c1588a1d5f96',
     'uci/100-check-commit-writes.patch':
         'cc0c2b3ca140726c565a4cad83e447940e52d8a083efe7303ea2a90dc6ce77de',
     'ath12k/950-sbe1v1k-wmi-phy-count.patch':
@@ -67,7 +67,7 @@ PAYLOAD = {
     'ath12k/969-sbe1v1k-ap-reconnect.patch':
         'c1a357f4e0bff6a7a6d3dcca0e80872631575a4106fa9b1247ebdd0f63c2e8cd',
     'ath12k/970-sbe1v1k-dfs-state.patch':
-        '14a957a021dc0ee82d2f483b4f7853e1f706cff8f652b4967c2d9d1f86c9f524',
+        'a628e42986018491c789c924e61fdff9ad9b39051a898c57d12b89ba3b31b0cc',
     FAN_PATCH: '3637af7ed6050cb3cd5fd4731387e87eb19b7f05a58827b96b6a1ea77e6b3a76',
     PHY_PATCH: '6a40c2bdabad2278133745537be43bc51e463431c5b66a7a1f74ed5e9e1033b1',
 }
@@ -115,7 +115,7 @@ def install(root, source):
 
     fresh = any(p.parent == wireless for p, _ in pending)
     text = makefile.read_bytes()
-    native = text if fresh else text.replace(b'PKG_RELEASE:=31\n', b'PKG_RELEASE:=24\n')
+    native = text if fresh else text.replace(b'PKG_RELEASE:=32\n', b'PKG_RELEASE:=24\n')
     if sha256(native).hexdigest() != MAC_RECIPE or (not fresh and native == text):
         raise ValueError('Review mac80211 recipe, backports version and local release')
     entries = {}
@@ -169,7 +169,7 @@ def install(root, source):
             out.write(data)
         print('Installed', path.name)
     if fresh:
-        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=31\n'))
+        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=32\n'))
 
 
 if __name__ == '__main__':

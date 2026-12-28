@@ -7,7 +7,7 @@ fixed channel for this lookup only.
 
 --- a/iwinfo_nl80211.c
 +++ b/iwinfo_nl80211.c
-@@ -2626,49 +2626,84 @@
+@@ -2603,49 +2603,84 @@
  	return -1;
  }
  
@@ -119,7 +119,7 @@ fixed channel for this lookup only.
  		}
  	}
  
-@@ -2677,42 +2712,41 @@
+@@ -2654,42 +2689,41 @@
  
  static int nl80211_get_txpwrlist(const char *ifname, char *buf, int *len)
  {

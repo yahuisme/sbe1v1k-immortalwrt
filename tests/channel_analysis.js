@@ -18,7 +18,7 @@ async function page(configs, frequencies = freqs, board = {}) {
     const network = fs.readFileSync(process.argv[3], 'utf8');
     const device = network.slice(network.indexOf('WifiDevice = baseclass.extend(')).split('\n});')[0] + '\n});';
     const { getRadioBand } = Function('baseclass', '_state', `let WifiDevice; ${device} return WifiDevice;`)({extend: v => v}, board);
-    const devices = configs.map((cfg, i) => ({ getName: () => `radio${i}`, get: k => cfg[k], getRadioBand, getScanList: cfg.scan }));
+    const devices = configs.map((cfg, i) => ({ getName: () => `radio${i}`, get: k => cfg[k], isDisabled: () => cfg.disabled === '1', getRadioBand, getScanList: cfg.scan }));
     const env = {
         view: { extend: v => v }, rpc: { declare: ({ method }) => async name => {
             if (method === 'info') return { bssid: '00:11:22:33:44:55', channel: 36, center_chan1: 36 };
@@ -52,7 +52,7 @@ async function render(...args) {
     const calls = [];
     let fail = false;
     const configs = [1, 0].map((radio, i) => ({
-        band: '5g', path: 'shared', radio: String(radio), scan: async () => {
+        band: '5g', path: 'shared', radio: String(radio), disabled: i ? '0' : '1', scan: async () => {
             calls.push(i);
             if (fail) throw new Error('offline');
             return [];
@@ -62,16 +62,24 @@ async function render(...args) {
     const { dom, view } = await page(configs, freqs, { wlan: { phy0: { path: ['shared'], info: { radios } } } });
     const tabs = Array.from(dom.querySelectorAll('[data-tab]'));
     assert.deepEqual(tabs.map(t => t.dataset.tabTitle), ['radio0 (2.4GHz)', 'radio1 (5GHz)']);
-    const activate = i => tabs[i].dispatchEvent(new document.defaultView.CustomEvent('cbi-tab-active', {
+    const notify = i => tabs[i].dispatchEvent(new document.defaultView.CustomEvent('cbi-tab-active', {
         detail: { tab: tabs[i].dataset.tab }
     }));
+    const activate = i => {
+        tabs.forEach((tab, j) => tab.dataset.tabActive = String(i === j));
+        notify(i);
+    };
     const refresh = () => dom.querySelector('button').click();
-    activate(0);
+    activate(0); // A disabled AP still supports initial and manual scans.
+    await view.radios[view.active_tab].pending;
+    refresh();
     refresh();
     activate(1);
     await Promise.all(Object.values(view.radios).map(r => r.pending));
-    assert.deepEqual(calls, [0, 1]);
+    assert.deepEqual(calls, [0, 0, 1]);
     assert.deepEqual(tabs.map(t => t.querySelector('table').textContent), ['empty', 'empty']);
+    // The first tab can deliver its deferred activation after the user switched.
+    notify(0);
     fail = true;
     refresh();
     await view.radios[view.active_tab].pending;
@@ -80,6 +88,6 @@ async function render(...args) {
     refresh();
     await view.radios[view.active_tab].pending;
     assert.equal(tabs[1].querySelector('table').textContent, 'empty');
-    assert.deepEqual(calls, [0, 1, 1, 1]);
+    assert.deepEqual(calls, [0, 0, 1, 1, 1]);
     console.log('Channel analysis: shared PHY, band mapping, initial scan, refresh, deduplication and retry OK');
 })();

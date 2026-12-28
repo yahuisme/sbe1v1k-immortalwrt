@@ -151,7 +151,7 @@
  					dev: wifiDevs[ifname].dev,
  					band: band,
  					graph: graph_data,
-@@ -484,18 +480,18 @@
+@@ -484,18 +480,21 @@
  					loadedOnce: false,
  				};
  
@@ -161,6 +161,9 @@
 -
 -				requestAnimationFrame(L.bind(this.create_channel_graph, this, graph_data, bands[band].channels, band));
 +				tab.addEventListener('cbi-tab-active', () => {
++					// Ignore the deferred initial event if the user already switched tabs.
++					if (tab.dataset.tabActive !== 'true')
++						return;
 +					this.active_tab = ifname+band;
 +					if (!radio.loadedOnce)
 +						this.handleScanRefresh();

@@ -7,14 +7,14 @@
 | 组件与编号 | 用途 | 来源 |
 | --- | --- | --- |
 | iwinfo `999` | 按工作频率查询驱动的信道功率上限；2.4、5、6 GHz 无线禁用且无工作频率时按配置的频段和固定信道查询，查不到时不返回 255 dBm | 本项目，沿用 iwinfo 频率列表的 nl80211 查询方式 |
-| iwinfo `998` | 按无线索引匹配共享 PHY 的接口，避免同名递归；参考 [iwinfo #56](https://github.com/openwrt/iwinfo/pull/56) 在单射频 AP 写入扫描结果前过滤其他频段，临时接口启动失败也恢复原 AP | 改自 [W1700K](https://github.com/yahuisme/w1700k-immortalwrt/blob/0697c39ed4afb19ce06a20455e7e27486f253c3f/user/w1700k-patches/tree/package/network/utils/iwinfo/patches/998-fix-multi-radio-scan.patch) |
+| iwinfo `998` | 按无线索引匹配共享 PHY 的接口，避免同名递归；参考 [iwinfo #56](https://github.com/openwrt/iwinfo/pull/56) 在单射频 AP 写入扫描结果前过滤其他频段，运行中的 AP 直接扫描，失败时不关闭 AP 或重载 hostapd | 改自 [W1700K](https://github.com/yahuisme/w1700k-immortalwrt/blob/0697c39ed4afb19ce06a20455e7e27486f253c3f/user/w1700k-patches/tree/package/network/utils/iwinfo/patches/998-fix-multi-radio-scan.patch) |
 | UCI `100` | 暂存写入不完整时报错，提交失败时保留原配置，供首启脚本重试 | [W1700K](https://github.com/yahuisme/w1700k-immortalwrt/blob/46979144fffa0dd421cc8334cc2f44dc4950a9cf/user/w1700k-patches/tree/package/system/uci/patches/100-check-commit-writes.patch) |
 | [wifi-scripts](../../scripts/ath12k-recovery.patch) | 按频段生成首次无线配置；按配置节查找 PHY，仅重启匹配且启动失败的射频 | [OpenWrt PR 27684](https://github.com/openwrt/openwrt/pull/27684)，本项目适配 |
 | [iwinfo.uc](../../scripts/iwinfo-scan.patch) | 按显式射频索引和频段过滤扫描缓存，保留共享接口的所有结果 | [OpenWrt PR 28029](https://github.com/openwrt/openwrt/pull/28029) |
 
 ## ath12k
 
-基于 backports 7.2，mac80211 配方从 r24 调整为 r31。若客户端锁定了旧 BSSID，升级后请核对无线地址。
+基于 backports 7.2，mac80211 配方从 r24 调整为 r32。若客户端锁定了旧 BSSID，升级后请核对无线地址。
 
 | 编号 | 用途 | 来源 |
 | --- | --- | --- |
@@ -36,7 +36,7 @@
 | `967` | 无线固件恢复时保护客户端地址表，避免查询客户端信息导致内核崩溃 | [OpenWrt PR 27975](https://github.com/openwrt/openwrt/pull/27975) |
 | `968` | 无线固件在恢复中再次崩溃时，避免向尚未重建的接口设置客户端密钥 | [OpenWrt PR 28004](https://github.com/openwrt/openwrt/pull/28004) |
 | `969` | 无线固件恢复后，通知 hostapd 解除普通 AP 的客户端关联，让客户端重连，避免显示已连接却无法收发数据 | [OpenWrt PR 28002](https://github.com/openwrt/openwrt/pull/28002)（`46183b07d267`），本项目适配 |
-| `970` | 共享 PHY 重复应用相同监管规则时，保留 DFS 状态和计时，避免启用其他频段导致 5 GHz 掉线 | 本项目，修正 cfg80211 的自管理监管域更新逻辑；规则变化时仍按原流程处理 |
+| `970` | 共享 PHY 重复应用相同规则时保留 DFS 状态和计时；仅独立的非 DFS 6 GHz 规则变化时保留 5 GHz 状态 | 本项目，修正 cfg80211 自管理监管域更新逻辑；国家、DFS 区域或 5 GHz 规则变化时仍按原流程处理 |
 
 `969` 依赖默认开启的 `disassoc_low_ack=1`，跳过没有接口引用的站点、Mesh 和 P2P GO。共享 PHY 每个客户端只上报一次，不按链路重复上报。MLO 和 6 GHz 重连效果尚未实机验证。
 

@@ -21,7 +21,15 @@ class Drivers(unittest.TestCase):
         # A netdev and a UCI wifi-device may have the same name.
         delta = (PAYLOAD / 'iwinfo/998-fix-multi-radio-scan.patch').read_text()
         self.assertIn('!= sl->band', delta)
-        self.assertIn('if (restore)', delta)
+        added = '\n'.join(line[1:] for line in delta.splitlines() if line.startswith('+'))
+        ap = added.split('if (data.mode == IWINFO_OPMODE_MASTER)', 1)[1].split('else if', 1)[0]
+        self.assertIn('IFF_UP', ap)
+        self.assertIn('return nl80211_get_scanlist_nl(ifname, buf, len, data.band);', ap)
+        self.assertNotIn('iwinfo_ifup(', ap)
+        self.assertNotIn('iwinfo_ifdown(ifname)', added)
+        self.assertNotIn('nl80211_hostapd_hup(', added)
+        self.assertIn('iwinfo_ifdown(res)', added)
+        self.assertIn('nl80211_ifdel(res)', added)
         self.assertNotIn('nl80211_get_if_data(e->d_name', delta)
         self.assertIn('nl80211_get_netdev_data(e->d_name, &data)', delta)
         self.assertIn('nl80211_request(ifname, NL80211_CMD_GET_INTERFACE', delta)
@@ -100,11 +108,15 @@ class Drivers(unittest.TestCase):
         self.assertEqual(recovery.count('ieee80211_iterate_stations_atomic(hw,'), 1)
         dfs = patches[20].read_text()
         for condition in ('wiphy->n_radio > 1 && tmp', 'alpha2_equal(tmp->alpha2, regd->alpha2)',
-                          'tmp->dfs_region == regd->dfs_region', 'tmp->n_reg_rules == regd->n_reg_rules',
+                          'tmp->dfs_region == regd->dfs_region',
+                          'end_freq_khz >= MHZ_TO_KHZ(5925)',
+                          'start_freq_khz < MHZ_TO_KHZ(5925)',
+                          'end_freq_khz > MHZ_TO_KHZ(7125)', 'rule->flags & NL80211_RRF_DFS',
+                          'n && n == reg_rules_before_6ghz(regd)',
                           '!memcmp(tmp->reg_rules, regd->reg_rules,',
-                          'regd->n_reg_rules * sizeof(*regd->reg_rules)',
+                          'n * sizeof(*regd->reg_rules)',
                           'handle_band_custom(wiphy, wiphy->bands[band], regd, false)',
-                          'handle_band_custom(wiphy, wiphy->bands[band], regd, keep_dfs)'):
+                          'same_rules || (band == NL80211_BAND_5GHZ && same_5ghz)'):
             self.assertIn(condition, dfs)
         phy, = (PAYLOAD / 'qualcommbe').glob('0901-*.patch')
         reset = phy.read_text()
@@ -251,7 +263,7 @@ ubus() { echo "$*"; }
                             else:
                                 bad.unlink()
                 install(tree, PAYLOAD)
-                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=31\n'))
+                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=32\n'))
             self.check_hotplug(trigger)
             scan = tree / 'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/iwinfo.uc'
             self.assertIn('iface?.multi_radio', scan.read_text())
