@@ -268,6 +268,7 @@ button{touch-action:manipulation}
   .main{padding:8px 16px 24px}
 }
 @media(max-width:620px){
+  .upload-view,.backup-view{animation:none}
   .topbar{gap:8px;min-height:0;margin-bottom:16px}
   .endpoint{display:none}
   .surface-head{gap:8px}
@@ -415,7 +416,7 @@ button{touch-action:manipulation}
           </div>
         </section>
       </section>
-      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261228-r2</footer>
+      <footer class="footer"><span id="footer-version">SBE1V1K · Web U-Boot</span> · 20261228-r3</footer>
     </div>
   </main>
 </div>
@@ -1009,18 +1010,15 @@ function updateBackupSelection(){
   var part=selectedPartition();
   partitionSelect.disabled=backupActive||!partitions.length;
   backupButton.disabled=backupActive||!part;
-  if(backupActive){
-    setState(["备份中","Backing up"],"working",["下载完成后再继续。","Wait for the download to finish."]);
-    return;
-  }
+  if(backupActive)setState(["备份中","Backing up"],"working",["下载完成后再继续。","Wait for the download to finish."]);
   backupHelp.className=partitionsLoaded?"backup-help":"backup-help error";
   if(!part){
-    if(!partitionsLoaded)setState(["不可用","Unavailable"],"error");
+    if(!backupActive&&!partitionsLoaded)setState(["不可用","Unavailable"],"error");
     show("target-value",["请选择分区","Select a partition"]);
     show("limit-value",partitionsLoaded?["未选择","None selected"]:["正在读取分区表","Reading partition table"]);
     if(partitionsLoaded){
       show(backupHelp,["请选择 eMMC 启动区或 GPT 分区。","Select an eMMC boot area or GPT partition."]);
-      setState(["待操作","Idle"],"idle");
+      if(!backupActive)setState(["待操作","Idle"],"idle");
     }
     return;
   }
@@ -1029,7 +1027,7 @@ function updateBackupSelection(){
   show("limit-value",formatBytes(part.size));
   show(backupHelp,combine(part.kind==="hardware"?["硬件启动区 · ","Hardware boot area · "]:combine(["起始 LBA：","Start LBA: "],part.start," · "),part.blocks,[" 个逻辑块。"," logical blocks."]));
   backupHelp.classList.add("ok");
-  setState(["就绪","Ready"],"success");
+  if(!backupActive)setState(["就绪","Ready"],"success");
 }
 
 // Bound both the request and its body. A late response cannot update the page.
@@ -1189,7 +1187,12 @@ function finishWrite(){
 }
 
 // After a failed or interrupted write, keep this page locked against resubmission.
+function freezeProgress(){
+  for(var name of ["upload","erase","write"])document.getElementById("row-"+name).classList.remove("active");
+}
+
 function failOperation(label,message){
+  freezeProgress();
   pollOutcome=-1;
   show("view-copy",["保留本页和报错，勿断电、拔线、改网或手动重启。","Keep this page and the error message. Do not disconnect power or cables, change network settings or reboot manually."]);
   stopPolling();
@@ -1267,6 +1270,7 @@ async function pollStatus(epoch){
         (sizeMatches&&data.erase_total===eraseSteps&&data.total===eraseSteps+data.write_total))){
       stopPolling();
       pollOutcome=-2;
+      freezeProgress();
       show("view-title",["校验未通过，未写入","Verification Failed — Nothing Written"]);
       show("view-copy",["请核对设备和文件后刷新。","Check the device and file before refreshing."]);
       setState(["已停止","Stopped"],"error",["设备已拒绝更新，未擦除。","Device rejected the update. Nothing erased."]);
@@ -1276,6 +1280,7 @@ async function pollStatus(epoch){
     if(data.phase===-2){
       unconfirmed(["设备状态不一致。","Inconsistent device status. "]);
     }else if(data.error){
+      show("view-title",["设备报告写入失败","Device Reported a Write Failure"]);
       failOperation(["失败","Failed"],["设备报告写入失败。","Device reported a write failure."]);
     }else if(data.in_progress){
       if(data.done>lastDone){lastDone=data.done;waitForResult()}

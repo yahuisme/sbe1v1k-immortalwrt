@@ -485,6 +485,17 @@ class PublishTests(unittest.TestCase):
             self.assertIn(key, about)
             self.assertIn(f'"{key}"', profile)
 
+    def test_firmware_picker_order(self):
+        source = Path('installer/Assistant/Wizard.xaml.cs').read_text()
+        run = source.split('async void Run(')[1].split('void OpenBackup(')[0]
+        before, after = run.split('picker.ShowDialog(this)')
+        self.assertNotIn('BeginSession(resume);', before)
+        self.assertIn('WaitForFirmware();', before)
+        self.assertLess(after.index('VerifyFirmware();'), after.index('Images.Firmware('))
+        self.assertLess(after.index('WaitForFirmware();'), after.index('MessageBox.Show('))
+        self.assertLess(after.index('Log(Verification(firmware)'), after.index('BeginSession(resume);'))
+        self.assertLess(after.index('BeginSession(resume);'), after.index('Tftp.BootAsync('))
+
     def test_assistant_backup_boundaries(self):
         source = Path('installer/Assistant/Wizard.xaml.cs').read_text()
         run = source.split('async void Run(')[1].split('void OpenBackup(')[0]
@@ -767,6 +778,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('@media(max-width:620px)', page)
         mobile = page.split('@media(max-width:620px)')[1].split('@media')[0]
         self.assertIn('.workspace{padding:16px}', mobile)
+        self.assertIn('.upload-view,.backup-view{animation:none}', mobile)
         self.assertIn('.file-picker{grid-template-columns:minmax(0,1fr)}', mobile)
         self.assertIn('#choose-button{min-height:44px;', mobile)
 

@@ -96,7 +96,9 @@ class Element {
   constructor() {
     this.events = {};
     this.style = {};
-    this.classList = {add() {}, remove() {}, toggle() {}};
+    this.classList = {add() {}, toggle() {}, remove: token => {
+      this.className = (this.className || '').split(' ').filter(name => name !== token).join(' ');
+    }};
     this.value = '';
   }
   setAttribute(name, value) { this[name] = String(value); }
@@ -930,6 +932,21 @@ async function main() {
   await checkPreparation();
   await checkUpdate();
   assert.ok(!/data-view="layout"|repartition|#layout|安装 Web U-Boot|backup-all|backup\/all\.tar|下载全部分区/.test(html), 'recovery only');
+  const backing = await page();
+  backing.context.setView('backup');
+  const parts = backing.get('partition-select');
+  parts.value = 'partition-40'; parts.emit('change');
+  const target = backing.visible('target-value').textContent;
+  const size = backing.visible('limit-value').textContent;
+  assert.match(target, /P40/);
+  backing.info.backup_active = 1; await backing.timers[1000]();
+  backing.context.setView('firmware'); backing.context.setView('backup');
+  assert.ok(parts.disabled && backing.get('backup-button').disabled);
+  assert.equal(backing.visible('target-value').textContent, target, 'retain selected target while busy');
+  assert.equal(backing.visible('limit-value').textContent, size);
+  assert.equal(backing.visible('state').textContent, '备份中');
+  backing.info.backup_active = 0; await backing.timers[1000]();
+  assert.ok(!parts.disabled && !backing.get('backup-button').disabled && !backing.posts.length);
   const active = await page({backup_active: 1});
   await active.select(image());
   const action = active.get('upload-button');
@@ -1083,6 +1100,9 @@ async function main() {
   verify.timers[500]();
   await flush();
   assert.match(verify.visible('status-message').textContent, /失败.*保持供电/);
+  assert.doesNotMatch(verify.get('row-write').className, /active/, 'stop pulsing after failure');
+  assert.equal(verify.get('write-percent').textContent, '100%', 'keep last reported progress');
+  assert.match(verify.visible('view-title').textContent, /写入失败/);
   verify.get('upload-button').emit('click');
   assert.equal(verify.posts.length, 2);
 
@@ -1120,6 +1140,7 @@ async function main() {
   const unknown = missed.visible('status-message').textContent;
   assert.match(unknown, /写入结果未确认.*保持供电.*重复提交/);
   assert.doesNotMatch(missed.get('view-title').textContent, /完成/);
+  assert.doesNotMatch(missed.get('row-write').className, /active/, 'freeze progress on timeout');
   assert.match(missed.visible('view-copy').textContent, /保留本页.*勿.*改网.*手动重启/);
   assert.doesNotMatch(missed.visible('view-copy').textContent, /自动获取|192\.168\.8\.1/);
   late({ok: true, json: async () => ({ok: 1, reboot: 1})});

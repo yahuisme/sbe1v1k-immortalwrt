@@ -23,6 +23,12 @@ public partial class Wizard
     // Exercise the published window without opening a socket or a folder picker.
     internal async Task CheckPresentation()
     {
+        void StartSession(bool resume)
+        {
+            PrepareRun();
+            BeginSession(resume);
+        }
+
         void LayoutPage()
         {
             // The smoke-test Window is never shown. Lay out its content at a narrow client size.
@@ -167,12 +173,26 @@ public partial class Wizard
         if (Output.Text.Length != 0 || EmptyPath.Visibility != Visibility.Visible || Start.IsEnabled || Resume.IsEnabled ||
             !Notice.Text.Contains("目录不可用")) throw new InvalidOperationException("Stale backup destination");
         SetFolder(AppContext.BaseDirectory);
-        BeginSession(false);
+        ChooseDestination();
+        PrepareRun();
+        for (int pick = 0; pick < 2; pick++)
+        {
+            WaitForFirmware();
+            CheckSteps(2);
+            if (Destination.Visibility != Visibility.Visible || Session.Visibility != Visibility.Collapsed ||
+                Activity.IsIndeterminate || Output.Text != AppContext.BaseDirectory)
+                throw new InvalidOperationException("Busy while choosing firmware");
+            VerifyFirmware();
+            CheckSteps(2);
+            if (Session.Visibility != Visibility.Visible || !Activity.IsIndeterminate || Status.Text != "正在校验固件")
+                throw new InvalidOperationException("Premature boot while verifying firmware");
+        }
+        WaitForFirmware();
         ReturnToSetup(valid, "", true, false);
         if (Notice.Visibility != Visibility.Collapsed || !Start.IsEnabled || !Connected || BackupMode ||
             Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory)
             throw new InvalidOperationException("Cancelling the picker should return quietly");
-        BeginSession(false);
+        StartSession(false);
         ReturnToSetup(valid, "已停止。", false, true);
         if (Connection.Visibility != Visibility.Visible || Next.IsEnabled || !retryBackup)
             throw new InvalidOperationException("Cancelled backup lost the recovery page");
@@ -185,7 +205,7 @@ public partial class Wizard
         ContinueSetup(Next, new RoutedEventArgs());
         if (Start.Visibility == Visibility.Visible || Resume.Visibility != Visibility.Visible || !Resume.IsEnabled)
             throw new InvalidOperationException("Cancelled backup allowed a fresh installation");
-        BeginSession(true);
+        StartSession(true);
         ReturnToSetup(valid with { Label = "Old name" }, "下载失败", true, true);
         CheckSteps(2, true);
         LayoutPage();
@@ -205,7 +225,7 @@ public partial class Wizard
             BackupOnly.Visibility != Visibility.Collapsed || Resume.Visibility != Visibility.Visible || !Resume.IsEnabled ||
             !Equals(Resume.Content, "重新备份") || !BootHint.Text.Contains("保持供电"))
             throw new InvalidOperationException("Back enabled boot or installation during backup retry");
-        BeginSession(true);
+        StartSession(true);
         CheckSteps(3, true);
         PageReady(true);
         if (resetPrompted || Status.Text != "正在备份") throw new InvalidOperationException("Retry requested Reset");
@@ -226,7 +246,7 @@ public partial class Wizard
         ReturnToSetup(valid, "不兼容，已停止。", false, false);
         if (Connection.Visibility != Visibility.Visible || Notice.Text.Contains("仅备份") || !Notice.Text.Contains("已停止"))
             throw new InvalidOperationException("Unsafe retry");
-        BeginSession(false);
+        StartSession(false);
         using (var stopped = active = new CancellationTokenSource())
         {
             RequestStop();
@@ -235,7 +255,7 @@ public partial class Wizard
                 throw new InvalidOperationException("Power cue after cancellation");
         }
         active = null;
-        BeginSession(false);
+        StartSession(false);
         System.Windows.Media.Transform? held = null;
         foreach (var (cue, expected) in new[] { (Tftp.Cue.Ready, "按住 Reset，接通电源"),
                      (Tftp.Cue.FirstImage, "保持按住 Reset"), (Tftp.Cue.SecondImage, "保持按住 Reset") })
@@ -261,10 +281,10 @@ public partial class Wizard
             throw new InvalidOperationException("Missing release");
         ReturnToSetup(valid, StopMessage("不兼容，已停止。"), false, false);
         if (!Notice.Text.Contains("若仍按住 Reset，请松手")) throw new InvalidOperationException("Missing release on failure");
-        BeginSession(true);
+        StartSession(true);
         PageReady(true);
         if (StopMessage("已停止。").Zh != "已停止。") throw new InvalidOperationException("Unexpected Reset cue");
-        BeginSession(false);
+        StartSession(false);
         Prompt(Tftp.Cue.Ready);
         PageReady(false);
         BackupProgress(3L << 30, 7L << 30);
@@ -290,7 +310,7 @@ public partial class Wizard
         foreach (string profile in new[] { "mainline", "expanded", "large" })
         {
             bool large = profile == "large";
-            BeginSession(false);
+            StartSession(false);
             firmware = sample;
             Verified(saved with { Device = new(profile, true, true) }, false);
             LayoutPage();
@@ -333,7 +353,7 @@ public partial class Wizard
             if (attempted || !Status.Text.Contains("准备接收") || Status.Text.Contains("擦除"))
                 throw new InvalidOperationException("Prepare is RAM only");
         }
-        BeginSession(false);
+        StartSession(false);
         firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Spectrum, HasFwtool = false } };
         Verified(saved with { Device = new("qwrt", true, true) }, false);
         LayoutPage();
@@ -365,7 +385,7 @@ public partial class Wizard
             !Impact.Text.Contains("40") || Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth)
             throw new InvalidOperationException("Missing English QWRT warning");
         SetLanguage(false);
-        BeginSession(false);
+        StartSession(false);
         firmware = sample with { Info = new(Images.Mark.Mainline, 8 << 20, 123 << 20, 132 << 20) };
         Verified(saved with { Device = new("large", true, true) }, false);
         LayoutPage();
@@ -391,7 +411,7 @@ public partial class Wizard
         Verified(saved with { Device = new("large", true, true), CanMainline = false }, false);
         if (InstallOptions.Visibility != Visibility.Collapsed || Stop.Visibility != Visibility.Visible || !Cue.Text.Contains("布局"))
             throw new InvalidOperationException("No compatible layout must leave only backup actions");
-        BeginSession(false);
+        StartSession(false);
         firmware = sample;
         Verified(saved with { Device = new("large", false, true) }, false);
         if (Selection != Recovery.Plan.Mainline || KeepBoot.Visibility != Visibility.Collapsed || !Impact.Text.Contains("重建") ||
@@ -408,14 +428,14 @@ public partial class Wizard
         Verified(saved with { Device = new("large", false, true) }, false);
         if (InstallOptions.Visibility != Visibility.Collapsed || ShowBackup.Visibility != Visibility.Visible)
             throw new InvalidOperationException("No new large installation");
-        BeginSession(false);
+        StartSession(false);
         firmware = sample;
         Verified(saved with { Device = new("mainline", false, false) }, false);
         CheckSteps(4, true);
         if (InstallOptions.Visibility != Visibility.Collapsed || Stop.Visibility != Visibility.Visible ||
             ShowBackup.Visibility != Visibility.Visible || !Cue.Text.Contains("请勿刷写"))
             throw new InvalidOperationException("Unpaired recovery allowed a write");
-        BeginSession(false);
+        StartSession(false);
         firmware = sample;
         Verified(saved with { Device = new("factory", false, false, "tail", "env_crc") }, false);
         if (InstallOptions.Visibility != Visibility.Collapsed || !Cue.Text.Contains("CRC") ||
@@ -448,13 +468,13 @@ public partial class Wizard
                 throw new InvalidOperationException("Missing inline clipboard error");
         }
         finally { copyText = Clipboard.SetText; }
-        BeginSession(false);
+        StartSession(false);
         Verified(saved, false);
         CheckSteps(4, true);
         if (InstallOptions.Visibility != Visibility.Collapsed || !Equals(Stop.Content, "完成"))
             throw new InvalidOperationException("No firmware but write available");
         // Stop may reach the dispatcher after Directory.Move but before Published.
-        BeginSession(false);
+        StartSession(false);
         firmware = sample;
         using (var stop = active = new CancellationTokenSource())
         {
@@ -468,7 +488,7 @@ public partial class Wizard
         }
         active = null;
         done = null;
-        BeginSession(false);
+        StartSession(false);
         firmware = sample with { Pin = new string('a', 64), Info = sample.Info with { Layout = Images.Mark.Dual } };
         imageName = BootPins.FirmwareName;
         var automatic = Published(valid, saved, false);
@@ -561,7 +581,7 @@ public partial class Wizard
             if (!unknown && (!RequestStop() || !automatic.IsCompletedSuccessfully))
                 throw new InvalidOperationException("Safe exit did not complete");
             done = null;
-            BeginSession(false);
+            StartSession(false);
             firmware = sample;
             automatic = Published(valid, saved, false);
         }
@@ -576,7 +596,7 @@ public partial class Wizard
             !Equals(Stop.Content, "退出说明") || InstallOptions.Visibility != Visibility.Collapsed)
             throw new InvalidOperationException("Device failure must not await reboot or allow retry");
         done = null;
-        BeginSession(false);
+        StartSession(false);
         if (writeFailed) throw new InvalidOperationException("Stale write failure");
         firmware = sample;
         automatic = Published(valid, saved, false);
@@ -618,7 +638,7 @@ public partial class Wizard
         CheckSteps(2, true);
         foreach (bool resume in new[] { false, true })
         {
-            BeginSession(resume);
+            StartSession(resume);
             CheckSteps(3, true);
             if (attempted || installing || writeRequestConfirmed || firmware != null || Standard.IsChecked != true ||
                 InstallOptions.Visibility != Visibility.Collapsed || ShowBackup.Visibility != Visibility.Collapsed)

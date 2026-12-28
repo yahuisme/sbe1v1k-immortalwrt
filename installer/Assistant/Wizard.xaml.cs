@@ -167,11 +167,11 @@ public partial class Wizard : Window
         }
     }
 
-    void Navigate(FrameworkElement page)
+    void Navigate(FrameworkElement page, bool verifying = false)
     {
         foreach (var panel in new[] { Connection, Destination, Session, Success })
             panel.Visibility = panel == page ? Visibility.Visible : Visibility.Collapsed;
-        Step(page == Connection ? 1 : page == Destination ? 2 : page == Success ? 5 : 3,
+        Step(page == Connection ? 1 : page == Destination || verifying ? 2 : page == Success ? 5 : 3,
             BackupMode);
         // Never fade time-sensitive Reset instructions or errors.
         if (page != Session && page != Success && IsVisible && SystemParameters.ClientAreaAnimation)
@@ -439,7 +439,7 @@ public partial class Wizard : Window
         });
     }
 
-    void BeginSession(bool resume)
+    void PrepareRun()
     {
         resetPrompted = false;
         operation = Operation.Folder;
@@ -451,13 +451,37 @@ public partial class Wizard : Window
         InstallOptions.Visibility = ShowBackup.Visibility = Visibility.Collapsed;
         backup = null;
         Records.IsExpanded = false;
-        Navigate(Session);
+        Notify("");
+        Destination.IsEnabled = false;
+    }
+
+    void WaitForFirmware()
+    {
+        Activity.IsIndeterminate = false;
+        if (Destination.Visibility != Visibility.Visible) Navigate(Destination);
+    }
+
+    void ShowActivity()
+    {
         Stop.Visibility = Visibility.Visible;
         Caption(Stop, new UiText("停止", "Stop"));
         Stop.IsEnabled = true;
         Activity.Visibility = Visibility.Visible;
         Activity.IsIndeterminate = true;
         Caption(ProgressLabel, "");
+    }
+
+    void VerifyFirmware()
+    {
+        Navigate(Session, verifying: true);
+        ShowActivity();
+        Present(Power, new UiText("正在校验固件", "Verifying firmware"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
+    }
+
+    void BeginSession(bool resume)
+    {
+        Navigate(Session);
+        ShowActivity();
         if (resume) Present(BackupIcon, new UiText("正在准备备份", "Preparing backup"), new UiText("保持网线连接。", "Keep Ethernet connected."));
         else Present(Power, new UiText("正在准备引导", "Preparing to boot"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
     }
@@ -525,6 +549,7 @@ public partial class Wizard : Window
 
     void ReturnToSetup(Link link, UiText message, bool retry, bool atPage)
     {
+        Destination.IsEnabled = true;
         SetRetry(atPage);
         bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected) && selected.SameAdapter(link);
         if (retry && valid && Connected)
@@ -555,7 +580,7 @@ public partial class Wizard : Window
         bool full = FullBackup.IsChecked == true;
         using var cts = active = new CancellationTokenSource();
         var token = cts.Token;
-        BeginSession(resume);
+        PrepareRun();
         UiText message = "";
         bool checkingFolder = true, atPage = resume, retry = false;
         try
@@ -572,13 +597,14 @@ public partial class Wizard : Window
                     bool automatic = path != null;
                     if (!automatic)
                     {
+                        WaitForFirmware();
                         var picker = new OpenFileDialog { Filter = T("所有文件|*.*", "All files|*.*"), AddExtension = false,
                             Title = T("选择 SBE1V1K sysupgrade 固件（校验后自动引导并备份）", "Choose SBE1V1K sysupgrade firmware (boot and backup start after verification)") };
                         if (picker.ShowDialog(this) != true) { retry = true; return; }
                         path = picker.FileName;
                     }
                     imageName = Path.GetFileName(path!);
-                    Present(Power, new UiText("正在校验固件", "Verifying firmware"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
+                    VerifyFirmware();
                     try
                     {
                         firmware = await Task.Run(() => automatic
@@ -589,6 +615,7 @@ public partial class Wizard : Window
                     {
                         token.ThrowIfCancellationRequested();
                         Log(UiText.Error(ex));
+                        WaitForFirmware();
                         if (MessageBox.Show(this, UiText.Error(ex).Get(english) + T("\n请核对来源。重新选择固件？", "\nCheck the source. Choose another file?"), T("固件校验失败", "Firmware Verification Failed"),
                             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                         { outcome = Outcome.Failed; retry = true; return; }
@@ -597,8 +624,8 @@ public partial class Wizard : Window
                 }
                 token.ThrowIfCancellationRequested();
                 Log(Verification(firmware) + " · " + imageName);
-                Present(Power, new UiText("正在准备引导", "Preparing to boot"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
             }
+            BeginSession(resume);
             operation = resume ? Operation.RecoveryPage : Operation.Boot;
             var saved = await Task.Run(async () =>
             {
