@@ -7,15 +7,7 @@
  'require request';
  'require network';
  'require ui';
-@@ -8,6 +7,7 @@
- 'require tools.prng as random';
- 
- return view.extend({
-+
- 	callFrequencyList: rpc.declare({
- 		object: 'iwinfo',
- 		method: 'freqlist',
-@@ -68,7 +68,6 @@
+@@ -68,7 +67,6 @@
  
  			line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
  			text.setAttribute('style', 'fill:'+color+';font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000');
@@ -23,7 +15,7 @@
  
  			group.appendChild(line);
  			group.appendChild(text);
-@@ -77,13 +76,13 @@
+@@ -77,13 +75,13 @@
  			scanCache[res.bssid].graph = { group : group, line : line, text : text };
  		}
  
@@ -38,7 +30,7 @@
  					scanCache[res.bssid].graph["main"] = main;
  				}
  				const main_offset = offset_tbl[res.channel];
-@@ -185,28 +184,28 @@
+@@ -185,78 +183,64 @@
  			}
  		}
  		createGraphHLine(G,curr_offset+step, 0.1, 1);
@@ -61,6 +53,9 @@
 +		if (!radio.graph.col_width)
 +			this.create_channel_graph(radio.graph, radio.channels, radio.band);
 +
++		for (const entry of Object.values(radio.scanCache))
++			entry.graph?.group.remove();
++		const scanCache = radio.scanCache = {};
 +		cbi_update_table(radio.table, [], E('em', { class: 'spinning' }, _('Starting wireless scan...')));
  		let q;
  
@@ -73,34 +68,112 @@
  			const table = radio.table;
  			const chan_analysis = radio.graph;
 -			const scanCache = radio.scanCache;
-+			for (const entry of Object.values(radio.scanCache))
-+				entry.graph?.group.remove();
-+			const scanCache = radio.scanCache = {};
  			const band = radio.band;
  
  			const rows = [];
-@@ -219,7 +218,8 @@
- 				scanCache[res.bssid].data.stale = false;
- 			}
  
+-			for (let res of results) {
+-				if (scanCache[res.bssid] == null)
+-					scanCache[res.bssid] = {};
+-
+-				scanCache[res.bssid].data = res;
+-				scanCache[res.bssid].data.stale = false;
+-			}
+-
 -			if (band + 'g' == radio.dev.get('band')) {
-+			if (local_wifi?.bssid && /^(?:HT|VHT|HE|EHT)\d+/.test(local_wifi.htmode) &&
-+			    band + 'g' == radio.dev.get('band')) {
- 				if (scanCache[local_wifi.bssid] == null)
- 					scanCache[local_wifi.bssid] = {};
- 
-@@ -253,10 +253,6 @@
- 					]);
- 				}
- 			}
+-				if (scanCache[local_wifi.bssid] == null)
+-					scanCache[local_wifi.bssid] = {};
+-
+-				scanCache[local_wifi.bssid].data = local_wifi;
+-
+-				if (chan_analysis.offset_tbl[local_wifi.channel] != null && local_wifi.center_chan1) {
+-					const center_channels = [local_wifi.center_chan1];
+-					const chan_width_text = local_wifi.htmode.replace(/[EV]*H[TE]/,''); /* Handle HT VHT HE EHT */
+-					let chan_width = parseInt(chan_width_text)/10;
+-
+-					if (local_wifi.center_chan2) {
+-						center_channels.push(local_wifi.center_chan2);
+-						chan_width = 8;
+-					}
+-
+-					local_wifi.signal = -10;
+-					local_wifi.ssid = 'Local Interface';
+-					q = Math.min((local_wifi.signal + 110) / 70 * 100, 100);
+-
+-					this.add_wifi_to_graph(chan_analysis, local_wifi, scanCache, center_channels, chan_width);
+-					rows.push([
+-						this.render_signal_badge(q, local_wifi.signal),
+-						[
+-							E('span', { 'style': 'color:'+scanCache[local_wifi.bssid].color }, '⬤ '),
+-							local_wifi.ssid
+-						],
+-						'%d'.format(local_wifi.channel),
+-						'%h MHz'.format(chan_width_text),
+-						'%h'.format(local_wifi.mode),
+-						'%h'.format(local_wifi.bssid)
+-					]);
+-				}
+-			}
 -
 -			for (let k in scanCache)
 -				if (scanCache[k].data.stale)
 -					results.push(scanCache[k].data);
++			let localBssid;
++			if (local_wifi?.bssid && local_wifi.center_chan1 && local_wifi.frequency > 0 &&
++			    /^(?:HT|VHT|HE|EHT)\d+/.test(local_wifi.htmode) &&
++			    radio.freq.some(f => f.band == band && f.channel === local_wifi.channel && f.mhz === local_wifi.frequency)) {
++				localBssid = local_wifi.bssid;
++				scanCache[localBssid] = {};
++				const center_channels = [local_wifi.center_chan1];
++				const chan_width_text = local_wifi.htmode.replace(/[EV]*H[TE]/,''); /* Handle HT VHT HE EHT */
++				let chan_width = parseInt(chan_width_text)/10;
++
++				if (local_wifi.center_chan2) {
++					center_channels.push(local_wifi.center_chan2);
++					chan_width = 8;
++				}
++
++				local_wifi.signal = -10;
++				local_wifi.ssid = 'Local Interface';
++				q = Math.min((local_wifi.signal + 110) / 70 * 100, 100);
++
++				this.add_wifi_to_graph(chan_analysis, local_wifi, scanCache, center_channels, chan_width);
++				rows.push([
++					this.render_signal_badge(q, local_wifi.signal),
++					[
++						E('span', { 'style': 'color:'+scanCache[local_wifi.bssid].color }, '⬤ '),
++						local_wifi.ssid
++					],
++					'%d'.format(local_wifi.channel),
++					'%h MHz'.format(chan_width_text),
++					'%h'.format(local_wifi.mode),
++					'%h'.format(local_wifi.bssid)
++				]);
++			}
  
  			results.sort(function(a, b) {
  				if (a.channel !== b.channel)
-@@ -385,11 +381,10 @@
+@@ -284,11 +268,12 @@
+ 				let chan_width = 2;
+ 
+ 				/* Skip WiFi not supported by the current band */
+-				if (band != res.band)
++				if (band != res.band || res.bssid === localBssid)
+ 					continue;
+ 				if (chan_analysis.offset_tbl[res.channel] == null)
+ 					continue;
+ 
++				scanCache[res.bssid] ??= {};
+ 				res.channel_width = "20 MHz";
+ 				if (res.ht_operation != null) {
+ 					/* Detect 40 MHz operation by looking for the presence of
+@@ -379,17 +364,14 @@
+ 					E('span', { 'style': s }, '%h'.format(res.mode)),
+ 					E('span', { 'style': s }, '%h'.format(res.bssid))
+ 				]);
+-
+-				scanCache[res.bssid].data.stale = true;
+ 			}
  
  			cbi_update_table(table, rows);
  
@@ -116,7 +189,7 @@
  	},
  
  	radios: {},
-@@ -415,7 +410,7 @@
+@@ -415,7 +397,7 @@
  				for (let d of data) {
  					ret[d.getName()] = { dev : d };
  
@@ -125,7 +198,7 @@
  					.then(L.bind(function(radio, data) {
  						ret[radio.getName()].freq = data;
  					}, this, d)));
-@@ -445,9 +440,10 @@
+@@ -445,9 +427,10 @@
  				[6] : { title: '6GHz', channels: [] },
  			};
  
@@ -138,7 +211,7 @@
  					bands[freq.band].channels.push(freq.channel);
  			});
  
-@@ -472,10 +468,10 @@
+@@ -472,10 +455,11 @@
  					graph: csvg,
  					offset_tbl: {},
  					col_width: 0,
@@ -148,10 +221,11 @@
 -				this.radios[ifname+band] = {
 +				const radio = this.radios[ifname+band] = {
 +					channels: bands[band].channels,
++					freq: wifiDevs[ifname].freq,
  					dev: wifiDevs[ifname].dev,
  					band: band,
  					graph: graph_data,
-@@ -484,18 +480,21 @@
+@@ -484,18 +468,21 @@
  					loadedOnce: false,
  				};
  

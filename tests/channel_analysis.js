@@ -13,7 +13,8 @@ function E(tag, attrs = {}, children = []) {
     el.append(...[children].flat());
     return el;
 }
-const freqs = [{ band: 2, channel: 1 }, { band: 5, channel: 36 }, { band: 6, channel: 37 }];
+String.prototype.format = function(...args) { return this.replace(/%[dhs]/g, () => args.shift()); };
+const freqs = [{ band: 2, channel: 1 }, { band: 5, channel: 36, mhz: 5180 }, { band: 6, channel: 37 }];
 async function page(configs, frequencies = freqs, board = {}) {
     const network = fs.readFileSync(process.argv[3], 'utf8');
     const device = network.slice(network.indexOf('WifiDevice = baseclass.extend(')).split('\n});')[0] + '\n});';
@@ -49,6 +50,21 @@ async function render(...args) {
     assert.equal((await render([{ band: '5g' }, { radio: '0' }])).length, 6);
     assert.deepEqual(await render(layout, []), []);
     assert.deepEqual(await render(layout, [freqs[1]]), ['radio1 (5GHz)']);
+    const ap = { bssid: '00:11:22:33:44:55', channel: 36, center_chan1: 36, htmode: 'HE20', frequency: 5180 };
+    const scan = async () => [{ ...ap, band: 5, signal: -55, ssid: 'Neighbor' }];
+    const { view: single } = await page([{ band: '5g', radio: '0', scan }]);
+    single.active_tab = 'radio05';
+    const { graph, table } = single.radios.radio05;
+    for (const frequency of [5180, 6130]) {
+        single.callInfo = async () => ({ ...ap, frequency });
+        await single.handleScanRefresh();
+        assert.equal(table.textContent, '1');
+        assert.equal(graph.graph.querySelector('g text').textContent, frequency === 5180 ? 'Local Interface' : 'Neighbor');
+    }
+    single.radios.radio05.dev.getScanList = async () => { throw new Error('offline'); };
+    await single.handleScanRefresh();
+    assert.equal(table.textContent, 'Error');
+    assert.equal(graph.graph.querySelector('g'), null);
     const calls = [];
     let fail = false;
     const configs = [1, 0].map((radio, i) => ({
