@@ -116,6 +116,7 @@ async function powerTests() {
         const select = await render(list, '25');
         assert.equal(select.value, '25');
         assert.equal(select.selectedOptions[0].disabled, !list.includes(25));
+        assert.equal(select.selectedOptions[0].textContent, list.includes(25) ? '25 dBm (316 mW)' : '25 dBm');
         assert(!select.querySelector('[value="255"]'));
         select.value = '';
         assert.equal(select.value, '');
