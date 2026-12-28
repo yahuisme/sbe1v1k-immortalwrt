@@ -34,6 +34,22 @@ class Drivers(unittest.TestCase):
                       'NL80211_FREQUENCY_ATTR_DISABLED', 'limit->mhz', 'limit.dbm < 0']:
             self.assertIn(token, added)
 
+    def test_disabled_power_lookup(self):
+        delta = (PAYLOAD / 'iwinfo/999-fix-txpower-list.patch').read_text()
+        added = '\n'.join(line[1:] for line in delta.splitlines() if line.startswith('+'))
+        self.assertIn('limit.mhz = nl80211_disabled_freq(ifname);', added)
+        helper = added.split('static int nl80211_disabled_freq(', 1)[1].split('\n}', 1)[0]
+        for field in ('disabled', 'band', 'channel'):
+            self.assertIn(f'uci_lookup_option_string(uci_ctx, s, "{field}")', helper)
+        for band in ('2g', '5g', '6g'):
+            self.assertIn(f'strcmp(band, "{band}")', helper)
+        self.assertIn('nl80211_channel2freq(ch, "g", 0)', helper)
+        self.assertIn('nl80211_channel2freq(ch, "a", 0)', helper)
+        self.assertIn('strcmp(disabled, "1")', helper)
+        self.assertNotIn('"txpower"', helper)
+        self.assertLess(added.index('nl80211_get_frequency(ifname'),
+                        added.index('limit.mhz = nl80211_disabled_freq(ifname)'))
+
     def test_payload(self):
         from scripts.drivers import PAYLOAD as expected
         self.assertEqual({p.relative_to(PAYLOAD).as_posix() for p in PAYLOAD.rglob('*.patch')}, set(expected))
