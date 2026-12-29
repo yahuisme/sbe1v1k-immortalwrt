@@ -15,6 +15,7 @@ BOARD = 'askey,sbe1v1k'
 PREFIX = f'sysupgrade-{PROFILE}'
 APPS = ('sbe1v1k-fancontrol', 'wifi7', 'homeproxy', 'ttyd', 'wol')
 REQUIRED = {pkg for app in APPS for pkg in (f'luci-app-{app}', f'luci-i18n-{app}-zh-cn')} | {
+    'luci-app-package-manager', 'luci-theme-bootstrap',
     'luci-base', 'luci-i18n-base-zh-cn', 'kmod-hwmon-pwmfan', 'kmod-ath12k',
     'ipq-wifi-askey_sbe1v1k', 'kmod-qcom-ppe', 'hostapd-utils', 'ttyd', 'etherwake',
     'sing-box-tiny', 'ip-full', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun', 'curl',
@@ -26,7 +27,7 @@ CONFIG = {f'PACKAGE_{name}' for name in REQUIRED} | {
 }
 
 
-def check_config(text):
+def config_values(text):
     values = {}
     for line in text.splitlines():
         if line.startswith('CONFIG_') and '=' in line:
@@ -35,6 +36,15 @@ def check_config(text):
         elif line.startswith('# CONFIG_') and line.endswith(' is not set'):
             name = line.removeprefix('# CONFIG_').removesuffix(' is not set')
             values.setdefault(name, []).append('n')
+    return values
+
+
+def check_config(text, requested=''):
+    values = config_values(text)
+    for name, wanted in config_values(requested).items():
+        actual = values.get(name, ['n'])
+        if len(wanted) != 1 or actual != wanted:
+            raise ValueError(f'{name} wanted {wanted}, got {actual}')
     invalid = sorted(name for name in CONFIG if values.get(name) != ['y'])
     full = values.get('PACKAGE_sing-box', ['n'])
     if invalid or full != ['n']:
@@ -196,7 +206,7 @@ def collect(output):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--check-config']:
-        check_config(Path('.config').read_text())
+    if sys.argv[1] == '--check-config':
+        check_config(Path('.config').read_text(), Path(sys.argv[2]).read_text())
     else:
         collect(Path(sys.argv[1]))

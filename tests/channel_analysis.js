@@ -21,7 +21,11 @@ async function page(configs, frequencies = freqs, board = {}) {
     const { getRadioBand } = Function('baseclass', '_state', `let WifiDevice; ${device} return WifiDevice;`)({extend: v => v}, board);
     const devices = configs.map((cfg, i) => ({ getName: () => `radio${i}`, get: k => cfg[k], isDisabled: () => cfg.disabled === '1', getRadioBand, getScanList: cfg.scan }));
     const env = {
-        view: { extend: v => v }, rpc: { declare: ({ method }) => async name => {
+        view: { extend: v => v }, rpc: { declare: ({ method, reject, nobatch }) => async name => {
+            if (method === 'scan') {
+                assert(reject && nobatch);
+                return devices.find(d => d.getName() === name).getScanList();
+            }
             if (method === 'info') return { bssid: '00:11:22:33:44:55', channel: 36, center_chan1: 36 };
             return frequencies;
         } },
@@ -29,7 +33,7 @@ async function page(configs, frequencies = freqs, board = {}) {
         ui: { createHandlerFn: (v, k) => v[k].bind(v), tabs: { initTabGroup() {} } }, poll: { add() {} },
         L: { bind: (fn, self, ...args) => fn.bind(self, ...args), resource: s => s },
         document, E, _: s => s, random: { derive_color: () => '#123456' },
-        cbi_update_table(table, rows, placeholder) { table.textContent = rows.length || placeholder || 'empty'; },
+        cbi_update_table(table, rows, placeholder) { table.width = rows[0]?.[3]?.textContent; table.textContent = rows.length || placeholder || 'empty'; },
         requestAnimationFrame() {}
     };
     const view = Function(...Object.keys(env), fs.readFileSync(process.argv[2], 'utf8'))(...Object.values(env));
@@ -100,10 +104,49 @@ async function render(...args) {
     refresh();
     await view.radios[view.active_tab].pending;
     assert.equal(tabs[1].querySelector('table').textContent, 'Error');
+    assert.equal(view.radios[view.active_tab].loadedOnce, false);
     fail = false;
-    refresh();
+    activate(1);
     await view.radios[view.active_tab].pending;
     assert.equal(tabs[1].querySelector('table').textContent, 'empty');
     assert.deepEqual(calls, [0, 0, 1, 1, 1]);
     console.log('Channel analysis: shared PHY, band mapping, initial scan, refresh, deduplication and retry OK');
 })();
+async function geometry() {
+    const f = [36,40,44,48,52,56,60,64,100,104,108,112].map(channel => ({band:5, channel, mhz:5000+5*channel}));
+    const op = {channel_width:80, center_freq_1:42};
+    const scan = async () => [{bssid:'11:22:33:44:55:66', channel:36, band:5, signal:-50, vht_operation:op}];
+    const { view } = await page([{band:'5g', radio:'0', scan}], f);
+    view.active_tab = 'radio05';
+    const { graph, table } = view.radios.radio05;
+    Object.defineProperty(graph.graph, 'offsetWidth', {value:642});
+    const lines = async second => {
+        op.center_freq_2 = second;
+        await view.handleScanRefresh();
+        return Array.from(graph.graph.querySelectorAll('g polyline[style*="stroke"]'), n => n.getAttribute('points'));
+    };
+    const first = await lines(0);
+    assert.equal(first.length, 1);
+    const split = await lines(106);
+    assert.equal(table.width, '80+80 MHz');
+    assert.equal(split.length, 2);
+    assert.equal(split[0], first[0]);
+    assert.notEqual(split[0], split[1]);
+    assert.equal((await lines(50)).length, 1);
+    assert.equal(table.width, '160 MHz');
+    assert.deepEqual(await lines(106), split);
+    console.log('OK: separate and contiguous centers');
+}
+async function channel2() {
+    const { view } = await page([{band:'6g', radio:'0', scan:async () => []}],
+        [2,1,5,9].map(channel => ({band:6,channel,mhz:channel === 2 ? 5935 : 5950+channel*5})));
+    view.active_tab = 'radio06';
+    const { graph } = view.radios.radio06;
+    Object.defineProperty(graph.graph, 'offsetWidth', {value:642});
+    await view.handleScanRefresh();
+    assert(graph.offset_tbl[2] < graph.offset_tbl[1]);
+    assert.equal(graph.offset_tbl[3], (graph.offset_tbl[1] + graph.offset_tbl[5]) / 2);
+    console.log('OK: 5935 MHz precedes 5955 MHz');
+}
+for (const test of [geometry, channel2])
+    test().catch(e => { console.error(e); process.exitCode = 1; });

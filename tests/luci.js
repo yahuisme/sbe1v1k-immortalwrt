@@ -32,6 +32,10 @@ const freqs = [{ band: 2, channel: 1 }, { band: 5, channel: 36 }, { band: 6, cha
     { band: 6, channel: 5, restricted: true, flags: ['no_ir'] }];
 const radios = ['6G', '2G', '5G'].map((key, index) => ({ index, bands: { [key]: {} } }));
 const wlan = { wl0: { path: ['shared'], info: { radios, bands: { '5G': { max_width: 80 } } } } };
+const formCode = source(base + 'form.js');
+const equal = formCode.slice(formCode.indexOf('function isEqual(')).split('\n};')[0] + '\n};';
+const parseBody = formCode.slice(formCode.indexOf('parse(section_id) {')).split('\n\t},')[0];
+const parse = Function('_', `${equal} return ({${parseBody}\n}}).parse;`)(s => s);
 async function editor(cfg, inventory = wlan, list = freqs) {
     const uci = { unset: (c, s, k) => delete cfg[k], get: (c, s, k) => cfg[k], set: (c, s, k, v) => { cfg[k] = v; } };
     const dev = Function('baseclass', '_state', 'uci', 'L', `let WifiDevice; ${device} return WifiDevice;`)(baseclass, {wlan: inventory}, uci, L);
@@ -46,8 +50,39 @@ async function editor(cfg, inventory = wlan, list = freqs) {
     const el = field.renderWidget('test');
     const select = name => el.querySelector('.' + name);
     return { field, select, values: n => Array.from(select(n).options, o => o.value),
-        change(n, v) { select(n).value = v; select(n).dispatchEvent(new document.defaultView.Event('change')); },
+        change(n, v) { select(n).value = v; select(n).dispatchEvent(new document.defaultView.Event('change', {bubbles:true})); },
         save: () => field.write('test', field.formvalue('test')) };
+}
+async function indoorTests() {
+    const cfg = { band: '6g', channel: '37', htmode: 'HE20' };
+    const e = await editor(cfg, wlan, [...freqs, {band:6, channel:37, no_outdoor:true}, {band:6, channel:41}]);
+    assert.equal(e.select('restricted_channel').style.display, '');
+    e.change('channel', '41');
+    assert.equal(e.select('restricted_channel').style.display, 'none');
+    e.change('channel', '37');
+    assert.equal(e.select('restricted_channel').style.display, '');
+    e.change('channel', 'auto');
+    assert.equal(e.select('restricted_channel').style.display, 'none');
+    console.log('OK: filtered channel warnings');
+}
+async function retainedTests() {
+    const cfg = {phy:'wl0', radio:'0', band:'6g', channel:'5', htmode:'EHT320'};
+    const e = await editor(cfg);
+    const field = Object.assign({isValid: () => true, isActive: () => true, stripTags: () => 'Frequency',
+        getValidationError: () => '', rmempty:true, remove: () => assert.fail('unexpected removal')}, e.field);
+    assert.equal(e.select('channel').selectedIndex, -1);
+    await parse.call(field, 'test');
+    e.change('htmode', 'EHT80');
+    await assert.rejects(parse.call(field, 'test'), /Channel|invalid/);
+    assert.match(e.select('frequency-error').textContent, /Channel/);
+    assert.equal(e.select('frequency-error').hidden, false);
+    assert.equal(cfg.htmode, 'EHT320');
+    assert.equal(cfg.channel, '5');
+    e.change('channel', '1');
+    await parse.call(field, 'test');
+    assert.equal(e.select('frequency-error').hidden, true);
+    assert.deepEqual([cfg.htmode, cfg.channel], ['EHT80','1']);
+    console.log('OK: preserve, reject incomplete edit, then save');
 }
 async function radioTests() {
     const cfg = { phy: 'wl0', radio: '0', disabled: '1', band: '6g', channel: '1', htmode: 'EHT320' };
@@ -121,6 +156,10 @@ async function powerTests() {
         select.value = '';
         assert.equal(select.value, '');
     }
+    const saved = await render([23], '17.5');
+    assert.equal(saved.value, '17.5');
+    assert.equal(saved.selectedOptions[0].textContent, '17.5 dBm (56 mW)');
+    assert(saved.selectedOptions[0].disabled);
     assert.equal((await render([], '23')).selectedOptions[0].textContent, '23 dBm (199 mW)');
     assert.equal((await render([255], null)).value, '');
     assert.equal((await render([0, 23], '0')).value, '0');
@@ -195,3 +234,5 @@ async function storageTests() {
 temperatureTests().catch(e => { console.error(e); process.exitCode = 1; });
 radioTests().catch(e => { console.error(e); process.exitCode = 1; });
 storageTests().catch(e => { console.error(e); process.exitCode = 1; });
+for (const test of [indoorTests, retainedTests])
+    test().catch(e => { console.error(e); process.exitCode = 1; });

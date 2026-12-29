@@ -37,7 +37,6 @@ for name in "${recipes[@]}"; do
     cp -a -- "$stage/packages/$name" "package/$name"
 done
 # Force the native metadata scan to see the imported providers.
-rm -rf tmp/info
-rm -f tmp/.packageinfo
+rm -f tmp/info/.*packageinfo* tmp/.packageinfo
 printf 'yahuisme/packages\t%s\t%s\n' "$url" "$revision" > .custom-revisions.tsv
 printf 'Custom packages source: %s\n' "$revision"

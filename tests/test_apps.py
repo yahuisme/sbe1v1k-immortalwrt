@@ -13,7 +13,8 @@ RECIPES = ('luci-app-wifi7', 'luci-app-sbe1v1k-fancontrol', 'luci-app-homeproxy'
 REQUIRED = {item for a in APPS for item in (f'luci-app-{a}', f'luci-i18n-{a}-zh-cn')} | {
     'ttyd', 'etherwake', 'sing-box-tiny', 'ip-full', 'kmod-nft-tproxy', 'kmod-tun',
     'kmod-inet-diag', 'hostapd-utils', 'curl', 'kmod-hwmon-pwmfan', 'kmod-ath12k',
-    'ipq-wifi-askey_sbe1v1k', 'kmod-qcom-ppe', 'luci-base', 'luci-i18n-base-zh-cn'}
+    'ipq-wifi-askey_sbe1v1k', 'kmod-qcom-ppe', 'luci-base', 'luci-i18n-base-zh-cn',
+    'luci-app-package-manager', 'luci-theme-bootstrap'}
 
 
 class Integration(unittest.TestCase):
@@ -64,6 +65,13 @@ class Integration(unittest.TestCase):
                        'USE_APK', 'LUCI_LANG_zh_Hans', 'CCACHE', 'ATH12K_THERMAL'):
             config[symbol] = f'CONFIG_{symbol}=y'
         check_config('\n'.join(config.values()))
+        request = 'CONFIG_PACKAGE_example=y\nCONFIG_OTHER=n\n'
+        valid = '\n'.join(config.values()) + '\n'
+        check_config(valid + 'CONFIG_PACKAGE_example=y', request)
+        for change in ('', 'CONFIG_PACKAGE_example=m', 'CONFIG_PACKAGE_example=y\nCONFIG_OTHER=y',
+                       'CONFIG_PACKAGE_example=y\n# CONFIG_PACKAGE_example is not set'):
+            with self.assertRaisesRegex(ValueError, 'PACKAGE_example|OTHER'):
+                check_config(valid + change, request)
         for pkg, line in config.items():
             with self.subTest(pkg=pkg):
                 if pkg in installed:
@@ -129,7 +137,10 @@ endef
                 stale = root / 'tmp/info/.packageinfo'
                 stale.parent.mkdir(parents=True, exist_ok=True)
                 stale.touch()
+                target = stale.with_name('.targetinfo-qualcommbe')
+                target.touch()
                 install(True)
+                self.assertTrue(target.exists())
                 gated = ' '.join('+PACKAGE_libcurl-gnutls:' + dep for dep in ('libgnutls', 'libidn2', 'zlib'))
                 self.assertEqual(curl.read_text(), original.replace('+libgnutls +libidn2 +zlib', gated))
                 self.assertFalse(stale.exists())

@@ -7,30 +7,148 @@
  'require request';
  'require network';
  'require ui';
-@@ -68,7 +67,6 @@
+@@ -12,6 +11,16 @@
+ 		object: 'iwinfo',
+ 		method: 'freqlist',
+ 		params: [ 'device' ],
++		expect: { results: [] }
++	}),
++
++	// Unlike general wireless surveys, a failed scan must not look like an empty tab.
++	callScan: rpc.declare({
++		object: 'iwinfo',
++		method: 'scan',
++		params: [ 'device' ],
++		nobatch: true,
++		reject: true,
+ 		expect: { results: [] }
+ 	}),
  
- 			line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
+@@ -57,59 +66,64 @@
+ 		const step = chan_analysis.col_width;
+ 		const height_diff = (height-(height-(res.signal*-4)));
+ 
+-		if (scanCache[res.bssid].color == null)
+-			scanCache[res.bssid].color = random.derive_color(res.bssid);
+-
+-		if (scanCache[res.bssid].graph == null || scanCache[res.bssid].graph === undefined) {
+-			const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+-			const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+-			const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+-			const color = scanCache[res.bssid].color;
+-
+-			line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
++		const entry = scanCache[res.bssid];
++		const ns = 'http://www.w3.org/2000/svg';
++		if (entry.color == null)
++			entry.color = random.derive_color(res.bssid);
++		const color = entry.color;
++
++		if (entry.graph == null) {
++			const group = document.createElementNS(ns, 'g');
++			const text = document.createElementNS(ns, 'text');
  			text.setAttribute('style', 'fill:'+color+';font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000');
 -			text.appendChild(document.createTextNode(res.ssid || res.bssid));
- 
- 			group.appendChild(line);
+-
+-			group.appendChild(line);
  			group.appendChild(text);
-@@ -77,13 +75,13 @@
- 			scanCache[res.bssid].graph = { group : group, line : line, text : text };
- 		}
- 
-+		scanCache[res.bssid].graph.text.textContent = res.ssid || res.bssid;
- 		channels.forEach(function(channel) {
- 			if (channel_width > 2) {
- 				if (!("main" in scanCache[res.bssid].graph)) {
- 					const main = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
- 					main.setAttribute('style', 'fill:url(#GradientVerticalCenteredBlack)');
- 					scanCache[res.bssid].graph.group.appendChild(main);
+-
+ 			chan_analysis.graph.firstElementChild.appendChild(group);
+-			scanCache[res.bssid].graph = { group : group, line : line, text : text };
+-		}
+-
+-		channels.forEach(function(channel) {
+-			if (channel_width > 2) {
+-				if (!("main" in scanCache[res.bssid].graph)) {
+-					const main = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+-					main.setAttribute('style', 'fill:url(#GradientVerticalCenteredBlack)');
+-					scanCache[res.bssid].graph.group.appendChild(main);
 -					chan_analysis.graph.firstElementChild.lastElementChild.appendChild(main);
- 					scanCache[res.bssid].graph["main"] = main;
- 				}
- 				const main_offset = offset_tbl[res.channel];
-@@ -185,78 +183,64 @@
+-					scanCache[res.bssid].graph["main"] = main;
+-				}
+-				const main_offset = offset_tbl[res.channel];
+-				const points = [
+-					(main_offset-(step*(2  )))+','+height,
+-					(main_offset-(step*(2-1)))+','+height_diff,
+-					(main_offset+(step*(2-1)))+','+height_diff,
+-					(main_offset+(step*(2  )))+','+height
+-				];
+-				scanCache[res.bssid].graph.main.setAttribute('points', points);
+-			}
+-
+-			const chan_offset = offset_tbl[channel];
+-			const points = [
+-				(chan_offset-(step*(channel_width  )))+','+height,
+-				(chan_offset-(step*(channel_width-1)))+','+height_diff,
+-				(chan_offset+(step*(channel_width-1)))+','+height_diff,
+-				(chan_offset+(step*(channel_width  )))+','+height
++			entry.graph = { group: group, lines: [], text: text };
++		}
++
++		const graph = entry.graph;
++		function points(channel, width) {
++			const offset = offset_tbl[channel];
++			return [
++				(offset-step*width)+','+height,
++				(offset-step*(width-1))+','+height_diff,
++				(offset+step*(width-1))+','+height_diff,
++				(offset+step*width)+','+height
+ 			];
+-
+-			scanCache[res.bssid].graph.text.setAttribute('x', offset_tbl[res.channel]-step);
+-			scanCache[res.bssid].graph.text.setAttribute('y', height_diff - 2);
+-			scanCache[res.bssid].graph.line.setAttribute('points', points);
+-			scanCache[res.bssid].graph.group.style.zIndex = res.signal*-1;
+-			scanCache[res.bssid].graph.group.style.opacity = res.stale ? '0.5' : null;
+-		})
++		}
++
++		channels = channels.filter(channel => Number.isFinite(offset_tbl[channel]));
++		while (graph.lines.length > channels.length)
++			graph.lines.pop().remove();
++		channels.forEach(function(channel, index) {
++			if (!graph.lines[index]) {
++				const line = document.createElementNS(ns, 'polyline');
++				line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
++				graph.group.insertBefore(line, graph.text);
++				graph.lines.push(line);
++			}
++			graph.lines[index].setAttribute('points', points(channel, channel_width));
++		});
++
++		if (channel_width > 2) {
++			if (!graph.main) {
++				graph.main = document.createElementNS(ns, 'polyline');
++				graph.main.setAttribute('style', 'fill:url(#GradientVerticalCenteredBlack)');
++				graph.group.appendChild(graph.main);
++			}
++			graph.main.setAttribute('points', points(res.channel, 2));
++		} else if (graph.main) {
++			graph.main.remove();
++			delete graph.main;
++		}
++
++		const label = res.ssid || res.bssid;
++		if (graph.text.textContent !== label)
++			graph.text.textContent = label;
++		graph.text.setAttribute('x', offset_tbl[res.channel]-step);
++		graph.text.setAttribute('y', height_diff - 2);
++		graph.group.style.zIndex = res.signal*-1;
++		graph.group.style.opacity = res.stale ? '0.5' : null;
+ 	},
+ 
+ 	create_channel_graph(chan_analysis, freq_tbl, band) {
+@@ -162,7 +176,8 @@
+ 				/* Check if we are transitioning to another 5/6Ghz band range */
+ 				if ((next_channel - channel) == 4) {
+ 					for (let j=1; j < 4; j++) {
+-						chan_analysis.offset_tbl[channel+j] = curr_offset+step;
++						if (band != 6 || channel+j != 2) /* 5935 MHz is not between channels 1 and 5. */
++							chan_analysis.offset_tbl[channel+j] = curr_offset+step;
+ 						if (j == 2)
+ 							createGraphHLine(G,curr_offset+step, 0.1, 0);
+ 						else
+@@ -185,78 +199,64 @@
  			}
  		}
  		createGraphHLine(G,curr_offset+step, 0.1, 1);
@@ -60,9 +178,10 @@
  		let q;
  
 -		return Promise.all([
-+		return radio.pending = Promise.all([
- 			radio.dev.getScanList(),
+-			radio.dev.getScanList(),
 -			this.callInfo(radio.dev.getName())
++		return radio.pending = Promise.all([
++			this.callScan(radio.dev.getName()),
 +			this.callInfo(radio.dev.getName()).catch(() => null)
  		]).then(L.bind(function([results, local_wifi]) {
  			const table = radio.table;
@@ -126,11 +245,11 @@
 +				scanCache[localBssid] = {};
 +				const center_channels = [local_wifi.center_chan1];
 +				const chan_width_text = local_wifi.htmode.replace(/[EV]*H[TE]/,''); /* Handle HT VHT HE EHT */
-+				let chan_width = parseInt(chan_width_text)/10;
++				const chan_width = parseInt(chan_width_text)/10;
 +
-+				if (local_wifi.center_chan2) {
++				if (chan_width_text == '80+80' && local_wifi.center_chan2 &&
++				    Math.abs(local_wifi.center_chan2 - local_wifi.center_chan1) > 16) {
 +					center_channels.push(local_wifi.center_chan2);
-+					chan_width = 8;
 +				}
 +
 +				local_wifi.signal = -10;
@@ -153,7 +272,7 @@
  
  			results.sort(function(a, b) {
  				if (a.channel !== b.channel)
-@@ -284,11 +268,12 @@
+@@ -284,11 +284,12 @@
  				let chan_width = 2;
  
  				/* Skip WiFi not supported by the current band */
@@ -167,7 +286,69 @@
  				res.channel_width = "20 MHz";
  				if (res.ht_operation != null) {
  					/* Detect 40 MHz operation by looking for the presence of
-@@ -379,17 +364,14 @@
+@@ -326,8 +327,8 @@
+ 							if (diff == 8) {
+ 								chan_width = 16;
+ 								res.channel_width = "160 MHz";
+-								center_channels.push(res.vht_operation.center_freq_2);
+-							} else if (diff > 8) {
++								center_channels[0] = res.vht_operation.center_freq_2;
++							} else if (diff > 16) { /* Centers must be more than 80 MHz apart. */
+ 								chan_width = 8;
+ 								res.channel_width = "80+80 MHz";
+ 								center_channels.push(res.vht_operation.center_freq_2);
+@@ -336,7 +337,9 @@
+ 					} else if (res.vht_operation.channel_width == 8080) {
+ 						res.channel_width = "80+80 MHz";
+ 						chan_width = 8;
+-						center_channels.push(res.vht_operation.center_freq_2);
++						if (res.vht_operation.center_freq_2 &&
++						    Math.abs(res.vht_operation.center_freq_2 - center_channels[0]) > 16)
++							center_channels.push(res.vht_operation.center_freq_2);
+ 					} else if (res.vht_operation.channel_width == 160) {
+ 						res.channel_width = "160 MHz";
+ 						chan_width = 16;
+@@ -344,6 +347,7 @@
+ 				}
+ 
+ 				if (res.he_operation?.channel_width > 20) {
++					center_channels.length = 1; /* HE replaces VHT geometry. */
+ 					center_channels[0] = res.he_operation.center_freq_1;
+ 					chan_width = res.he_operation.channel_width / 10;
+ 					switch (res.he_operation.channel_width) {
+@@ -353,17 +357,28 @@
+ 						case 80:
+ 							res.channel_width = "80 MHz";
+ 							break;
+-						case 160:
++						case 160: {
++							/* HE 6 GHz encodes both 160 and 80+80 with the same width. */
++							const center2 = res.he_operation.center_freq_2;
++							const diff = center2 ? Math.abs(center2 - center_channels[0]) : 0;
+ 							res.channel_width = "160 MHz";
+-							center_channels.push(res.he_operation.center_freq_2);
++							if (diff == 8) {
++								center_channels[0] = center2;
++							} else if (diff > 16) {
++								chan_width = 8;
++								res.channel_width = "80+80 MHz";
++								center_channels.push(center2);
++							}
+ 							break;
++						}
+ 					}
+ 				}
+ 
+ 				if (res.eht_operation?.channel_width == 320) {
+ 					chan_width = 32;
+ 					res.channel_width = "320 MHz";
+-					center_channels.push(res.eht_operation.center_freq_2);
++					center_channels.length = 1;
++					center_channels[0] = res.eht_operation.center_freq_2;
+ 				}
+ 
+ 				this.add_wifi_to_graph(chan_analysis, res, scanCache, center_channels, chan_width);
+@@ -379,17 +394,18 @@
  					E('span', { 'style': s }, '%h'.format(res.mode)),
  					E('span', { 'style': s }, '%h'.format(res.bssid))
  				]);
@@ -184,12 +365,16 @@
 -		}, this))
 +			radio.loadedOnce = true;
 +		}, this)).catch(() => {
++			radio.loadedOnce = false;
++			for (const entry of Object.values(radio.scanCache))
++				entry.graph?.group.remove();
++			radio.scanCache = {};
 +			cbi_update_table(radio.table, [], _('Error'));
 +		}).finally(() => { radio.pending = null; });
  	},
  
  	radios: {},
-@@ -415,7 +397,7 @@
+@@ -415,7 +431,7 @@
  				for (let d of data) {
  					ret[d.getName()] = { dev : d };
  
@@ -198,7 +383,7 @@
  					.then(L.bind(function(radio, data) {
  						ret[radio.getName()].freq = data;
  					}, this, d)));
-@@ -445,9 +427,10 @@
+@@ -445,9 +461,10 @@
  				[6] : { title: '6GHz', channels: [] },
  			};
  
@@ -211,7 +396,7 @@
  					bands[freq.band].channels.push(freq.channel);
  			});
  
-@@ -472,10 +455,11 @@
+@@ -472,10 +489,11 @@
  					graph: csvg,
  					offset_tbl: {},
  					col_width: 0,
@@ -225,7 +410,7 @@
  					dev: wifiDevs[ifname].dev,
  					band: band,
  					graph: graph_data,
-@@ -484,18 +468,21 @@
+@@ -484,18 +502,21 @@
  					loadedOnce: false,
  				};
  
@@ -342,7 +527,35 @@
  		}, this));
  	},
  
-@@ -555,7 +575,11 @@
+@@ -476,7 +496,7 @@
+ 
+ 		for (let i = 0; vals && i < vals.length; i += 3)
+ 			if (vals[i+2]?.available)
+-				sel.add(E('option', { value: vals[i] }, [ vals[i+1] ]));
++				sel.add(E('option', { value: vals[i], 'data-indoor': vals[i+2].no_outdoor ? '1' : null }, [ vals[i+1] ]));
+ 
+ 		if (Number.isInteger(vals?.selected)) sel.selectedIndex = vals.selected;
+ 
+@@ -507,16 +527,8 @@
+ 	},
+ 
+ 	checkWifiChannelRestriction: function(elem) {
+-		const band = elem.querySelector('.band');
+-		const chan = elem.querySelector('.channel');
+-		const restricted_chan = elem.querySelector('.restricted_channel');
+-		const channels = this.channels[band.value];
+-
+-		if (chan.selectedIndex < 0)
+-			return;
+-
+-		const no_outdoor = channels[(chan.selectedIndex*3)+2].no_outdoor;
+-		restricted_chan.style.display = no_outdoor ? '': 'none';
++		const selected = elem.querySelector('.channel').selectedOptions[0];
++		elem.querySelector('.restricted_channel').style.display = selected?.dataset.indoor ? '' : 'none';
+ 	},
+ 
+ 	toggleWifiChannel: function(elem) {
+@@ -555,7 +567,11 @@
  
  		this.toggleWifiMode(elem);
  
@@ -355,20 +568,52 @@
  			this.useBandOption = false;
  
  			band.value = /a/.test(hwval) ? '5g': '2g';
-@@ -636,6 +660,12 @@
+@@ -622,7 +638,32 @@
+ 			E('br', { 'style': 'clear:left' })
+ 		]);
+ 
+-		return this.setInitialValues(section_id, elem);
++		this.setInitialValues(section_id, elem);
++		if (this.radioBand) {
++			const warning = E('div', { 'class': 'alert-message error frequency-error', 'hidden': '' });
++			elem.appendChild(warning);
++			elem.addEventListener('change', () => {
++				const missing = this.missingSetting(elem);
++				warning.hidden = !missing;
++				warning.textContent = missing ? _('Option "%s" must not be empty.').format(missing) : '';
++			});
++		}
++		return elem;
++	},
++
++	missingSetting: function(node) {
++		const mode = node.querySelector('.mode');
++		if (mode.selectedIndex < 0 || node.querySelector('.band').value !== this.radioBand)
++			return _('Operating frequency');
++		if (!node.querySelector('.channel').value)
++			return _('Channel');
++		if (mode.value && !node.querySelector('.htmode').value)
++			return _('Width');
++	},
++
++	isValid: function(section_id) {
++		const node = this.map.findElement('data-field', this.cbid(section_id));
++		return !node?.querySelector('.frequency-error:not([hidden])');
+ 	},
+ 
+ 	cfgvalue: function(section_id) {
+@@ -636,6 +677,10 @@
  	formvalue: function(section_id) {
  		const node = this.map.findElement('data-field', this.cbid(section_id));
  
 +		// Leave retained settings untouched if radio data is unavailable or incomplete.
-+		if (this.radioBand && (node.querySelector('.mode').selectedIndex < 0 ||
-+		    !node.querySelector('.channel').value || node.querySelector('.band').value !== this.radioBand ||
-+		    (node.querySelector('.mode').value && !node.querySelector('.htmode').value)))
++		if (this.radioBand && this.missingSetting(node))
 +			return this.cfgvalue(section_id);
 +
  		return [
  		    node.querySelector('.htmode').value,
  		    node.querySelector('.band').value,
-@@ -644,6 +674,11 @@
+@@ -644,6 +689,11 @@
  	},
  
  	write: function(section_id, value) {
@@ -380,7 +625,7 @@
  		uci.set('wireless', section_id, 'htmode', value[0] || null);
  
  		this.useBandOption ?
-@@ -669,8 +704,9 @@
+@@ -669,8 +719,9 @@
  
  			this.value('', _('driver default'));
  
@@ -392,14 +637,14 @@
  
  			return form.ListValue.prototype.load.apply(this, [section_id]);
  		}, this));
-@@ -679,7 +715,16 @@
+@@ -679,7 +730,16 @@
  	renderWidget: function(section_id, option_index, cfgvalue) {
  		const widget = form.ListValue.prototype.renderWidget.apply(this, [section_id, option_index, cfgvalue]);
  
 -		widget.firstElementChild.style.width = 'auto';
 +		const select = widget.firstElementChild;
 +		// Retain the configured limit without offering it as a hardware capability.
-+		if (cfgvalue != null && /^\d+$/.test(cfgvalue) && Number(cfgvalue) < 255 &&
++		if (cfgvalue != null && /^\d+(?:\.\d+)?$/.test(cfgvalue) && Number(cfgvalue) < 255 &&
 +		    select.value !== String(cfgvalue)) {
 +			const saved = E('option', { value: cfgvalue, disabled: 'disabled' },
 +				`${cfgvalue} dBm (${Math.floor(10 ** (Number(cfgvalue) / 10))} mW)`);
