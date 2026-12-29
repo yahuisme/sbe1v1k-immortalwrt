@@ -898,8 +898,11 @@ class PublishTests(unittest.TestCase):
         self.assertIn('await WaitForRestore(', lease)
         self.assertIn('AdapterLease.Run(args)', (src / 'Program.cs').read_text())
         self.assertIn('await LeaseChecks.Run(Check)', Path('installer/SelfTest/Program.cs').read_text())
-        self.assertIn('ip.IsAutomaticPrivateAddressingActive', lease)
-        self.assertIn('dhcp && AutomaticSnapshot(addresses, autoPrivate)', lease)
+        # With LAN1 down, Windows may retain the automatic address but clear its active flag.
+        initial = lease.split('if (initial)')[1].split('var result = AfterChange')[0]
+        self.assertNotIn('IsAutomaticPrivateAddressingActive', initial)
+        self.assertIn('SimpleDhcp(ip.IsDhcpEnabled, addresses)', initial)
+        self.assertIn('dhcp && AutomaticSnapshot(addresses, allowLinkLocal: true)', lease)
         eligibility = lease.split('bool SimpleDhcp(')[1].split('bool Owned(')[0]
         checks = Path('installer/SelfTest/LeaseChecks.cs').read_text()
         for origin in ('SuffixOrigin.Random', 'SuffixOrigin.LinkLayerAddress'):

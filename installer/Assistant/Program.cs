@@ -20,7 +20,7 @@ internal static class Program
                 {
                     try
                     {
-                        var window = new Wizard(Wizard.CheckSnapshot, link => link.Label == "Auto" ? null : AdapterLease.Unverified);
+                        var window = new Wizard(Wizard.CheckSnapshot, Wizard.CheckAutoSetup);
                         await window.CheckPresentation();
                         window.Close();
                         app.Shutdown(0);

@@ -142,11 +142,10 @@ internal sealed class AdapterLease
         catch (Exception) { return 1; }
     }
 
-    // Never infer DHCP just from an empty address list on a disconnected interface.
-    internal static bool SimpleDhcp(bool dhcp, Link.IPv4[] addresses, bool autoPrivate = false)
-    {
-        return dhcp && AutomaticSnapshot(addresses, autoPrivate);
-    }
+    // Initial setup requires a disconnected adapter. APIPA can be inactive while
+    // its automatic address is still listed; verify the origins, not activity.
+    internal static bool SimpleDhcp(bool dhcp, Link.IPv4[] addresses) =>
+        dhcp && AutomaticSnapshot(addresses, allowLinkLocal: true);
 
     static bool AutomaticSnapshot(Link.IPv4[] addresses, bool allowLinkLocal)
     {
@@ -155,7 +154,7 @@ internal sealed class AdapterLease
         var a = addresses[0];
         if (a.Address.Equals(Link.Boot)) return false;
         if (a.Prefix == PrefixOrigin.Dhcp && a.Suffix == SuffixOrigin.OriginDhcp) return true;
-        // Eligibility and DHCP restoration require the active APIPA flag.
+        // Only restoration requires active APIPA. Never infer it from 169.254 alone.
         return allowLinkLocal && a.Prefix == PrefixOrigin.WellKnown &&
             a.Suffix is (SuffixOrigin.LinkLayerAddress or SuffixOrigin.Random) &&
             a.PrefixLength == 16 && a.Address.GetAddressBytes() is [169, 254, > 0 and < 255, _];
@@ -193,7 +192,7 @@ internal sealed class AdapterLease
         if (persisted is 0) return initial && !ip.IsDhcpEnabled ? State.Static : State.Other;
         if (initial)
         {
-            if (SimpleDhcp(ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive))
+            if (SimpleDhcp(ip.IsDhcpEnabled, addresses))
                 return link.HasDefaultRoute() ? State.Other : State.Dhcp;
             return addresses.Length > 1 ? State.Multiple : ip.IsDhcpEnabled ? State.UnknownOrigin : State.Other;
         }

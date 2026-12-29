@@ -5,13 +5,20 @@ namespace Assistant;
 
 public partial class Wizard
 {
+    static readonly Link.IPv4 CachedApipa = new(System.Net.IPAddress.Parse("169.254.31.42"), 16,
+        DuplicateAddressDetectionState.Tentative, PrefixOrigin.WellKnown, SuffixOrigin.LinkLayerAddress);
+
+    internal static UiText? CheckAutoSetup(Link link) =>
+        link.Label == "Auto" && AdapterLease.SimpleDhcp(true, [CachedApipa]) ? null : AdapterLease.Unverified;
+
     // Simulate the Windows snapshot, not the result of address validation.
     internal static (UiText? Error, bool Pending) CheckSnapshot(Link link, bool allowDown)
     {
         if (link.Label == "Other network") return (Link.OtherNetwork, false);
         var address = new Link.IPv4(Link.Boot, 16, DuplicateAddressDetectionState.Preferred,
             PrefixOrigin.Manual, SuffixOrigin.Manual);
-        if (link.Index is 0 or 3 || link.Label == "DHCP")
+        if (link.Label == "Auto") address = CachedApipa;
+        else if (link.Index is 0 or 3 || link.Label == "DHCP")
             address = address with { Prefix = PrefixOrigin.Dhcp, Suffix = SuffixOrigin.OriginDhcp };
         try
         {

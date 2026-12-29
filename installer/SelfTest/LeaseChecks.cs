@@ -18,24 +18,29 @@ internal static class LeaseChecks
         var local = manual with { Address = System.Net.IPAddress.Parse("169.254.31.42"),
             Prefix = System.Net.NetworkInformation.PrefixOrigin.WellKnown,
             Suffix = System.Net.NetworkInformation.SuffixOrigin.Random };
-        check(AdapterLease.SimpleDhcp(true, [local], true) && !AdapterLease.SimpleDhcp(true, [local]) &&
-            !AdapterLease.SimpleDhcp(false, [local], true) && !AdapterLease.SimpleDhcp(true, [local, manual], true) &&
-            !AdapterLease.SimpleDhcp(true, [local with { Address = Link.Peer }], true) &&
-            !AdapterLease.SimpleDhcp(true, [manual with { Address = local.Address }], true),
-            "accept only confirmed automatic link-local IPv4");
-        // Get-NetIPAddress reports this Windows APIPA suffix as "Link".
+        // Both automatic suffixes can remain cached after the carrier goes down.
         var cached = local with { Suffix = SuffixOrigin.LinkLayerAddress,
             State = DuplicateAddressDetectionState.Tentative };
-        check(AdapterLease.SimpleDhcp(true, [cached], true) &&
-            !AdapterLease.SimpleDhcp(true, [cached]) && !AdapterLease.SimpleDhcp(false, [cached], true) &&
-            !AdapterLease.SimpleDhcp(true, [cached, manual], true) &&
-            !AdapterLease.SimpleDhcp(true, [cached with { Prefix = PrefixOrigin.Manual }], true) &&
-            !AdapterLease.SimpleDhcp(true, [cached with { Suffix = SuffixOrigin.Manual }], true) &&
-            !AdapterLease.SimpleDhcp(true, [cached with { PrefixLength = 24 }], true) &&
-            !AdapterLease.SimpleDhcp(true, [cached with { Address = Link.Peer }], true),
-            "recognize confirmed Windows Link APIPA only");
+        foreach (var automatic in new[] { local, cached })
+        {
+            check(AdapterLease.SimpleDhcp(true, [automatic]) &&
+                !AdapterLease.SimpleDhcp(false, [automatic]) &&
+                !AdapterLease.SimpleDhcp(true, [automatic, manual]) &&
+                !AdapterLease.SimpleDhcp(true, [manual with { Address = automatic.Address }]) &&
+                !AdapterLease.SimpleDhcp(true, [automatic with { Prefix = PrefixOrigin.Manual }]) &&
+                !AdapterLease.SimpleDhcp(true, [automatic with { Suffix = SuffixOrigin.Manual }]) &&
+                !AdapterLease.SimpleDhcp(true, [automatic with { Suffix = SuffixOrigin.Other }]) &&
+                !AdapterLease.SimpleDhcp(true, [automatic with { PrefixLength = 24 }]) &&
+                !AdapterLease.SimpleDhcp(true, [automatic with { Address = Link.Peer }]),
+                "only Windows-originated link-local addresses qualify offline");
+            check(AdapterLease.AfterChange(true, true, [automatic], false, true) == AdapterLease.State.Other,
+                "cached APIPA cannot prove restoration");
+        }
         var stale = cached with { Prefix = PrefixOrigin.Dhcp, Suffix = SuffixOrigin.OriginDhcp,
             Address = Link.Peer };
+        check(AdapterLease.SimpleDhcp(true, [stale]) &&
+            !AdapterLease.SimpleDhcp(true, [stale with { Address = Link.Boot }]),
+            "retained DHCP lease must not already use the target address");
         foreach (bool flag in new[] { false, true })
         {
             foreach (Link.IPv4[] snapshot in new Link.IPv4[][] { [], [cached], [stale] })
@@ -47,9 +52,8 @@ internal static class LeaseChecks
             }
         }
         check(AdapterLease.AfterChange(true, true, [], false, true) == AdapterLease.State.Dhcp &&
-            AdapterLease.AfterChange(true, true, [manual], false, true) != AdapterLease.State.Dhcp &&
-            AdapterLease.AfterChange(true, true, [cached], false, true) != AdapterLease.State.Dhcp,
-            "verify the temporary address is gone and reject unconfirmed APIPA");
+            AdapterLease.AfterChange(true, true, [manual], false, true) != AdapterLease.State.Dhcp,
+            "verify the temporary address is gone");
         foreach (Link.IPv4[] invalid in new Link.IPv4[][] { [manual, cached], [manual with { PrefixLength = 24 }],
             [manual with { Address = local.Address }], [cached with { PrefixLength = 24 }],
             [manual with { Address = Link.Peer }], [stale with { Address = Link.Boot }] })
