@@ -289,7 +289,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('管理地址和账号见固件发布说明', ''.join(details.itertext()))
         self.assertNotIn(nodes['FinishInstall'], details.iter())
         visible = ''.join(''.join(child.itertext()) for child in page if child is not details)
-        for cue in ('自动重启', '断电', '拔线', '点「完成」'):
+        for cue in ('自动重启', '断电', '拔线', '再点击「完成」'):
             self.assertIn(cue, visible)
         for cue in ('刷机完成', '固件写入完成', '自动重启', '自动获取 IP 和 DNS', '固件发布说明', '核对'):
             self.assertIn(cue, ''.join(page.itertext()))
@@ -776,7 +776,7 @@ class PublishTests(unittest.TestCase):
         for text in (confirm, guide.split('**写入报错或状态不明？**')[1]):
             self.assertIn('未确认最终写入请求', text)
             self.assertNotIn('未确认上传完成', text)
-            self.assertRegex(text, r'(?s)写入结果未确认.*亲眼看到设备自动重启')
+            self.assertRegex(text, r'(?s)写入结果未确认.*设备(?:是否)?已自动重启')
         self.assertRegex(install, '勿改网.*重启.*重复提交')
         setup = wizard.split('void ReturnToSetup(')[1].split('async void Run(')[0]
         self.assertNotRegex(setup, r'Restore|恢复原网络设置', 'hide unrelated restoration warning during preparation')
@@ -947,6 +947,56 @@ class PublishTests(unittest.TestCase):
         self.assertIn('if (args.Length != 0) return 1;', (src / 'Program.cs').read_text())
         self.assertIn('new Dhcp()', (src / 'Tftp.cs').read_text())
         self.assertIn('LinkChecks.Run(Check)', Path('installer/SelfTest/Program.cs').read_text())
+
+    def test_finish_accepts_reboot_once(self):
+        wizard = Path('installer/Assistant/Wizard.xaml.cs').read_text()
+        finish = wizard.split('void Finish(')[1].split('static readonly UiText Restoring')[0]
+        self.assertIn('sender == FinishInstall && completed && writeRequestConfirmed && !writeFailed', finish)
+        self.assertIn('closeAfterStop = true;', finish)
+        self.assertIn('done.TrySetResult(true)', finish)
+        self.assertNotIn('MessageBox', finish)
+
+    def test_reboot_transition_and_feedback(self):
+        src = Path('installer/Assistant')
+        lease = (src / 'AdapterLease.cs').read_text()
+        initial = lease.split('static State InspectRestore(')[1].split('internal static State AfterChange(')[0]
+        self.assertNotIn('if (!down && nic.OperationalStatus != OperationalStatus.Up) return State.Other;', initial)
+        self.assertIn('State.Offline', initial)
+        self.assertNotIn('Link.List(', initial)
+        self.assertEqual(initial.count('GetIPProperties()'), 1)
+        self.assertIn('result == State.Temporary && !restoreSucceeded && link.HasDefaultRoute()', initial)
+        self.assertIn('StoredDhcp(link) != 1', initial)
+        self.assertIn('RestoreIssue.Changed', lease)
+        self.assertIn('RestoreIssue.Command', lease)
+        self.assertIn('RestoreIssue.Verify', lease)
+        self.assertIn('RestoreIssue.Offline', lease)
+        self.assertIn('AdapterLease.RestoreMessage', (src / 'Wizard.xaml.cs').read_text())
+
+    def test_operational_cues(self):
+        src = Path('installer/Assistant')
+        _, nodes = self.wizard_nodes()
+        wizard = (src / 'Wizard.xaml.cs').read_text()
+        install = (src / 'Wizard.Install.cs').read_text()
+        self.assertIn('原设置', ''.join(nodes['RestoreTip'].itertext()))
+        self.assertIn('助手显示绿色', wizard)
+        self.assertIn('上传完成，等待设备确认', wizard)
+        self.assertIn('当前布局', wizard)
+        self.assertIn('恢复原网络设置', install)
+        self.assertIn('原设置', wizard)
+        self.assertIn('sysupgrade.bin', (src / 'Images.cs').read_text())
+        self.assertNotIn('UpdatePreparation();', wizard.split('void SetRetry(')[1].split('void ModeChanged(')[0])
+        self.assertNotIn('UpdateImpact();', wizard.split('void Verified(')[1].split('Task Published(')[0])
+
+    def test_plan_and_finish_copy(self):
+        _, nodes = self.wizard_nodes()
+        self.assertIn('请等待设备自动重启后再点击「完成」', ''.join(nodes['RebootHint'].itertext()))
+        self.assertNotIn('看到', ''.join(nodes['Success'].itertext()))
+        details = nodes['PartitionDetails']
+        self.assertEqual(details.get('IsExpanded'), 'False')
+        self.assertIn(nodes['PartitionInfo'], details.iter())
+        for name in ('Impact', 'FirmwareHint', 'InstallHint', 'Write'):
+            self.assertNotIn(nodes[name], details.iter())
+        self.assertIn('CheckViewport(Write, "partition"', Path('installer/Assistant/Wizard.Checks.cs').read_text())
 
     def test_restore_after_reboot(self):
         src = Path('installer/Assistant')

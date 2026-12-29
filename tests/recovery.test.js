@@ -492,6 +492,17 @@ async function checkUpdate() {
   update.emit('click'); detecting.get('confirm-write').emit('click');
   assert.ok(update.disabled && !detecting.posts.length, 'old FIT became eligible on Expanded');
   assert.equal((await select(detecting)).disabled, false);
+  const hidden = await page(ready, partitions(), '#uboot');
+  (await select(hidden)).emit('click');
+  hidden.nav[2].emit('click');
+  assert.ok(!hidden.get('confirm-update').open);
+  hidden.info.install_block = 'env_crc'; await hidden.timers[1000]();
+  hidden.info.install_block = ''; await hidden.timers[1000]();
+  hidden.nav[1].emit('click');
+  hidden.get('upload-button').emit('click'); hidden.get('confirm-write').emit('click');
+  assert.equal(hidden.context.selectedFile, null);
+  assert.equal(hidden.context.updateDigest, '');
+  assert.ok(hidden.get('upload-button').disabled && !hidden.posts.length);
   const lost = await page(ready, partitions(), '#uboot');
   assert.equal((await select(lost, old)).disabled, false);
   for (const size of [0, 55, 56, 63, 64, 65, 4 * MiB]) {
@@ -532,6 +543,19 @@ async function checkUpdate() {
     const create = doc.createElement;
     doc.createElement = () => ({style: {}, click() { assert.equal(this.download, ''); urls.push(this.href); }});
     const selected = await select(p);
+    const original = p.context.selectedFile;
+    p.nav[2].emit('click');
+    const picker = p.visible('partition-select');
+    picker.value = 'partition-20'; picker.emit('change');
+    assert.match(p.visible('target-value').textContent, /P20.*ART/);
+    assert.equal(p.context.selectedPartition().id, 'partition-20');
+    p.nav[1].emit('click');
+    assert.equal(p.context.selectedFile, original, 'read-only navigation must not require another ITB selection');
+    assert.equal(p.context.updateDigest, digest);
+    assert.ok(!p.get('confirm-update').open && !p.posts.length);
+    const expectedSize = state.layout === 'large' ? /4 MiB/ : /32 MiB/;
+    assert.match(p.visible('warning-copy').textContent, expectedSize);
+    assert.match(p.visible('warning-copy').textContent, /备份.*断电.*无法启动/);
     save.emit('click'); save.emit('click');
     doc.createElement = create;
     assert.deepEqual(urls, [`/backup/partition-${state.layout === 'large' ? 27 : 40}.bin`]);
@@ -556,7 +580,9 @@ async function checkUpdate() {
     button.emit('click');
     assert.ok(p.get('confirm-update').open);
     p.visible('dialog-en').emit('click');
-    assert.match(p.visible('confirm-risk').textContent, /rollback/);
+    assert.match(p.visible('confirm-risk').textContent, /backup.*rollback/i);
+    assert.match(p.visible('warning-copy').textContent, expectedSize);
+    assert.match(p.visible('file-help').textContent, /origin|source/i);
     assert.doesNotMatch(p.get('confirm-risk').textContent, /CDT/);
     assert.match(p.get('confirm-target').textContent, /P(27|40).*system/);
     p.get('dialog-zh').emit('click');
@@ -609,15 +635,19 @@ async function checkUpdate() {
   p.get('confirm-write').emit('click'); assert.equal(p.posts.length, 0);
   p.context.setView('firmware'); assert.equal(p.get('file-input').accept, '');
   assert.equal(p.context.selectedFile, null);
-  for (const fault of ['reject', 'late', 'missing', 'erase']) {
+  for (const fault of ['reject', 'late', 'missing', 'erase', 'contradiction']) {
     const q = await page(ready, partitions(), '#uboot');
     (await select(q)).emit('click'); q.get('confirm-write').emit('click');
     if (fault === 'late') await q.advance(91000);
     if (fault === 'missing') q.posts[0].responseText = 'other';
     Object.assign(q.status, {phase: fault === 'erase' ? -1 : -2, error: 1, write_done: 0, erase_done: 0, update_sha256: digest});
+    if (fault === 'contradiction') Object.assign(q.status, {phase: -1, reboot: 1});
     q.posts[0].emit('load'); await flush();
     if (fault === 'erase') {
-      assert.match(q.visible('status-message').textContent, /写入失败.*勿刷新/);
+      assert.match(q.visible('view-title').textContent, /写入失败/);
+      assert.match(q.visible('status-message').textContent, /可能.*勿刷新.*重试/);
+      q.get('lang-en').emit('click');
+      assert.match(q.visible('status-message').textContent, /may have changed.*not reboot.*do not.*retry/i);
       q.get('confirm-write').emit('click');
     } else assert.match(q.get('view-title').textContent, fault === 'reject' ? /未写入/ : /未确认/);
     assert.equal(q.posts.length, 1);
@@ -630,6 +660,7 @@ async function checkPreparation() {
     await p.select(image());
     flashFirmware(p);
     assert.equal(p.posts.length, 1);
+    assert.match(p.visible('status-message').textContent, /未上传.*未写入/);
     return p;
   }
   function locked(p) {
@@ -660,7 +691,9 @@ async function checkPreparation() {
     const retry = p.visible('upload-button');
     assert.ok(!retry.disabled && !p.timers[500] && p.nav.every(b => !b.disabled));
     assert.equal(p.context.selectedFile, snapshot);
-    assert.match(p.visible('status-message').textContent, /重试/);
+    assert.match(p.visible('status-message').textContent, /未上传.*未写入.*重试/);
+    p.get('lang-en').emit('click');
+    assert.match(p.visible('status-message').textContent, /not uploaded.*nothing written.*retry/i);
     assert.equal(p.posts.length, 1);
     flashFirmware(p); retry.emit('click');
     assert.equal(p.posts.length, 2);
@@ -722,6 +755,9 @@ async function checkPreparation() {
   assert.equal(offline.timers[500], undefined);
   assert.match(offline.visible('view-title').textContent, /准备.*未确认/);
   assert.doesNotMatch(offline.visible('status-message').textContent, /写入结果/);
+  assert.match(offline.visible('status-message').textContent, /未上传.*未写入.*勿.*重试/);
+  offline.get('lang-en').emit('click');
+  assert.match(offline.visible('status-message').textContent, /not uploaded.*nothing written.*do not.*retry/i);
   locked(offline);
 }
 
@@ -782,13 +818,15 @@ async function checkLanguages() {
   get('lang-zh').emit('click');
   assert.equal(get('upload-percent').textContent, '50%');
   assert.match(get('state').textContent, /传输.*校验/);
+  assert.match(p.visible('status-message').textContent, /上传.*不代表.*写入/);
+  assert.ok(get('facts').hidden, 'do not show preflight limits during a write');
   assert.deepEqual([...p.deadlines], deadlines);
   assert.equal(context.pollEpoch, epoch);
   assert.equal(p.posts.length, 2);
   await p.advance(91000);
   get('lang-en').emit('click');
   assert.match(get('view-title').textContent, /unconfirmed/i);
-  assert.match(p.visible('status-message').textContent, /power.*refresh.*resubmit/i);
+  assert.match(p.visible('status-message').textContent, /may.*power.*refresh.*retry/i);
   assert.ok(context.busy && get('upload-button').disabled && !p.timers[500]);
   let warned = false;
   context.window.emit('beforeunload', {preventDefault() { warned = true; }});
@@ -799,9 +837,9 @@ async function checkLanguages() {
   const picker = q.get('partition-select');
   picker.value = 'partition-40'; picker.emit('change');
   q.get('lang-zh').emit('click');
-  assert.match(q.get('backup-help').textContent, /逻辑块/);
+  assert.match(q.visible('backup-help').textContent, /下载.*大小.*33554432 字节/);
   q.get('lang-en').emit('click');
-  assert.match(q.get('backup-help').textContent, /LBA.*blocks/);
+  assert.match(q.visible('backup-help').textContent, /download.*size.*33554432 bytes/i);
   assert.equal(picker.value, 'partition-40');
   assert.ok(q.nav[0].disabled && q.nav[1].disabled && !q.posts.length);
 }
@@ -944,8 +982,21 @@ async function checkCompatibility() {
   }
 }
 
-async function main() {
-  await checkCompatibility();
+async function checkBackupNavigation() {
+  // A local read can finish while the partition picker is active. It must not
+  // replace its status or assume the selected partition is the bootloader.
+  const delayed = await page();
+  let resume;
+  const reading = delayed.select({size: 1, arrayBuffer: () => new Promise(resolve => { resume = resolve; })});
+  delayed.nav[2].emit('click');
+  const picker = delayed.visible('partition-select');
+  picker.value = 'partition-20'; picker.emit('change');
+  const selected = delayed.visible('target-value').textContent;
+  resume(new ArrayBuffer(1)); await reading;
+  assert.equal(delayed.visible('target-value').textContent, selected);
+  assert.ok(!delayed.visible('backup-button').disabled && !delayed.posts.length);
+  delayed.nav[0].emit('click');
+  assert.match(delayed.visible('file-help').textContent, /不完整/);
   const hiddenFile = await page();
   await hiddenFile.select(image());
   assert.equal(hiddenFile.get('upload-button').disabled, false);
@@ -958,6 +1009,11 @@ async function main() {
   hiddenFile.context.setView('firmware');
   flashFirmware(hiddenFile);
   assert.ok(hiddenFile.get('upload-button').disabled && !hiddenFile.posts.length);
+}
+
+async function main() {
+  await checkCompatibility();
+  await checkBackupNavigation();
   assert.match(html, /id="status-message"[\s\S]*id="upload-button"/, 'show layout warnings before flash');
   await checkQwrt();
   await checkLanguages();
@@ -1113,7 +1169,13 @@ async function main() {
     Object.assign(refused.status, {phase: -2, error: 1, prepared: 0, write_done: 0, erase_done: 0});
     refused.posts[Number(upload)].emit('load');
     await flush();
-    if (upload) assert.match(refused.visible('view-title').textContent, /未写入/);
+    if (upload) {
+      assert.match(refused.visible('view-title').textContent, /未写入/);
+      assert.match(refused.visible('view-copy').textContent, /核对.*刷新/);
+      refused.get('lang-en').emit('click');
+      assert.match(refused.visible('view-title').textContent, /nothing written/i);
+      assert.match(refused.visible('view-copy').textContent, /check.*refresh/i);
+    }
     else assert.equal(refused.visible('upload-button').disabled, false);
     assert.equal(refused.get('project-info').inert, upload, 'restore links only on return to preparation');
     refused.context.window.emit('beforeunload', {preventDefault: () => assert.fail('refusal locked refresh')});
@@ -1176,11 +1238,14 @@ async function main() {
   Object.assign(verify.status, {prepared: 0, phase: 2, in_progress: 1, erase_total: 3, erase_done: 3, write_done: 8192, write_total: 8192});
   verify.posts[1].emit('load');
   await flush();
-  assert.match(verify.visible('status-message').textContent, /回读/);
+  assert.match(verify.visible('status-message').textContent, /等待.*回读.*结果/);
+  verify.get('lang-en').emit('click');
+  assert.match(verify.visible('status-message').textContent, /wait.*readback/i);
+  verify.get('lang-zh').emit('click');
   Object.assign(verify.status, {phase: -1, in_progress: 0, error: 1, reboot: 0});
   verify.timers[500]();
   await flush();
-  assert.match(verify.visible('status-message').textContent, /失败.*保持供电/);
+  assert.match(verify.visible('status-message').textContent, /可能.*保持供电.*勿.*重试/);
   assert.doesNotMatch(verify.get('row-write').className, /active/, 'stop pulsing after failure');
   assert.equal(verify.get('write-percent').textContent, '100%', 'keep last reported progress');
   assert.match(verify.visible('view-title').textContent, /写入失败/);
@@ -1200,7 +1265,7 @@ async function main() {
   Object.assign(missed.status, {prepared: 0, in_progress: 1, phase: 2, erase_total: 3, erase_done: 3, done: 20});
   missed.timers[500](); // Device reports a write before the last XHR events.
   await flush();
-  assert.match(missed.visible('status-message').textContent, /写入/);
+  assert.match(missed.visible('status-message').textContent, /等待.*完成/);
   // A stale RAM snapshot must not replace eMMC progress.
   const current = {...missed.status};
   Object.assign(missed.status, {erase_total: 0, erase_done: 0, done: 0});
@@ -1228,10 +1293,10 @@ async function main() {
     await missed.advance(500);
   }
   const unknown = missed.visible('status-message').textContent;
-  assert.match(unknown, /写入结果未确认.*保持供电.*重复提交/);
+  assert.match(unknown, /可能.*保持供电.*勿刷新.*重试/);
   assert.doesNotMatch(missed.get('view-title').textContent, /完成/);
   assert.doesNotMatch(missed.get('row-write').className, /active/, 'freeze progress on timeout');
-  assert.match(missed.visible('view-copy').textContent, /保留本页.*勿.*改网.*手动重启/);
+  assert.match(missed.visible('view-copy').textContent, /保留本页.*勿.*更改网络设置.*手动重启/);
   assert.doesNotMatch(missed.visible('view-copy').textContent, /自动获取|192\.168\.8\.1/);
   late({ok: true, json: async () => ({ok: 1, reboot: 1})});
   upload.emit('error');
@@ -1251,7 +1316,8 @@ async function main() {
   p.context.location.hash = ''; // Back to the original URL with no fragment.
   p.context.window.emit('hashchange');
   assert.equal(p.context.activeView, 'firmware');
-  assert.match(p.get('view-copy').textContent, /兼容引导.*直接恢复.*助手/);
+  assert.match(p.visible('file-help').textContent, /sysupgrade/);
+  assert.match(p.visible('warning-title').textContent, /系统.*配置.*保留.*分区表.*Web U-Boot/);
   await p.select(candidate);
   assert.equal(p.get('upload-button').disabled, false, p.get('file-help').textContent);
   assert.match(p.visible('file-help').textContent, /已识别 SBE1V1K 固件/);
@@ -1285,7 +1351,7 @@ async function main() {
   assert.equal(p.visible('view-title').textContent, '固件写入完成');
   assert.match(result, /勿断电.*手动重启/);
   p.get('lang-en').emit('click');
-  assert.match(p.get('view-copy').textContent, /IP.*DNS.*192\.168\.8\.1/);
+  assert.match(p.get('view-copy').textContent, /automatic reboot.*IP.*DNS.*this build.*192\.168\.8\.1/i);
   assert.equal(p.get('write-percent').textContent, '100%');
   p.get('lang-zh').emit('click');
   assert.equal(p.get('status-message').textContent, result);
@@ -1371,7 +1437,7 @@ async function main() {
   q.status.error = 1;
   q.posts[0].emit('load');
   await flush();
-  assert.match(q.get('status-message').textContent, /失败/);
+  assert.match(q.visible('status-message').textContent, /无法确认设备空闲.*未上传.*未写入.*勿刷新或重试/);
   q.get('upload-button').emit('click');
   assert.equal(q.posts.length, 1, 'do not repeat a failed operation');
 

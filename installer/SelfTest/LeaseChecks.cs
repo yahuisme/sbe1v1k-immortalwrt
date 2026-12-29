@@ -90,6 +90,17 @@ internal static class LeaseChecks
                 () => throw new InvalidOperationException());
             check(result == final, "never retry a changed or verified configuration");
         }
+        // On link-up the driver can publish an empty address list before the static address returns.
+        foreach (var final in new[] { AdapterLease.State.Temporary, AdapterLease.State.Dhcp, AdapterLease.State.Other })
+        {
+            int reads = 0;
+            var result = await AdapterLease.WaitForRestore(AdapterLease.AfterChange(false, false, [], false, false),
+                () => ++reads == 1 ? AdapterLease.AfterChange(true, false, [], false, false) : final,
+                () => Task.CompletedTask);
+            check(reads == 2 && result == final, "carrier alone cannot prove ownership or a settings change");
+        }
+        check(AdapterLease.AfterChange(false, false, [manual with { Address = Link.Peer }], false, false)
+            == AdapterLease.State.Other, "do not wait through a replacement static IP");
         int offlineReads = 0;
         var hidden = await AdapterLease.WaitForRestore(AdapterLease.State.Offline,
             () => { offlineReads++; return AdapterLease.State.Offline; }, () => Task.CompletedTask);

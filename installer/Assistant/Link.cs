@@ -13,7 +13,7 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
     public static readonly IPAddress Boot = IPAddress.Parse("172.16.252.252");
     public static readonly IPAddress Peer = IPAddress.Parse("172.16.252.10");
 
-    static bool Ethernet(NetworkInterface n) => n.NetworkInterfaceType == NetworkInterfaceType.Ethernet &&
+    internal static bool Ethernet(NetworkInterface n) => n.NetworkInterfaceType == NetworkInterfaceType.Ethernet &&
         n.Supports(NetworkInterfaceComponent.IPv4) && n.GetPhysicalAddress().GetAddressBytes().Length == 6;
 
     public static IEnumerable<Link> List(NetworkInterface[] all) => all.Where(Ethernet)

@@ -82,6 +82,22 @@ internal sealed class AdapterLease
         }
     }
 
+    internal enum RestoreIssue { Session = 1, Offline, Changed, Command, Verify, Read }
+    sealed class RestoreFailure(RestoreIssue issue) : IOException
+    {
+        public RestoreIssue Issue { get; } = issue;
+    }
+
+    internal static UiText RestoreMessage(Exception error) => (error as RestoreFailure)?.Issue switch
+    {
+        RestoreIssue.Offline => new UiText("网卡还未就绪，未更改设置。", "Adapter not ready. No settings changed."),
+        RestoreIssue.Changed => new UiText("无法确认原网卡或临时 IP，未更改设置。", "Could not verify the adapter or temporary IP. No settings changed."),
+        RestoreIssue.Read => new UiText("无法读取网卡配置，未更改设置。", "Could not read the adapter settings. No settings changed."),
+        RestoreIssue.Command => new UiText("Windows 未能完成 DHCP 设置。", "Windows could not complete DHCP setup."),
+        RestoreIssue.Verify => new UiText("已执行恢复，但未能确认 DHCP 已启用。", "Restore command completed, but DHCP could not be verified."),
+        _ => new UiText("未收到网卡配置进程的确认。", "No confirmation from the network helper.")
+    };
+
     public async Task Finish(bool restore)
     {
         using (pipe)
@@ -90,7 +106,7 @@ internal sealed class AdapterLease
         {
             await pipe.WriteAsync(new byte[] { restore ? Restore : Keep }, wait.Token);
             await worker.WaitForExitAsync(wait.Token);
-            if (worker.ExitCode != 0) throw new IOException("网卡状态变化或配置进程已退出。");
+            if (worker.ExitCode != 0) throw new RestoreFailure((RestoreIssue)worker.ExitCode);
         }
     }
 
@@ -119,6 +135,7 @@ internal sealed class AdapterLease
             await apply(true);
             return true;
         }
+        catch (RestoreFailure) { throw; }
         catch (Exception) { return false; }
     }
 
@@ -138,6 +155,7 @@ internal sealed class AdapterLease
                 a.Index == number && a.Mac == mac && Guid.TryParse(a.Id, out var current) && current == guid);
             return await Serve(channel, pid, dhcp => SetAddress(link, dhcp), CancellationToken.None) ? 0 : 1;
         }
+        catch (RestoreFailure ex) { return (int)ex.Issue; }
         catch (Exception) { return 1; }
     }
 
@@ -180,16 +198,22 @@ internal sealed class AdapterLease
     static State InspectRestore(Link link, bool restoreSucceeded = false)
     {
         var all = NetworkInterface.GetAllNetworkInterfaces();
-        if (!Link.List(all).Any(link.SameAdapter) || StoredDhcp(link) != 1) return State.Other;
-        var nic = all.Single(n => n.Id == link.Id);
+        var nic = all.SingleOrDefault(n => n.Id == link.Id);
+        if (nic == null || nic.OperationalStatus is OperationalStatus.Unknown or OperationalStatus.Dormant
+            or OperationalStatus.LowerLayerDown) return State.Offline;
+        if (!Link.Ethernet(nic) || nic.GetPhysicalAddress().ToString() != link.Mac) return State.Other;
         bool down = nic.OperationalStatus == OperationalStatus.Down;
-        if (!down && nic.OperationalStatus != OperationalStatus.Up) return State.Other;
+        if (nic.OperationalStatus is not (OperationalStatus.Up or OperationalStatus.Down)) return State.Other;
         var props = nic.GetIPProperties();
         var ip = props.GetIPv4Properties();
         if (ip.IsForwardingEnabled || ip.Index != link.Index) return State.Other;
         var addresses = Link.Addresses(props);
         var result = AfterChange(down, ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive, restoreSucceeded);
-        return result != State.Dhcp && link.HasDefaultRoute() ? State.Other : result;
+        // Never clear a new manual gateway. During link transitions no write is possible.
+        if (result == State.Temporary && !restoreSucceeded && link.HasDefaultRoute()) return State.Other;
+        if ((result == State.Dhcp || result == State.Temporary && !restoreSucceeded) && StoredDhcp(link) != 1)
+            return State.Other;
+        return result;
     }
 
     internal static State AfterChange(bool down, bool dhcp, Link.IPv4[] addresses, bool autoPrivate, bool restoreSucceeded)
@@ -198,7 +222,8 @@ internal sealed class AdapterLease
         // A disconnected snapshot alone cannot authorize restoration. After a successful
         // restore, verify DHCP and removal of the static address without waiting for a lease.
         if (!AutomaticSnapshot(addresses, autoPrivate)) return State.Other;
-        if (down && !restoreSucceeded) return State.Offline;
+        // Carrier can return before Windows republishes the adapter's IPv4 state.
+        if (!restoreSucceeded && (down || !dhcp && addresses.Length == 0)) return State.Offline;
         return dhcp ? State.Dhcp : State.Other;
     }
 
@@ -213,10 +238,10 @@ internal sealed class AdapterLease
 
     internal static UiText? SetupReason(int? stored, bool dhcp, Link.IPv4[] addresses)
     {
-        if (stored == 0 && !dhcp) return new UiText("当前为固定 IP，请手动设置。", "Static IP. Set IP manually.");
+        if (stored == 0 && !dhcp) return new UiText("当前为固定 IP，请先记下原设置。", "Static IP. Record the original settings first.");
         if (stored != 1) return Unverified;
         if (SimpleDhcp(dhcp, addresses)) return null;
-        if (addresses.Length > 1) return new UiText("有多个 IPv4 地址，请手动设置。", "Multiple IPv4 addresses. Set IP manually.");
+        if (addresses.Length > 1) return new UiText("有多个 IPv4 地址，请记录原设置后手动配置。", "Multiple IPv4 addresses. Record the settings before manual setup.");
         return dhcp ? new UiText("无法确认地址来源，请刷新或手动设置。", "Address source unclear. Refresh or set IP manually.") : Unverified;
     }
 
@@ -236,9 +261,12 @@ internal sealed class AdapterLease
         if (dhcp)
         {
             // Never clear an unseen or replacement configuration during reboot.
-            var state = await WaitForRestore(InspectRestore(link), () => InspectRestore(link), () => Task.Delay(250));
+            State state;
+            try { state = await WaitForRestore(InspectRestore(link), () => InspectRestore(link), () => Task.Delay(250)); }
+            catch (Exception) { throw new RestoreFailure(RestoreIssue.Read); }
             if (state == State.Dhcp) return;
-            if (state != State.Temporary) throw new IOException("Adapter settings changed");
+            if (state == State.Offline) throw new RestoreFailure(RestoreIssue.Offline);
+            if (state != State.Temporary) throw new RestoreFailure(RestoreIssue.Changed);
         }
         else
         {
@@ -251,9 +279,10 @@ internal sealed class AdapterLease
         var command = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netsh.exe"),
             $"interface ipv4 set address name={link.Index} {mode} store=active")
             { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory };
-        using var process = Process.Start(command) ?? throw new IOException("Cannot start netsh");
+        var issue = RestoreIssue.Command;
         try
         {
+            using var process = Process.Start(command) ?? throw new IOException("Cannot start netsh");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             try { await process.WaitForExitAsync(timeout.Token); }
             catch (OperationCanceledException)
@@ -266,6 +295,7 @@ internal sealed class AdapterLease
             {
                 // The live address is checked before the first transfer, not while LAN1 is down.
                 if (!dhcp) return;
+                issue = RestoreIssue.Verify;
                 for (int i = 0; i < 12; i++)
                 {
                     if (InspectRestore(link, restoreSucceeded: true) == State.Dhcp) return;
@@ -274,6 +304,7 @@ internal sealed class AdapterLease
             }
             throw new IOException("Unverified IPv4 change");
         }
+        catch when (dhcp) { throw new RestoreFailure(issue); }
         catch when (!dhcp)
         {
             // Setup hasn't reported readiness, so no flash can have started.

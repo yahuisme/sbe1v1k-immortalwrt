@@ -39,7 +39,7 @@ public partial class Wizard
         Register(IpLabel, "PC IPv4");
         Register(MaskLabel, "Subnet mask");
         Register(CopyHint, "Click to copy");
-        Register(SetupHint, " · For manual setup, leave gateway and DNS blank. Refresh after changes.");
+        Register(SetupHint, " · For manual setup, leave gateway and DNS blank. Save, then click Refresh.");
         Register(AutoLabel, "Set IP automatically");
         Register(ConfirmLabel, "Connected directly to LAN1");
         Register(Next, "Continue");
@@ -49,7 +49,7 @@ public partial class Wizard
         Register(FullBackup, "All partitions (slower)");
         Register(Pick, "Choose Folder");
         Register(EmptyPath, "Backup folder");
-        Register(FolderNote, "Save locally. Do not sync or share.");
+        Register(FolderNote, "Backups contain device keys. Save locally. Do not sync or share.");
         Register(BackupOnly, "Backup Only");
         Register(Start, "Boot & Back Up");
         Register(ChooseImage, "Choose Other Firmware…");
@@ -58,16 +58,16 @@ public partial class Wizard
         Register(Standard, "Full Install · Mainline");
         Register(Expanded, "Full Install · Expanded");
         Register(Qwrt, "Full Install · QWRT");
-        Register(InstallHint, "Erases the system and settings.");
+        Register(PartitionTitle, "Partition details");
         Register(Write, "Full Install");
         Register(ShowBackup, "Open Backup Folder");
         Register(Stop, "Stop");
         Register(CopyDiagnostics, "Copy Diagnostic Summary");
         Register(CompleteTitle, "Complete");
         Register(CompleteHint, "Firmware written. Keep power and Ethernet connected.");
-        Register(RebootHint, "Click Finish only after you see an automatic reboot. The assistant cannot detect it.");
+        Register(RebootHint, "Wait for the router to reboot automatically, then click Finish.");
         Register(LoginTitle, "First login");
-        Register(RestoreTip, "After exit, manually set IP and DNS to automatic.");
+        Register(RestoreTip, "After exiting, restore your original adapter settings. If you used DHCP, set IP and DNS to automatic.");
         Register(LoginTip, "See firmware release notes for address and login.");
         Register(PasswordTip, "Check model and version. Set admin and Wi-Fi passwords.");
         Register(FinishInstall, "Finish");

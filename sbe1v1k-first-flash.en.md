@@ -6,25 +6,23 @@
 
 ## Choose a method
 
-Confirm the model is Spectrum / Askey SBE1V1K. Download the files from [one release](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest). Keep the `.bin` intact. **If verification fails, stop and download again.**
+For **Spectrum / Askey SBE1V1K** only. Before going offline, download the files from [one release](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) and check them against `SHA256SUMS`. If a check fails, download again. Don't unpack the `.bin`.
 
 | Starting point | Task | Required files |
 | --- | --- | --- |
-| Original low-level bootloader intact | [Install, reinstall or change layout](#first) | `*-squashfs-sysupgrade.bin`<br>`SBE1V1K-Flash-Assistant-win-x64.zip` |
+| Original low-level bootloader intact | [Install, reinstall or switch layouts](#first) | `*-squashfs-sysupgrade.bin`<br>`SBE1V1K-Flash-Assistant-win-x64.zip` |
 | Running this firmware with access to LuCI | [Upgrade](#upgrade) | `*-squashfs-sysupgrade.bin` |
-| System won't boot, this project's Web U-Boot Recovery Center installed | [Restore the system](#recovery) | `*-squashfs-sysupgrade.bin` |
-| Web U-Boot Recovery Center offers a bootloader update | [Update Web U-Boot Recovery Center](#web-uboot) | `SBE1V1K-Web-U-Boot.itb` |
-| Save partitions without flashing | [Backup only](#backup) | `SBE1V1K-Flash-Assistant-win-x64.zip` |
+| System won't boot, this project's Web U-Boot Recovery Center installed | [Recover the system](#recovery) | `*-squashfs-sysupgrade.bin` |
+| Recovery Center offers a bootloader update | [Update Web U-Boot](#web-uboot) | `SBE1V1K-Web-U-Boot.itb` |
+| Back up multiple partitions | [Backup only](#backup) | `SBE1V1K-Flash-Assistant-win-x64.zip` |
 
-[Other firmware](#compatibility) · [Troubleshooting](#help)
-
-If a previous write is unresolved, **don't power off or retry**. See [write errors](#write-error).
+[Other firmware](#compatibility) · [Troubleshooting](#help) · If a [previous write](#write-error) is unresolved, **don't power off or retry**.
 
 <a id="first"></a>
 
 ## Install or reinstall without opening the case
 
-You need the original low-level bootloader, not the stock OS. The Assistant can't verify its origin. **Don't flash if it was replaced or you aren't sure.**
+You need the original low-level bootloader, not the stock OS. The Assistant can't verify its origin. **Stop if it was replaced or you're unsure.**
 
 **Installation and reinstallation erase the system and settings.** Save important data and [download the matching Assistant and firmware](#files). For other images, [check compatibility](#compatibility) first.
 
@@ -32,24 +30,22 @@ You need the original low-level bootloader, not the stock OS. The Assistant can'
 
 ### 01 Connect Device
 
-1. Extract the entire ZIP on a Windows x64 PC. Place the matching `.bin` next to the EXE without renaming it for automatic detection and verification.
+1. Extract the entire Assistant ZIP on Windows x64. Put the matching `.bin` next to the EXE. Keep its name for automatic verification.
 2. Disable Wi-Fi, VPNs, virtual adapters, sharing, bridging, forwarding and automatic sleep.
-3. Power off the router. Unplug other Ethernet cables and connect a dedicated Ethernet adapter directly to **LAN1 (2.5G)**. Wait for the Assistant before powering on.
+3. Check no write is pending. Power off the router and unplug other Ethernet cables. Connect a dedicated adapter directly to **LAN1 (2.5G)**. Wait for the Assistant's prompt before powering on.
 
 <a id="network"></a>
 
-4. Run `SBE1V1K-Flash-Assistant.exe` and select the LAN1 adapter. If prompted, disconnect other networks. The Assistant checks again automatically. Click **Refresh** if the prompt remains.
-5. **Set IP automatically:** Use only with DHCP and no alternate configuration. Confirm the direct connection, click **Continue** and approve the Windows prompt. The Assistant temporarily sets IPv4 on the selected adapter and opens [Preparation](#scope). It checks the IP at power-on. DNS and firewall settings stay unchanged.
+Run `SBE1V1K-Flash-Assistant.exe` from the extracted folder. Select the LAN1 adapter. The Assistant rechecks when you disconnect other networks. Click **Refresh** if the prompt remains.
 
-If asked to check the PC's IP and mask after approval, compare them with the table below. If they match, leave them unchanged, select **IP checked · Direct LAN1 connection** and continue. In this case the Assistant cannot restore the IP automatically. Restore the original settings after exit.
-
-**Manual setup:** If automatic setup stays disabled, you use a static IP or you decline authorization, leave **Set IP automatically** unchecked. Note the original IP and DNS settings. Enter the values below. Click a number to copy it.
+- **Set IP automatically** (DHCP, no alternate configuration): Enable this option, check **Connected directly to LAN1**, then click **Continue** and approve. The Assistant temporarily changes only this adapter’s IPv4, not DNS or the firewall.
+- **Manual setup** (static IP, automatic setup unavailable or permission declined): Uncheck **Set IP automatically**. Record your settings, enter the values below and save. Click **Refresh**, confirm the IP and direct connection, then click **Continue**.
 
 | PC IPv4 | Subnet mask | Default gateway and DNS |
 | --- | --- | --- |
 | `172.16.252.252` | `255.255.0.0` | Leave blank |
 
-After manual setup, click **Refresh**. Check the cable and IP. When available, select **Manual IP set · Direct LAN1 connection** and click **Continue**. The Assistant checks the IP at power-on.
+If prompted after approval, compare the IP and mask. No change is needed if they match. Select **IP checked · Direct LAN1 connection** and continue. Restore settings manually after exit.
 
 <a id="scope"></a>
 
@@ -60,81 +56,84 @@ After manual setup, click **Refresh**. Check the cable and IP. When available, s
 | Critical partitions (recommended) | Excludes the full system and user data | At least 256 MiB |
 | All partitions (slower) | Includes system and user data | At least 9 GiB on NTFS or exFAT |
 
-Click **Choose Folder**. Use a non-synced folder on a local fixed drive. Keep backups private and use them only on this device. A full backup doesn't guarantee a full restore.
+Click **Choose Folder**. Use a non-synced folder on a local fixed drive. Backups contain keys. Never share them or use them on another device. Even a full backup doesn't guarantee a full restore.
 
-For installation, click **Boot & Back Up** and select `*-squashfs-sysupgrade.bin` if prompted. To override automatic detection, click **Choose Other Firmware…** instead. Follow the prompts after verification.
+**To install or reinstall**, click **Boot & Back Up** and select `*-squashfs-sysupgrade.bin` if prompted. To replace the detected image, click **Choose Other Firmware…** instead. After verification, follow [step 03](#hold).
 
 <a id="backup"></a>
 
-<details>
-<summary>Backup only, without flashing</summary>
+#### Backup only, without flashing
 
-You need only the [Assistant ZIP](#files) and a Windows x64 PC. If Web U-Boot Recovery Center is already running, confirm no write has started. **Keep power and LAN1 connected. Don't press Reset.**
+On Windows x64 you need only the [Assistant ZIP](#files). Confirm no write has started. Connect as shown below. Check **Backup Only**, select the [scope and folder](#scope) in **Backup Preparation**, then use the matching button.
 
-1. Extract the ZIP. Skip the `.bin`. For a cold start, [connect the device](#connect). If Web U-Boot Recovery Center is already running, disable other networks and start at [Run the Assistant](#network).
-2. Check **Backup Only**. In **Backup Preparation**, select the [backup scope and folder](#scope). Don't select firmware.
-3. With the router off, click **Boot & Back Up** and follow the [Reset prompts](#hold). If Web U-Boot Recovery Center is already running, click **Back Up Only (Already in Recovery)** instead.
-4. At **Backup Complete**, click **Open Backup Folder** to check the files. Click **Finish**. Follow the prompt to restore the adapter settings automatically or manually. Stop here.
+| Router state | Connection | Start backup |
+| --- | --- | --- |
+| Powered off, original low-level bootloader intact | Follow [step 01](#connect) without the `.bin` | Click **Boot & Back Up** and follow [step 03](#hold) |
+| Already in recovery | **Keep power and LAN1 connected. Don't press Reset.** Extract the entire ZIP, disable other networks and [run the Assistant](#network). If it reports a DHCP-assigned address, use manual setup | Choose **Back Up Only (Already in Recovery)** |
 
-</details>
+At **Backup Complete**, click **Open Backup Folder** to check the files. Click **Finish** to exit. Automatic setup restores DHCP. For manual setup, [restore the adapter settings](#adapter) yourself. **Stop here.**
 
 <a id="hold"></a>
 
 ### 03 Boot & Back Up
 
-Hold Reset once. Follow the screen, not a timer.
+Hold Reset once. **Follow the Assistant, not the router LED or a timer.**
 
-| Assistant prompt | Action |
-| --- | --- |
-| Hold Reset and power on | Hold Reset first, then connect power. |
-| Keep holding Reset | Keep holding even when the transfer ends. |
-| Release Reset | Release only at the green prompt. Wait for backup and verification. |
+1. **Hold Reset and power on**: Hold Reset before connecting power.
+2. **Keep holding Reset** even after the files finish transferring.
+3. Release only when the Assistant shows **Release Reset** in green. Wait for backup and verification. For [backup only](#backup), stop here. Otherwise continue.
 
 <a id="layout"></a>
 
 ### 04 Flash Firmware
 
-At **Backup Complete**, check the filename and current layout. If the Assistant allows only backups or the layout is wrong or unknown, **stop**. Check **Activity Log**. Don't try to flash through Web U-Boot Recovery Center.
+Skipped steps 01–03? [Connect and back up first](#first). At **Backup Complete**, check the filename and current layout. If only backup is available or the layout is wrong or unknown, stop. Check **Activity Log**. Don't try to flash via the web page.
 
-One image supports Mainline (`mainline`, default) and Expanded (`expanded`).
+One image supports Mainline (default) and Expanded. With only one option, the button shows the layout.
 
 | Goal | Select | Effect |
 | --- | --- | --- |
-| Keep a compatible bootloader and layout | Reinstall System | Keeps Web U-Boot Recovery Center and boot settings |
-| Use the default layout | Full Install · Mainline | 512 MiB for settings and packages |
-| Use a larger third-party image that supports Expanded, or get more writable space | Full Install · Expanded | 1 GiB for settings and packages |
+| Keep a compatible bootloader and layout | Reinstall System | Keeps Web U-Boot and boot settings |
+| First install or default layout | Full Install · Mainline | 512 MiB for settings and packages |
+| More space with firmware that supports Expanded | Full Install · Expanded | 1 GiB for settings and packages |
 
-Use **Full Install** to migrate from stock or switch layouts in either direction. It also updates Web U-Boot Recovery Center and boot settings.
+Full Install updates Web U-Boot and boot settings. It can switch layouts in either direction. Expand **Partition details** for sizes.
 
-If asked to [rebuild the partition table](#partitions), **the current system, settings and user data will be lost**, even on Mainline. Back up user data separately first.
+- [Rebuilding the partition table](#partitions) **erases the system, settings and user data**, even on Mainline. Stop unless you've backed up your data separately.
+- QWRT may erase CDT and prevent booting. [Check backups and authorization](#qwrt) first.
 
-QWRT only: some images can erase CDT and prevent booting. [Check the risks before unlocking](#qwrt).
-
-Check the write scope, click **Reinstall System** or **Full Install** and confirm. Don't open Web U-Boot Recovery Center, exit the Assistant, disconnect power or Ethernet, or reboot. For [write errors](#write-error), don't resubmit.
+Click **Reinstall System** or **Full Install**. Check the target and what will be erased. Choose **No** if anything differs. Once confirmed, don't unplug power or Ethernet, reboot, exit or open the recovery page. Never resubmit after a [write error](#write-error).
 
 ### 05 Complete
 
-At **Firmware written**, keep power and Ethernet connected. The Assistant can't detect a reboot. **Wait until you see the router reboot automatically** before clicking **Finish** and confirming exit. Don't reboot manually.
+Wait for **Firmware written**, not just upload completion. Keep power and Ethernet connected. Don't reboot manually.
+
+**Wait for the router to reboot automatically, then click Finish.** The Assistant can't detect the reboot.
+
+<a id="adapter"></a>
+
+- **Automatic setup:** Click **Finish** once to restore DHCP and exit. No second prompt or wait for a new IP address.
+- **Manual setup:** Restore the adapter yourself after exit. For DHCP, set IP and DNS to automatic. For a static IP, restore the settings you recorded.
 
 <a id="login"></a>
 
 #### First login (this firmware)
 
-1. With automatic setup, the Assistant restores DHCP after you confirm the reboot and exits without waiting for a new IP address. If restoration is unverified or the Assistant closes unexpectedly, check the selected adapter only after verifying no write started or the router rebooted successfully. Restore DHCP manually if needed. For manual setup, set Ethernet to obtain IP and DNS automatically before signing in.
-2. Once the PC has a new address, open [192.168.8.1](http://192.168.8.1/). Log in as `root` with a blank password. Check the model and version, set an administrator password and change the Wi-Fi password.
-3. Reboot the router to confirm it starts without the Assistant. Reconnect to the internet and restore the PC's original settings.
+1. If your static address is on another subnet, use DHCP temporarily. With DHCP, wait for a new address.
+2. Open [192.168.8.1](http://192.168.8.1/). Sign in as `root` with a blank password. Check the model and version, set an administrator password and change the Wi-Fi password.
+3. Reboot to confirm the router starts on its own. Restore the PC's original settings and reconnect to the internet.
 
 <a id="upgrade"></a>
 
 ## Upgrade with LuCI
 
-If you can log in to this firmware, [download just the `.bin`](#files). Upgrades keep the layout and Web U-Boot Recovery Center.
+For this firmware, [download just the `.bin`](#files). Upgrades keep the layout and Web U-Boot.
 
-1. Open **System → Backup / Flash Firmware** (系统 → 备份与更新) and export your configuration.
-2. Upload `*-squashfs-sysupgrade.bin`. Don't keep settings when changing distributions or build configurations. **Proceed only if validation passes. Never force an upgrade.**
-3. Wait for the automatic reboot. Log in and check the version. If you kept settings, use the previous address. Otherwise use the new firmware's default ([192.168.8.1](http://192.168.8.1/) for this build).
+1. Open **System → Backup / Flash Firmware** (系统 → 备份与更新). Click **Generate archive** to save your configuration.
+2. Click **Flash image...** and upload `*-squashfs-sysupgrade.bin`. Don't keep settings across distributions or build configurations. **Click Continue only after validation passes. Never force an upgrade.**
+3. Stay connected and wait for the automatic reboot. If you kept settings, sign in at the previous address and check the version. Otherwise follow [First login](#login).
 
-Use [Web U-Boot Recovery Center](#recovery) only after a reported failure and a confirmed stop. If unsure, don't power off or flash again.
+After a failed upgrade, use [Recovery Center](#recovery) only once the write has stopped. If unsure, don't power off or flash again.
 
 <a id="recovery"></a>
 
@@ -142,11 +141,11 @@ Use [Web U-Boot Recovery Center](#recovery) only after a reported failure and a 
 
 <a id="open-recovery"></a>
 
-### Open Web U-Boot Recovery Center
+### Open Recovery Center
 
-This project's Web U-Boot Recovery Center must already be installed. [Download the files](#files) first. Confirm no write is pending or unresolved. **Don't run the Assistant.**
+Requires this project's installed Web U-Boot. [Download the files](#files) and confirm no write is pending or unresolved. **Don't run the Assistant.**
 
-1. Disconnect other networks and connect the PC directly to **LAN1 (2.5G)**. Note your settings and set Ethernet to obtain an IP automatically.
+1. Power off the router and disconnect other networks. Connect directly to **LAN1 (2.5G)**. Record your adapter settings and set Ethernet to obtain an IP automatically.
 2. **Power on without pressing Reset.** Hold Reset during the 5 seconds of rapid green blinking. Release when the LED pulses in multiple colors.
 3. Open [172.16.252.1](http://172.16.252.1/) and look for **SBE1V1K Recovery Center**.
 
@@ -154,33 +153,35 @@ This project's Web U-Boot Recovery Center must already be installed. [Download t
 
 No IP? Set the PC to `172.16.252.252`, mask `255.255.0.0`. Leave gateway and DNS blank. Reopen [172.16.252.1](http://172.16.252.1/).
 
-**Don't flash if the layout is wrong or writes are locked.** QWRT may prevent booting. [Check authorization and backups](#qwrt) first. For one partition, select it under **Partition Backup**, click **Download Partition** and wait for the download to finish.
+**Don't flash if the page or layout differs or writes are locked.** For QWRT, [check risks and authorization](#qwrt) first.
+
+- Backup only: In **Partition Backup**, select a partition and click **Download Partition**. Wait for the download, verify its size and restore the adapter settings.
+- Bootloader only: Skip to [Update Web U-Boot](#web-uboot).
 
 <a id="restore"></a>
 
 ### Recover the system
 
-**Erases the system and settings. Keeps the layout and Web U-Boot Recovery Center.** For a bootloader update only, skip to [Update Web U-Boot Recovery Center](#web-uboot).
+[Open Recovery Center](#open-recovery) and confirm you've saved important data. **Recovery erases the system and settings but keeps the layout and Web U-Boot.**
 
-1. Click **Flash Firmware → Choose Firmware**. Select `*-squashfs-sysupgrade.bin`. For other firmware, [check compatibility](#compatibility) first.
-2. Once the page recognizes the image, click **Upload and Flash Firmware**. Check the filename and layout, then click **Confirm Flash**. Don't disconnect power or Ethernet, refresh or reboot manually.
-3. Wait for **Firmware Flash Complete** and the automatic reboot. Set IP and DNS to automatic. Log in ([192.168.8.1](http://192.168.8.1/) for this build), [check the version and change passwords](#login), then restore the PC settings.
+1. Click **Flash Firmware → Choose Firmware** and select `*-squashfs-sysupgrade.bin`. For other images, [check compatibility](#compatibility) first.
+2. Once recognized, click **Upload and Flash Firmware**. Check the filename and layout, then click **Confirm Flash**. Don't unplug power or Ethernet, refresh or reboot manually.
+3. Wait for **Firmware Flash Complete** and the automatic reboot. Set IP and DNS to automatic. Follow [First login](#login) to check the version ([192.168.8.1](http://192.168.8.1/) for this build). Don't retry after a [write error](#write-error).
 
 <a id="web-uboot"></a>
 
 ### Update Web U-Boot Recovery Center
 
-Keeps the partition table, boot settings, system and configuration. **Power loss can prevent booting. There is no automatic rollback.**
+Only the bootloader changes. The partition table, boot settings, system and configuration stay intact. **Power loss can prevent booting. There's no automatic rollback.**
 
-1. Download `SBE1V1K-Web-U-Boot.itb` from the [release page](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest). If the page requires SHA-256, save the matching `.itb` line from `SHA256SUMS` before going offline.
-2. [Open the installed Web U-Boot Recovery Center](#open-recovery). Do not boot through the Assistant. Stop if updates are locked.
-3. Check the target under **Update Web U-Boot**. Mainline, Expanded and QWRT use `P40 · rsvd_2` (32 MiB). Stop for any other layout or if the target differs.
-4. Click **Back Up Bootloader**. If there's no backup button, download that partition under **Partition Backup**. Verify the download finished and the file is 32 MiB before continuing.
-5. Click **Choose Update** and select the `.itb`. The page checks file and transfer integrity, not the source.
-6. Once checked, click **Update Web U-Boot**, verify the target partition and click **Confirm Update**. Keep power and Ethernet connected. Don't refresh or resubmit.
-7. Wait for **Web U-Boot Update Complete** and the automatic reboot. Restore the adapter settings and check the system at its previous address. Check the bootloader version next time you open Web U-Boot Recovery Center.
+1. [Download and verify](#files) `SBE1V1K-Web-U-Boot.itb`. If an older page requires SHA-256, save the matching line from `SHA256SUMS` before going offline.
+2. [Open the installed Recovery Center](#open-recovery), not a temporary Assistant session. Click **Update Web U-Boot**. Mainline, Expanded and QWRT target `P40 · rsvd_2` (32 MiB). **Stop for any other layout, target mismatch or update lock.**
+3. Click **Back Up Bootloader**. If absent, download that partition under **Partition Backup**. Verify the download finished and the file is 32 MiB before continuing.
+4. Click **Choose Update** and select the `.itb`. The page checks file and transfer integrity, not the source.
+5. Once checks pass, click **Update Web U-Boot**, check the target and click **Confirm Update**. Don't unplug power or Ethernet, refresh or resubmit.
+6. Wait for **Web U-Boot Update Complete** and the automatic reboot. Restore the adapter settings and check the system at its previous address. Check the bootloader version next time you open Recovery Center.
 
-**Verification Failed — Nothing Written** means nothing was erased. Check the device and file before refreshing. See [write errors](#write-error) for other failures. If there's no update option, the Assistant's [Full Install](#first) also updates the bootloader but erases the system and settings.
+**Verification Failed — Nothing Written** means nothing was erased. Check the device and file before refreshing. See [write errors](#write-error) for other failures. If there's no update option, the Assistant's [Full Install](#first) also updates Web U-Boot but erases the system and settings.
 
 <a id="help"></a>
 
@@ -188,49 +189,51 @@ Keeps the partition table, boot settings, system and configuration. **Power loss
 
 <a id="write-error"></a>
 
-**Write errors or unknown status:** The Assistant will not restore DHCP automatically. Keep power and Ethernet connected. Leave the window and error message open. Don't exit, change network settings, refresh, reboot or resubmit. Rebooting cannot undo a layout change.
+**Write errors or unknown status?** The Assistant won't restore DHCP automatically. Keep power and Ethernet connected. Leave the window and error visible. Don't exit, change network settings, refresh, reboot or resubmit. Rebooting can't undo partition changes.
 
-- **Device reports a write failure:** Check **Activity Log** to see whether the partition table, bootloader or firmware write failed. The device won't reboot automatically. Keep the backup. Click **Copy Diagnostic Summary** and send the summary to the maintainer. Do not share partition backups.
-- **Write result unconfirmed:** Exit and [check the version](#login) only if the Assistant confirms the final write request, tells you to wait for an automatic reboot and you see it happen. Exiting doesn't mean success. If the final write request is unconfirmed, keep the window open and leave the adapter settings unchanged.
-- **Preparation request unconfirmed:** The page hasn't uploaded the firmware. Wait for the automatic check. Retry manually only when the page allows it again.
+- **Device reports a write failure** or **Final write request unconfirmed**: Keep your backup. In **Activity Log**, click **Copy Diagnostic Summary**. Send the summary, not partition backups, to the maintainer. A reported write failure won't trigger a reboot.
+- **Write result unconfirmed**: Exit only if the Assistant says **Final write request acknowledged** and the router has rebooted automatically. Then restore the adapter manually and [verify the version](#login). Exiting doesn't mean success.
+- **Preparation Request Unconfirmed**: Wait for the automatic check. Retry only if the page shows **Stopped** and explicitly allows a retry. Check the file first.
+- **Preparation Status Unconfirmed**: No firmware was uploaded, but the device may still be busy. Keep power and Ethernet connected. Don't refresh or retry.
 
 | Problem | Action |
 | --- | --- |
-| Can't continue after selecting an adapter | Check the [adapter settings](#network), click **Refresh** and reconfirm the cable connection. |
-| Image next to the EXE fails verification | Keep the router off. Download the matching firmware again. |
-| Boot fails or times out | Release Reset as prompted. Check **Activity Log**, LAN1 and inbound firewall rules. |
-| Write not started, or device refused without writing | Check **Activity Log**, the device, image, backup and adapter. Don't flash if the cause is unclear. |
-| Backup folder ends in `.partial` | The backup is incomplete. Confirm the device is still running Web U-Boot Recovery Center and no write has started. Keep power and the direct connection intact. Fix the problem, then click **Retry Backup** (backup only). |
-| Can't open LuCI after reboot | Check that the PC has a new address. If you kept settings, use the previous router address. |
+| Can't continue after selecting an adapter | Check [adapter settings](#network), click **Refresh** and reconfirm the connection. |
+| Image next to the EXE fails verification | Keep the router off. Download the matching image again. Don't bypass the check by selecting it manually. |
+| Boot timeout | Release Reset as prompted. Check **Activity Log**, LAN1 and inbound firewall rules. |
+| Backup folder ends in `.partial` | Incomplete backup. Stay connected. Use **Retry Backup** only after fixing the cause, while still in recovery and before any write. |
+| Request refused. Nothing written. | Check the device, image, backup and adapter. Don't flash if the cause is unclear. |
+| DHCP restoration unverified or unexpected exit | Check the adapter only if no write started or the write succeeded and the router rebooted automatically. Restore manually if the temporary IP remains. |
+| Can't open LuCI after reboot | Check the PC address. If you kept settings, use the previous router address. |
 
 <a id="compatibility"></a>
 
 ## Other firmware and partitions
 
-Use a trusted, complete OpenWrt, ImmortalWrt or QWRT SquashFS sysupgrade image for this device. Follow its login instructions. **Confirm it boots on your layout and that upgrades target the correct partitions. Passing file checks does not prove compatibility. If unsure, stop.**
+Use a trusted, complete SBE1V1K SquashFS sysupgrade image (OpenWrt, ImmortalWrt or QWRT). Follow its login instructions. **File checks don't prove compatibility. Stop unless you can verify boot support and correct upgrade targets for your layout.**
 
-| Target layout | Max kernel | Max root filesystem | Max image (Assistant or web) | Kernel partition for later upgrades |
+| Layout | Max kernel | Max root filesystem | Max image (Assistant or web) | Kernel target for upgrades |
 | --- | --- | --- | --- | --- |
-| Mainline (default) / QWRT | 7 MiB | 122 MiB | 129 MiB | `0:HLOS` (P25) |
+| Mainline / QWRT | 7 MiB | 122 MiB | 129 MiB | `0:HLOS` (P25) |
 | Expanded (`expanded`) | 32 MiB | 512 MiB | 545 MiB | `0:HLOS` (P28) |
 
-Expanded targets `0:HLOS` (P28), `rootfs` (P27) and `rootfs_data` (P29) by name. Do not use images that hard-code P25 for the kernel or require `rootfs_1` or `rootfs_data_1`. The upload limit includes archive overhead and metadata. Available RAM may further limit uploads.
+The image limit includes packaging and metadata. Available RAM may further limit uploads. Expanded targets `0:HLOS` (P28), `rootfs` (P27) and `rootfs_data` (P29) by name. Avoid images that hard-code P25 or require `rootfs_1` or `rootfs_data_1`.
 
 <a id="qwrt"></a>
 
 ### QWRT
 
-**Some images can erase CDT and prevent booting.** Select **Full Install · QWRT** only for compatible Spectrum images. QWRT shares the Mainline partition table. Verify your backup and device authorization. When prompted to unlock, press Reset five times within 10 seconds. This applies only to the current session. Neither tool issues authorization codes.
+**Some images can erase CDT and prevent booting.** Choose **Full Install · QWRT** only for compatible Spectrum images. QWRT shares the Mainline partition table. Check your backup and device authorization. When prompted, press Reset briefly 5 times within 10 seconds. This unlocks only the current session. Neither tool issues authorization codes.
 
 <a id="partitions"></a>
 
 ### Partition changes
 
-- Full Install writes Web U-Boot to partition 40 in the target layout. To recreate partition 26, the installer first copies partition 25 to verified free space and checks the copy by reading it back.
-- On the `compact` stock layout, `rootfs` and `rsvd_2` are partitions 26 and 39, respectively. After rebuilding, they are partitions 27 and 40. Identify backups by the original partition names.
-- Switching to Expanded renames partition 25 to `stock_hlos`. Keeping its contents doesn't restore the stock OS. Switching to Mainline or QWRT overwrites it. Repartitioning isn't a secure erase.
-- Routine upgrades leave Expanded's `P42 · user_data` (about 4.70 GiB) alone. Check for important data before formatting and mounting it manually. Back it up separately before switching layouts.
+- Full Install writes Web U-Boot to the target P40. To recreate P26, the installer copies partition 25 to verified free space and checks it by reading it back.
+- On the `compact` stock layout, `rootfs` and `rsvd_2` move from P26 and P39 to P27 and P40 after rebuilding. Identify backups by original partition names.
+- Expanded renames P25 to `stock_hlos`. Preserving its contents doesn't restore the stock OS. Switching back to Mainline or QWRT overwrites P25. Repartitioning isn't a secure erase.
+- Routine upgrades leave Expanded's `P42 · user_data` (about 4.70 GiB) intact. Check for important data before formatting and mounting it manually. Back it up separately before switching layouts.
 
 ## Licenses
 
-See the Assistant's `licenses/` folder for sources and licenses. [Build instructions and credits](https://github.com/yahuisme/sbe1v1k-immortalwrt/blob/main/uboot/README.md) are also in `licenses/README.md` (Chinese).
+The Assistant's `licenses/` folder contains sources and licenses. [Flash Assistant and Web U-Boot build instructions](https://github.com/yahuisme/sbe1v1k-immortalwrt/blob/main/uboot/README.md) are also in `licenses/README.md` (Chinese).

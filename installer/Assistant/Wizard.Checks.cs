@@ -416,8 +416,11 @@ public partial class Wizard
                 Standard.Visibility != Visibility.Visible || Expanded.Visibility != Visibility.Visible || Qwrt.Visibility != Visibility.Collapsed ||
                 Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth || Session.ActualWidth > Viewport.ActualWidth)
                 throw new InvalidOperationException("Unsafe reinstall default or narrow layout");
-            if (!Write.IsEnabled || FirmwareHint.Visibility != Visibility.Visible ||
-                !FirmwareHint.Text.Contains(large ? "kernel" : "0:HLOS") || !CheckedFile.Text.Contains("手选"))
+            bool targetShown = profile == "expanded"
+                ? FirmwareHint.Text.Contains("大分区升级") && PartitionDetails.Visibility == Visibility.Visible &&
+                    PartitionInfo.Text.Contains("p28 0:HLOS") && PartitionInfo.Text.Contains("p27 rootfs")
+                : FirmwareHint.Text.Contains(large ? "kernel" : "0:HLOS");
+            if (!Write.IsEnabled || FirmwareHint.Visibility != Visibility.Visible || !targetShown || !CheckedFile.Text.Contains("手选"))
                 throw new InvalidOperationException("Missing target-specific upgrade warning");
             string keepSummary = FlashSummary(backup!.Device, Selection, sample, profile);
             if (!keepSummary.Contains("保留分区表和 Web U-Boot") || keepSummary.Contains("重建") || !keepSummary.Contains("来源未验证"))
@@ -428,15 +431,15 @@ public partial class Wizard
                 expandedSummary.Contains("MiB") || expandedSummary.Contains("挂载"))
                 throw new InvalidOperationException("Wrong expanded confirmation");
             if (Selection != Recovery.Plan.Expanded || Impact.Text.Contains("重建") != (profile != "expanded") ||
-                Impact.Text.Contains("改名") != (profile != "expanded") || !Impact.Text.Contains("stock_hlos") ||
-                Impact.Text.Contains("覆盖第 25 分区") || !Impact.Text.Contains("40") || !Impact.Text.Contains("1 GiB") ||
-                !Impact.Text.Contains("32 MiB") || !Impact.Text.Contains("512 MiB") || !Impact.Text.Contains("545 MiB") ||
-                !Impact.Text.Contains("4.70 GiB") || !Impact.Text.Contains("手动挂载") || !FirmwareHint.Text.Contains("p28 0:HLOS"))
+                PartitionInfo.Text.Contains("改名") != (profile != "expanded") || !PartitionInfo.Text.Contains("stock_hlos") ||
+                Impact.Text.Contains("覆盖第 25 分区") || !PartitionInfo.Text.Contains("40") || !PartitionInfo.Text.Contains("1 GiB") ||
+                !PartitionInfo.Text.Contains("32 MiB") || !PartitionInfo.Text.Contains("512 MiB") || !PartitionInfo.Text.Contains("545 MiB") ||
+                !PartitionInfo.Text.Contains("4.70 GiB") || !FirmwareHint.Text.Contains("大分区升级") || !PartitionInfo.Text.Contains("手动挂载") || !PartitionInfo.Text.Contains("p28 0:HLOS"))
                 throw new InvalidOperationException("Wrong expanded GPT impact or upgrade target");
             Standard.IsChecked = true;
             if (Selection != Recovery.Plan.Mainline || Impact.Text.Contains("重建") != (profile != "mainline") ||
                 Impact.Text.Contains("覆盖第 25 分区") != (profile != "mainline") || Impact.Text.Contains("不恢复原厂") != large ||
-                Impact.Text.Contains("stock_hlos") != (profile == "expanded") || !Impact.Text.Contains("40"))
+                Impact.Text.Contains("stock_hlos") != (profile == "expanded") || !PartitionInfo.Text.Contains("40"))
                 throw new InvalidOperationException("Wrong mainline target or reverse warning");
             firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Large } };
             UpdateImpact();
@@ -480,7 +483,7 @@ public partial class Wizard
         SetLanguage(true);
         LayoutPage();
         if (Selection != Recovery.Plan.Qwrt || !FirmwareHint.Text.Contains("CDT") || !FirmwareHint.Text.Contains("Reset") ||
-            !Impact.Text.Contains("40") || Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth)
+            !PartitionInfo.Text.Contains("40") || Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth)
             throw new InvalidOperationException("Missing English QWRT warning");
         SetLanguage(false);
         StartSession(false);
@@ -489,11 +492,11 @@ public partial class Wizard
         LayoutPage();
         if (Selection != Recovery.Plan.Expanded || KeepBoot.Visibility != Visibility.Collapsed || Standard.Visibility != Visibility.Collapsed ||
             Expanded.Visibility != Visibility.Collapsed || Qwrt.Visibility != Visibility.Collapsed || !Write.IsEnabled ||
-            !Write.Content.ToString()!.Contains("expanded") || !Impact.Text.Contains("改名") || !Impact.Text.Contains("不保证") ||
-            !FirmwareHint.Text.Contains("内核") || !FirmwareHint.Text.Contains("p28 0:HLOS"))
+            !Write.Content.ToString()!.Contains("expanded") || !PartitionInfo.Text.Contains("改名") || !PartitionInfo.Text.Contains("不保证") ||
+            !FirmwareHint.Text.Contains("内核") || !PartitionInfo.Text.Contains("p28 0:HLOS"))
             throw new InvalidOperationException("Oversized mainline pin must offer only expanded and warn about p25");
         Verified(saved with { Device = new("expanded", true, true) }, false);
-        if (Selection != Recovery.Plan.SystemOnly || !Write.IsEnabled || Impact.Text.Contains("改名") || Impact.Text.Contains("重建"))
+        if (Selection != Recovery.Plan.SystemOnly || !Write.IsEnabled || PartitionInfo.Text.Contains("改名") || Impact.Text.Contains("重建"))
             throw new InvalidOperationException("Expanded reinstall must keep the existing GPT");
         firmware = sample with { Info = sample.Info with { Layout = Images.Mark.Qwrt } };
         Verified(saved with { Device = new("expanded", true, true) }, false);
@@ -512,7 +515,7 @@ public partial class Wizard
         StartSession(false);
         firmware = sample;
         Verified(saved with { Device = new("factory", false, true, "compact") }, false);
-        if (!Impact.Text.Contains("用户数据将丢失") || Impact.Text.Contains("第 27 分区起") ||
+        if (!InstallHint.Text.Contains("用户数据将丢失") || InstallHint.Text.Contains("第 27 分区起") ||
             !FlashSummary(backup!.Device, Selection, sample, "mainline").Contains("用户数据将丢失"))
             throw new InvalidOperationException("Compact source must warn about data loss regardless of numbering");
         Verified(saved with { Device = new("large", false, true) }, false);
@@ -597,10 +600,17 @@ public partial class Wizard
         LayoutPage();
         if (InstallOptions.Visibility != Visibility.Visible || ShowBackup.Visibility != Visibility.Visible ||
             Stop.Visibility != Visibility.Collapsed || Standard.IsChecked != true ||
-            !CheckedFile.Text.Contains(imageName) || !CheckedFile.Text.Contains("SHA-256") || !Impact.Text.Contains("40"))
+            !CheckedFile.Text.Contains(imageName) || !CheckedFile.Text.Contains("SHA-256") || !PartitionInfo.Text.Contains("40"))
             throw new InvalidOperationException("Missing verified installation options");
         Expanded.IsChecked = true;
-        if (!Impact.Text.Contains("用户数据将丢失")) throw new InvalidOperationException("Missing destructive warning");
+        if (!InstallHint.Text.Contains("用户数据将丢失")) throw new InvalidOperationException("Missing destructive warning");
+        if (PartitionDetails.IsExpanded || PartitionDetails.Visibility != Visibility.Visible || Impact.Text.Contains("MiB"))
+            throw new InvalidOperationException("Partition details should start collapsed");
+        CheckViewport(Write, "partition", allowShortScroll: true);
+        PartitionDetails.IsExpanded = true;
+        LayoutPage();
+        if (PartitionInfo.ActualWidth <= 0 || PartitionInfo.ActualWidth > Session.ActualWidth)
+            throw new InvalidOperationException("Partition details clipped");
         CheckSteps(4);
         var selected = firmware;
         string folder = Output.Text;
@@ -611,9 +621,9 @@ public partial class Wizard
         if (!summary.Contains("user data will be lost") || summary.Contains("unverified") || summary.Contains("MiB"))
             throw new InvalidOperationException("Wrong English flash confirmation");
         if (!ReferenceEquals(firmware, selected) || Output.Text != folder || !CheckedFile.Text.Contains(imageName) ||
-            !LogBox.Text.Contains("Keep this entry") || !Impact.Text.Contains("user data will be lost") ||
-            !Impact.Text.Contains("stock_hlos") || !Impact.Text.Contains("545 MiB") || !FirmwareHint.Text.Contains("p28 0:HLOS") ||
-            Selection != Recovery.Plan.Expanded || !Impact.Text.Contains("manual") || !Write.IsEnabled || !Equals(Write.Content, "Full Install") ||
+            !LogBox.Text.Contains("Keep this entry") || !InstallHint.Text.Contains("user data will be lost") ||
+            !PartitionInfo.Text.Contains("stock_hlos") || !PartitionInfo.Text.Contains("545 MiB") || !FirmwareHint.Text.Contains("Expanded upgrades") || !PartitionInfo.Text.Contains("p28 0:HLOS") ||
+            Selection != Recovery.Plan.Expanded || !PartitionInfo.Text.Contains("manual") || !Write.IsEnabled || !Equals(Write.Content, "Full Install") ||
             Write.ActualWidth <= 0 || Write.ActualWidth > Viewport.ActualWidth || automatic.IsCompleted)
             throw new InvalidOperationException("Language switch changed installation options");
         SetLanguage(false);
@@ -711,7 +721,7 @@ public partial class Wizard
         });
         LayoutPage();
         CheckSteps(5);
-        if (!RebootHint.Text.Contains("无法检测") || !Summary().Contains("reboot=unobserved") ||
+        if (!RebootHint.Text.Contains("等待设备自动重启后再点击") || !Summary().Contains("reboot=unobserved") ||
             !Summary().Contains("result=Written") || !completed || installing || firmware != null || !attempted || !writeRequestConfirmed || automatic.IsCompleted ||
             Session.Visibility != Visibility.Collapsed || Notice.Visibility != Visibility.Collapsed ||
             LoginDetails.IsExpanded || !FinishInstall.IsEnabled || FinishInstall.Visibility != Visibility.Visible ||
@@ -736,10 +746,13 @@ public partial class Wizard
         LoginDetails.IsExpanded = false;
         SetLanguage(true);
         LayoutPage();
-        if (!RebootHint.Text.Contains("cannot detect") || FinishInstall.ActualWidth <= 0 ||
+        if (!RebootHint.Text.Contains("reboot automatically, then click Finish") || FinishInstall.ActualWidth <= 0 ||
             FinishInstall.ActualWidth > Success.ActualWidth || !completed || !attempted)
             throw new InvalidOperationException("Missing English reboot boundary");
         SetLanguage(false);
+        FinishInstall.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        if (!automatic.IsCompletedSuccessfully || !closeAfterStop || FinishInstall.IsEnabled)
+            throw new InvalidOperationException("Finish did not release the completed session");
         done = null;
         ChooseDestination();
         CheckSteps(2);

@@ -331,10 +331,10 @@ public partial class Wizard : Window
                 : new UiText("已手动设置 IP 并直连 LAN1", "Manual IP set · Direct LAN1 connection"));
         if (auto) ManualAddress.Visibility = Visibility.Collapsed;
         if (recheck && pending && error == null && !auto)
-            Caption(NetworkHint, new UiText("请核对 IP 和掩码，一致即可继续。退出后手动恢复。",
-                "Check IP and mask. If they match, continue. Restore DHCP manually after exit."));
+            Caption(NetworkHint, new UiText("请核对 IP 和掩码，退出后手动恢复原设置。",
+                "Check the IP and mask below. Restore your original settings after exit."));
         if (Automatic && error == null)
-            Caption(NetworkHint, new UiText("点「继续」授权临时设置 IP。", "Continue to authorize temporary IP setup."));
+            Caption(NetworkHint, new UiText("点击「继续」，授权助手临时设置 IP。", "Continue to authorize temporary IP setup."));
     }
 
     bool Automatic => autoAvailable && AutoIp.IsChecked == true;
@@ -385,7 +385,7 @@ public partial class Wizard : Window
                 manualChoice = link;
                 Confirmed.IsChecked = false;
                 if (CheckNetwork(link) && autoAvailable)
-                    Caption(NetworkHint, new UiText("已取消授权。可手动设置或重试。", "Authorization canceled. Set IP manually or retry."));
+                    Caption(NetworkHint, new UiText("已取消授权。可重新勾选「自动设置 IP」。", "Authorization canceled. Select “Set IP automatically” to retry."));
                 return;
             }
             catch (Exception)
@@ -396,7 +396,7 @@ public partial class Wizard : Window
             finally { changingAddress = false; Connection.IsEnabled = true; }
             unverifiedSetup = null;
             SetAuto(false, true);
-            Caption(RestoreTip, new UiText("确认重启后恢复自动获取 IP。", "The assistant will restore DHCP after reboot confirmation."));
+            Caption(RestoreTip, new UiText("点击「完成」后，助手会恢复自动获取 IP。", "Click Finish to restore DHCP."));
         }
         Log(addressPending ? PowerOnCheck : IpVerified);
         ChooseDestination();
@@ -426,7 +426,6 @@ public partial class Wizard : Window
         BackupOnly.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
         Resume.Style = (Style)FindResource(retry ? "Primary" : "Plain");
         Caption(Resume, retry ? new UiText("重新备份", "Retry Backup") : new UiText("仅备份（已在恢复页）", "Back Up Only (Already in Recovery)"));
-        UpdatePreparation();
     }
 
     void ModeChanged(object sender, RoutedEventArgs e) => UpdatePreparation();
@@ -438,8 +437,8 @@ public partial class Wizard : Window
         Caption(PrepTitle, BackupMode ? new UiText("备份准备", "Backup Preparation") : new UiText("安装准备", "Preparation"));
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
         Caption(BootHint, retryBackup ? new UiText("保持供电和连接。", "Keep power and Ethernet connected.")
-            : BackupMode ? new UiText("按提示通电。已在恢复页请保持供电。", "Power on when prompted. In recovery, keep power on.")
-            : new UiText("提示前保持路由器断电。", "Leave the router off until prompted."));
+            : BackupMode ? new UiText("已在恢复页：保持供电，选「仅备份（已在恢复页）」。否则选「引导并备份」。", "In recovery, keep power on and select Back Up Only (Already in Recovery). Otherwise select Boot & Back Up.")
+            : new UiText("请等助手提示后再给路由器通电。", "Leave the router off until prompted."));
         if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
     }
 
@@ -522,7 +521,7 @@ public partial class Wizard : Window
         if (!resetPrompted)
         {
             resetPrompted = true;
-            Present("M48,23 V56 M34,42 L48,56 62,42 M32,65 H64", new UiText("按住 Reset，接通电源", "Hold Reset and power on"), new UiText("等绿色提示再松手。", "Wait for the green prompt to release Reset."));
+            Present("M48,23 V56 M34,42 L48,56 62,42 M32,65 H64", new UiText("按住 Reset，接通电源", "Hold Reset and power on"), new UiText("助手显示绿色松手提示后再松开按键。", "Keep holding until the Assistant shows the green release prompt."));
             Gesture(true);
         }
         if (step != Tftp.Cue.Ready) Caption(Status, new UiText("保持按住 Reset", "Keep holding Reset"));
@@ -573,7 +572,7 @@ public partial class Wizard : Window
             Activity.Maximum = total;
             Activity.Value = bytes;
             if (bytes == total)
-                Caption(ProgressLabel, upload ? new UiText("已发送，等待设备确认…", "Sent. Waiting for device confirmation…")
+                Caption(ProgressLabel, upload ? new UiText("上传完成，等待设备确认…", "Upload complete. Waiting for device confirmation…")
                     : new UiText("正在核验备份 · SHA-256…", "Verifying backup · SHA-256…"));
             else
             {
@@ -651,8 +650,8 @@ public partial class Wizard : Window
             }) + new UiText("仅可备份，请勿刷写。", "Backup only. Do not flash.")
             : incompatible ? new UiText("固件与可用布局不符。请保留备份并更换固件。", "No compatible layout. Keep your backup and choose different firmware.")
             : backupOnly && temporary != null ? new UiText("未刷入固件。点「完成」恢复自动获取 IP。", "No firmware written. Click Finish to restore DHCP.")
-            : backupOnly ? new UiText("未刷入固件。退出后手动恢复网卡设置。", "No firmware written. Restore adapter settings after exit.")
-            : layout + " · " + (saved.Device.Ready ? new UiText("已识别 Web U-Boot", "Web U-Boot detected") : new UiText("需安装 Web U-Boot", "Web U-Boot required"));
+            : backupOnly ? new UiText("未刷入固件。退出后请手动恢复网卡原设置。", "No firmware written. Restore adapter settings after exit.")
+            : new UiText("当前布局：", "Current layout: ") + layout + " · " + (saved.Device.Ready ? new UiText("已识别 Web U-Boot", "Web U-Boot detected") : new UiText("需安装 Web U-Boot", "Web U-Boot required"));
         if (blocked) Log(layout + new UiText("：", ": ") + hint);
         Present(Check, backupOnly ? new UiText("备份完成", "Backup Complete") : new UiText("备份已完成", "Backup Complete"), hint);
         Activity.IsIndeterminate = false;
@@ -660,11 +659,7 @@ public partial class Wizard : Window
         Caption(ProgressLabel, "");
         ShowBackup.Visibility = Visibility.Visible;
         InstallOptions.Visibility = backupOnly ? Visibility.Collapsed : Visibility.Visible;
-        if (!backupOnly)
-        {
-            Caption(CheckedFile, Verification(firmware!) + "\n" + imageName);
-            UpdateImpact();
-        }
+        if (!backupOnly) Caption(CheckedFile, Verification(firmware!) + "\n" + imageName);
         Stop.Visibility = backupOnly ? Visibility.Visible : Visibility.Collapsed;
         if (backupOnly) Caption(Stop, new UiText("完成", "Finish"));
     }
@@ -744,7 +739,7 @@ public partial class Wizard : Window
                     {
                         WaitForFirmware();
                         var picker = new OpenFileDialog { Filter = T("所有文件|*.*", "All files|*.*"), AddExtension = false,
-                            Title = T("选择 SBE1V1K sysupgrade 固件（校验后自动引导并备份）", "Choose SBE1V1K sysupgrade firmware (boot and backup start after verification)") };
+                            Title = T("选择 SBE1V1K *-sysupgrade.bin（校验后自动引导并备份）", "Choose SBE1V1K sysupgrade firmware (boot and backup start after verification)") };
                         if (picker.ShowDialog(this) != true) { retry = true; return; }
                         path = picker.FileName;
                     }
@@ -761,7 +756,7 @@ public partial class Wizard : Window
                         token.ThrowIfCancellationRequested();
                         Log(UiText.Error(ex));
                         WaitForFirmware();
-                        if (MessageBox.Show(this, UiText.Error(ex).Get(english) + T("\n请核对来源。重选固件？", "\nCheck the source. Choose another file?"), T("固件校验失败", "Firmware Verification Failed"),
+                        if (MessageBox.Show(this, UiText.Error(ex).Get(english) + T("\n请选择可信的 sysupgrade 固件。要重新选择吗？", "\nUse a trusted sysupgrade image. Choose another file?"), T("固件校验失败", "Firmware Verification Failed"),
                             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                         { outcome = Outcome.Failed; retry = true; return; }
                         path = null;
@@ -781,7 +776,7 @@ public partial class Wizard : Window
                     Log(new UiText("引导文件已核验。正在检查网卡…", "Boot files verified. Checking adapter…"));
                     link.Check(allowDown: true);
                     await Tftp.BootAsync(link, first, second, Log, Prompt, token);
-                    Log(new UiText("已停止 DHCP / TFTP。等待 LAN1 恢复链路…", "DHCP / TFTP stopped. Waiting for the LAN1 recovery link…"));
+                    Log(new UiText("引导服务已停止，等待 LAN1 重新连接…", "DHCP / TFTP stopped. Waiting for the LAN1 recovery link…"));
                     WaitingForPage(false);
                     await link.WaitReady(token);
                 }
@@ -872,7 +867,15 @@ public partial class Wizard : Window
     }
     void Finish(object sender, RoutedEventArgs e)
     {
-        if (done != null) Close();
+        // Finish on the success page acknowledges the reboot. Closing via X still asks.
+        if (sender == FinishInstall && completed && writeRequestConfirmed && !writeFailed &&
+            !installing && !changingAddress && done != null)
+        {
+            FinishInstall.IsEnabled = false;
+            closeAfterStop = true;
+            done.TrySetResult(true);
+        }
+        else if (done != null) Close();
         else RequestStop();
     }
     static readonly UiText Restoring = new("正在恢复自动获取 IP…", "Restoring DHCP…");
@@ -905,10 +908,11 @@ public partial class Wizard : Window
             }
         }
         try { await lease.Finish(restore); }
-        catch (Exception)
+        catch (Exception ex)
         {
-            if (restore) MessageBox.Show(this, lease.Adapter.Label + T("\n请检查 IPv4，必要时手动恢复自动获取 IP。",
-                "\nCheck IPv4 settings. Restore DHCP manually if needed."),
+            if (restore) MessageBox.Show(this, lease.Adapter.Label + "\n" + AdapterLease.RestoreMessage(ex).Get(english) +
+                T("\n若 IPv4 仍是本次临时地址，请手动恢复自动获取 IP。",
+                  "\nIf the temporary IPv4 address is still set, switch IP assignment to automatic (DHCP)."),
                 T("检查网卡", "Check Adapter"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         temporary = null;

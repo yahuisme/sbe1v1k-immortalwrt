@@ -29,8 +29,8 @@ internal static class Images
     internal static void VerifyFirmware(byte[] bytes, string pin)
     {
         if (pin.Length != 64 || !string.Equals(pin, Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
-            throw new UiText("相邻固件与同版 SHA-256 不符。",
-                "The adjacent firmware does not match this release’s SHA-256.").Invalid();
+            throw new UiText("同目录固件的 SHA-256 不符，请下载与助手同一版本的固件。",
+                "SHA-256 mismatch. Download the firmware from the same release as the Assistant.").Invalid();
     }
 
     // Only the published basename beside the executable, never the working directory or a wildcard.
@@ -122,8 +122,8 @@ internal static class Images
         const string askey = "sysupgrade-askey_sbe1v1k/", spectrum = "sysupgrade-spectrum_sbe1v1k/";
         string prefix = bytes.AsSpan().StartsWith("sysupgrade-spectrum_sbe1v1k/"u8) ? spectrum : askey;
         if (prefix == askey && !bytes.AsSpan().StartsWith("sysupgrade-askey_sbe1v1k/"u8))
-            throw new UiText("不支持独立 FIT/RAW，请选 sysupgrade tar。",
-                "Use sysupgrade tar, not standalone FIT/RAW.").Invalid();
+            throw new UiText("不支持独立 FIT/RAW 镜像。请选择 sysupgrade tar 格式的固件（通常以 sysupgrade.bin 结尾）。",
+                "Choose a sysupgrade tar image (usually ending in sysupgrade.bin), not a standalone FIT/RAW image.").Invalid();
         int offset = 0;
         var members = new Dictionary<string, ReadOnlyMemory<byte>>();
         while (offset <= bytes.Length - 512 && bytes[offset] != 0)

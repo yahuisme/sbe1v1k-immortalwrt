@@ -38,7 +38,8 @@ public partial class Wizard
         if (choices.Count == 0) return false;
         var currentProfile = source.Profile switch { "expanded" => Expanded, "qwrt" => Qwrt, _ => Standard };
         var preferred = choices.Contains(KeepBoot) ? KeepBoot : choices.Contains(currentProfile) ? currentProfile : choices[0];
-        preferred.IsChecked = true;
+        if (preferred.IsChecked == true) UpdateImpact();
+        else preferred.IsChecked = true; // Checked refreshes the preview.
         return true;
     }
 
@@ -46,7 +47,7 @@ public partial class Wizard
     {
         if (!info.Accepts(profile)) return new UiText("布局或大小不匹配，请更换固件。", "Wrong layout or size. Choose different firmware.");
         if (profile == "qwrt") return new UiText(
-            "QWRT 可能擦除 CDT，导致无法启动。\n本次解锁：10 秒内短按 Reset 5 次。",
+            "QWRT 可能擦除 CDT，导致无法启动。\n解锁方法：10 秒内短按 Reset 5 次。",
             "QWRT may erase CDT and prevent booting.\nSession unlock: press Reset 5 times within 10 seconds.");
         if (profile == "expanded")
         {
@@ -54,8 +55,8 @@ public partial class Wizard
             UiText reason = info.Kernel > limits.Kernel ? new UiText("内核超过默认上限。", "Kernel exceeds Mainline limits. ")
                 : info.Root > limits.Root ? new UiText("根文件系统超过默认上限。", "Root filesystem exceeds Mainline limits. ")
                 : info.Total > limits.Total ? new UiText("整包超过默认上限。", "Image exceeds Mainline limits. ") : new UiText("", "");
-            return reason + new UiText("确认升级目标：p28 0:HLOS、p27 rootfs。",
-                "Verify Expanded upgrades target p28 0:HLOS and p27 rootfs.");
+            return reason + new UiText("请确认固件支持大分区升级。",
+                "Verify that the firmware supports Expanded upgrades.");
         }
         if (info.Layout is not (Images.Mark.Unspecified or Images.Mark.Spectrum)) return "";
         string kernel = profile == "large" ? "kernel" : "0:HLOS";
@@ -63,10 +64,9 @@ public partial class Wizard
             $"No layout specified. Verify boot support and upgrades to {kernel}.");
     }
 
-    static UiText PartitionImpact(Recovery.Device source, string profile) => source.ChangesGeometry(profile)
-        ? new UiText("将重建分区表，原系统、配置和用户数据将丢失。请先备份。",
-            "Rebuilds the partition table. The current system, settings and user data will be lost. Back up first.")
-        : new UiText("保留分区表。", "Keeps the partition table.");
+    static UiText EraseWarning(bool rebuild) => rebuild
+        ? new UiText("原系统、配置和用户数据将丢失。请先备份。", "The system, settings and user data will be lost. Back up first.")
+        : new UiText("将清空系统和配置。", "Erases the system and settings.");
 
     void UpdateImpact()
     {
@@ -81,25 +81,32 @@ public partial class Wizard
         UiText warning = Compatibility(package.Info, profile);
         Caption(FirmwareHint, warning);
         FirmwareHint.Visibility = warning.Zh.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        UiText impact = keep ? new UiText("保留 Web U-Boot、启动设置和分区表。", "Keeps Web U-Boot, boot settings and the partition table.") :
-            (saved.Device.Factory is "gap" or "compact" ? new UiText("复制第 25 分区到空闲区，补建第 26 分区。", "Copies partition 25 to free space to recreate partition 26. ") : "") +
-            PartitionImpact(saved.Device, profile) +
-            new UiText("更新 Web U-Boot（第 40 分区）和启动设置。", " Updates Web U-Boot (partition 40) and boot settings.");
+        var device = saved.Device;
+        bool rebuild = !keep && device.ChangesGeometry(profile);
+        UiText impact = keep ? new UiText("保留分区表、Web U-Boot 和启动设置。", "Keeps the partition table, Web U-Boot and boot settings.")
+            : (rebuild ? new UiText("重建分区表，", "Rebuilds the partition table and ") : new UiText("保留分区表，", "Keeps the partition table and "))
+                + new UiText("更新 Web U-Boot 和启动设置。", "updates Web U-Boot and boot settings.");
+        UiText details = keep ? new UiText("仅重写系统分区并清空配置。", "Rewrites the system and clears settings.")
+            : new UiText("第 40 分区：Web U-Boot", "Partition 40: Web U-Boot");
+        if (!keep && device.Factory is ("gap" or "compact"))
+            details += new UiText("\n复制第 25 分区到空闲区，补建第 26 分区。", "\nCopies partition 25 to free space to recreate partition 26.");
         if (profile == "expanded")
         {
-            impact += saved.Device.ChangesGeometry(profile)
-                ? new UiText("第 25 分区改名为 stock_hlos，保留内容。",
-                    " Renames partition 25 to stock_hlos without erasing it.")
-                : new UiText("保留第 25 分区 stock_hlos。",
-                    " Keeps partition 25 (stock_hlos).");
-            impact += new UiText("不保证可恢复。\n上限：内核 32 MiB · rootfs 512 MiB · 整包 545 MiB\np29 可写 1 GiB · p42 user_data 4.70 GiB，需手动挂载",
-                " Recovery is not guaranteed.\nLimits: kernel 32 MiB · rootfs 512 MiB · image 545 MiB\np29: 1 GiB overlay · Mount p42 user_data (4.70 GiB) manually.");
+            details += rebuild ? new UiText("\n第 25 分区改名为 stock_hlos，保留内容。", "\nRenames partition 25 to stock_hlos without erasing it.")
+                : new UiText("\n保留第 25 分区 stock_hlos。", "\nKeeps partition 25 (stock_hlos).");
+            details += new UiText("不保证可恢复。\n升级目标：p28 0:HLOS、p27 rootfs", " Recovery is not guaranteed.\nUpgrade targets: p28 0:HLOS and p27 rootfs");
+            details += new UiText("\n上限：内核 32 MiB · rootfs 512 MiB · 整包 545 MiB\np29 可写 1 GiB · p42 user_data 4.70 GiB，需手动挂载",
+                "\nLimits: kernel 32 MiB · rootfs 512 MiB · image 545 MiB\np29: 1 GiB overlay · Mount p42 user_data (4.70 GiB) manually.");
         }
-        else if (saved.Device.Profile == "expanded")
-            impact += new UiText("覆盖第 25 分区 stock_hlos。", " Overwrites the contents of partition 25 (stock_hlos).");
-        else if (!keep && (saved.Device.Large || saved.Device.Factory != ""))
-            impact += new UiText("覆盖第 25 分区的旧内核，不恢复原厂系统和数据。", " Overwrites the old kernel on partition 25. Does not restore the stock system or data.");
+        else if (device.Profile == "expanded")
+            impact += new UiText("覆盖第 25 分区 stock_hlos。", " Overwrites partition 25 (stock_hlos).");
+        else if (!keep && (device.Large || device.Factory != ""))
+            impact += new UiText("覆盖第 25 分区的旧内核，不恢复原厂系统和数据。", " Overwrites the old kernel on partition 25. Does not restore stock firmware or data.");
         Caption(Impact, impact);
+        Caption(InstallHint, EraseWarning(rebuild));
+        PartitionDetails.IsExpanded = false;
+        PartitionDetails.Visibility = keep && profile != "expanded" ? Visibility.Collapsed : Visibility.Visible;
+        Caption(PartitionInfo, details);
     }
 
     void ReportInstall(Recovery.Phase phase, long bytes = 0, long total = 0)
@@ -120,7 +127,7 @@ public partial class Wizard
             Recovery.Phase.Check => new UiText("正在复核安装条件", "Checking installation requirements"),
             Recovery.Phase.Repartition => new UiText("正在安装 Web U-Boot", "Installing Web U-Boot"),
             Recovery.Phase.Confirm => new UiText("正在核对分区与写入权限", "Checking partitions and write access"),
-            Recovery.Phase.Prepare => new UiText("准备接收固件", "Preparing to receive firmware"),
+            Recovery.Phase.Prepare => new UiText("设备准备接收固件", "Preparing the router for upload"),
             Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite => new UiText("正在上传固件", "Uploading firmware"),
             Recovery.Phase.AwaitWrite => new UiText("正在确认写入结果", "Checking write result"),
             _ => throw new InvalidOperationException()
@@ -131,13 +138,14 @@ public partial class Wizard
 
     string FlashSummary(Recovery.Device source, Recovery.Plan plan, Images.Package package, string profile)
     {
+        bool rebuild = plan != Recovery.Plan.SystemOnly && source.ChangesGeometry(profile);
         string effect;
         if (plan == Recovery.Plan.SystemOnly)
             effect = T("保留分区表和 Web U-Boot。", "Keeps the partition table and Web U-Boot.");
         else
         {
             effect = T("更新 Web U-Boot 和启动设置。", "Updates Web U-Boot and boot settings. ");
-            effect += PartitionImpact(source, profile).Get(english);
+            effect += rebuild ? T("重建分区表。", "Rebuilds the partition table.") : T("保留分区表。", "Keeps the partition table.");
             if (profile != "expanded" && (source.Profile == "expanded" || source.Large || source.Factory != ""))
                 effect += T("覆盖第 25 分区。", " Overwrites partition 25.");
         }
@@ -145,7 +153,8 @@ public partial class Wizard
             effect += T("\n可能擦除 CDT，导致无法启动。", "\nQWRT may erase CDT and prevent booting.");
         if (package.Pin == null)
             effect += T("\n来源未验证，请确认可信且兼容。", "\nSource unverified. Use only trusted, compatible firmware.");
-        return InstallHint.Text + T("备份不保证还原。\n", " Recovery is not guaranteed.\n") + effect;
+        var erase = EraseWarning(rebuild);
+        return effect + "\n" + erase.Get(english) + T("备份不保证还原。", " Recovery is not guaranteed.");
     }
 
     async void InstallNow(object sender, RoutedEventArgs e)
@@ -202,13 +211,13 @@ public partial class Wizard
                 attempted ? Outcome.Unconfirmed : ex is OperationCanceledException or TimeoutException ? Outcome.Timeout : Outcome.Failed;
             if (writeFailed)
                 Present("M48,25 V54 M48,68 V70", new UiText("设备报告写入失败", "Device reports a write failure"),
-                    new UiText("保持供电和连接，勿改网、重启或重复提交。\n保留窗口、备份和运行记录，联系维护者。", "Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.\nKeep this window, your backup and the activity log. Contact the maintainer."));
+                    new UiText("保持供电和网线连接，勿改网卡设置、手动重启或重复提交。\n请保留窗口和备份，点击「运行记录」中的「复制诊断摘要」。", "Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.\nKeep this window open and retain your backup. In Activity Log, click Copy Diagnostic Summary."));
             else Present("M48,25 V54 M48,68 V70", attempted ? new UiText("写入结果未确认", "Write result unconfirmed") : refused ? new UiText("设备已拒绝，未写入", "Request refused. Nothing written.") : new UiText("尚未发起写入", "Write not started"),
-                (attempted ? new UiText("保持供电和连接，勿改网、重启或重复提交。", "Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.")
-                           : new UiText("可退出助手。请核对网卡、设备、备份和固件。", "You can exit. Check the adapter, device, backup and firmware.")) +
-                (writeRequestConfirmed ? new UiText("\n设备已确认最终写入请求。亲眼看到自动重启后再退出核对版本。", "\nFinal write request acknowledged. Wait until you see an automatic reboot, then exit and verify the version.")
+                (attempted ? new UiText("保持供电和网线连接，勿改网卡设置、手动重启或重复提交。", "Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.")
+                           : new UiText("可安全退出。请根据「运行记录」排查原因。", "You can exit safely. Check the Activity Log for details.")) +
+                (writeRequestConfirmed ? new UiText("\n设备已接受写入请求。请等待自动重启后再退出核对版本。", "\nFinal write request acknowledged. Wait for the router to reboot automatically, then exit and verify the version.")
                     : attempted ? new UiText("\n未确认最终写入请求，请保留窗口。", "\nFinal write request unconfirmed. Keep this window open.") : "") +
-                new UiText("\n查看「运行记录」。", "\nSee Activity Log."));
+                (attempted ? new UiText("\n查看「运行记录」。", "\nSee Activity Log.") : ""));
             Symbol.Stroke = System.Windows.Media.Brushes.Firebrick;
             Halo.Fill = System.Windows.Media.Brushes.MistyRose;
             Caption(Stop, attempted ? new UiText("退出说明", "Exit Instructions") : new UiText("退出助手", "Exit Assistant"));
@@ -237,15 +246,15 @@ public partial class Wizard
         if (writeFailed || !writeRequestConfirmed)
         {
             string reason = writeFailed ? T("设备报告写入失败。", "Device reports a write failure. ") : T("未确认最终写入请求。", "Final write request unconfirmed. ");
-            return MessageBox.Show(this, reason + T("请保留窗口、备份和记录。\n保持供电和连接，勿改网、重启或重复提交。\n仍要退出？", "Keep this window, backup and log.\nDo not disconnect power or Ethernet, change settings, reboot or resubmit.\nExit anyway?"),
+            return MessageBox.Show(this, reason + T("请保留窗口、备份和记录。\n保持供电和网线连接，勿改网卡设置、手动重启或重复提交。\n仍要退出？", "Keep this window, backup and log.\nDo not disconnect power or Ethernet, change settings, reboot or resubmit.\nExit anyway?"),
                 T("保留现场", "Keep the Session Open"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
         }
         return MessageBox.Show(this,
-            (completed ? T("请确认看到设备已自动重启。", "Confirm that you saw the router reboot automatically.") :
-                T("写入结果未确认，退出不代表成功。\n最终写入请求确认后，是否亲眼看到设备自动重启？", "Write unconfirmed. Exiting does not mean success.\nDid you see the router reboot automatically after it accepted the final write request?")) +
+            (completed ? T("设备已自动重启吗？", "Has the router rebooted automatically?") :
+                T("写入结果未确认，退出不代表成功。\n最终写入请求确认后，设备是否已自动重启？", "Write unconfirmed. Exiting does not mean success.\nHas the router rebooted automatically since accepting the final write request?")) +
             (!completed ? T("\n写入状态不明，助手不会更改网卡设置。", "\nWrite status unknown. Network settings will not be changed.") :
                 temporary != null ? T("\n确认后恢复自动获取 IP 并退出。", "\nConfirm to restore DHCP and exit.") :
-                T("\n退出后，手动将有线网卡设为自动获取 IP 和 DNS。", "\nAfter exit, set Ethernet IP and DNS to automatic.")),
+                T("\n退出后请手动恢复原网络设置。", "\nAfter exiting, restore your original network settings.")),
             T("确认自动重启", "Confirm Automatic Reboot"), MessageBoxButton.YesNo,
             completed ? MessageBoxImage.Question : MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
