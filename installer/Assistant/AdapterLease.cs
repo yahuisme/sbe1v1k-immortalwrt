@@ -211,9 +211,17 @@ internal sealed class AdapterLease
         var result = AfterChange(down, ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive, restoreSucceeded);
         // Never clear a new manual gateway. During link transitions no write is possible.
         if (result == State.Temporary && !restoreSucceeded && link.HasDefaultRoute()) return State.Other;
-        if ((result == State.Dhcp || result == State.Temporary && !restoreSucceeded) && StoredDhcp(link) != 1)
-            return State.Other;
+        if (result == State.Dhcp || result == State.Temporary && !restoreSucceeded)
+            return RestoreState(result, StoredDhcp(link));
         return result;
+    }
+
+    // Setup verified DHCP before netsh applied our static address. That change
+    // can disable DHCP. Only the exact temporary address permits restoring it.
+    internal static State RestoreState(State result, int? stored)
+    {
+        if (stored == 1 || stored == 0 && result == State.Temporary) return result;
+        return State.Other;
     }
 
     internal static State AfterChange(bool down, bool dhcp, Link.IPv4[] addresses, bool autoPrivate, bool restoreSucceeded)

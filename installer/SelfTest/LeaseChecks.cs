@@ -72,6 +72,16 @@ internal static class LeaseChecks
             AdapterLease.AfterChange(false, true, [stale], false, false) == AdapterLease.State.Dhcp &&
             AdapterLease.AfterChange(false, false, [stale], false, false) != AdapterLease.State.Dhcp,
             "exact ownership and restored DHCP remain distinct");
+        var temporary = AdapterLease.AfterChange(false, false, [manual], false, false);
+        check(AdapterLease.RestoreState(temporary, 0) == AdapterLease.State.Temporary &&
+            AdapterLease.RestoreState(temporary, 1) == AdapterLease.State.Temporary &&
+            AdapterLease.RestoreState(temporary, null) == AdapterLease.State.Other &&
+            AdapterLease.RestoreState(temporary, 2) == AdapterLease.State.Other,
+            "temporary static IPv4 may turn off DHCP, but an unknown flag cannot authorize a write");
+        check(AdapterLease.RestoreState(AdapterLease.State.Dhcp, 0) == AdapterLease.State.Other &&
+            AdapterLease.RestoreState(AdapterLease.State.Dhcp, 1) == AdapterLease.State.Dhcp &&
+            AdapterLease.RestoreState(AdapterLease.State.Dhcp, null) == AdapterLease.State.Other,
+            "require DHCP confirmation after restoration");
         check(AdapterLease.Owned([manual]) && !AdapterLease.Owned([]) && !AdapterLease.Owned([manual, manual]) &&
             !AdapterLease.Owned([manual with { PrefixLength = 24 }]) &&
             !AdapterLease.Owned([manual with { Address = Link.Peer }]), "restore only the temporary address");
