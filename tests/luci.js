@@ -22,7 +22,7 @@ const network = source(base + 'network.js');
 const wireless = source('mod-network' + views + 'network/wireless.js');
 const storage = source('mod-status' + views + 'status/include/25_storage.js');
 const widget = wireless.slice(wireless.indexOf('var CBIWifiFrequencyValue'), wireless.indexOf('var CBIWifiTxPowerValue'));
-const device = network.slice(network.indexOf('WifiDevice = baseclass.extend(')).split('\n});')[0] + '\n});';
+const device = require('./wifi_device')(network);
 String.prototype.format = function(...args) { return this.replace(/%[ds]/g, () => args.shift()); };
 String.format = () => '';
 const L = { bind: (fn, self, ...args) => fn.bind(self, ...args), hasSystemFeature: () => true,
@@ -121,7 +121,8 @@ async function radioTests() {
     five.change('mode','ac');
     assert.deepEqual(five.values('band'), ['5g']);
     assert.deepEqual((await editor(cfg, {})).values('mode'), ['ax','be']);
-    assert.deepEqual((await editor({...cfg, radio:null})).values('band'), ['2g','5g','6g']);
+    for (const radio of [null, -1, '-1'])
+        assert.deepEqual((await editor({...cfg, radio})).values('band'), ['2g','5g','6g']);
     assert.deepEqual((await editor(cfg, wlan, [])).field.formvalue('test'), ['HE20','6g','1']);
     console.log('OK: shared PHY, mode, width, channel and UCI');
 }

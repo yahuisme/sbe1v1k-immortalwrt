@@ -263,10 +263,31 @@ class BuildCache(unittest.TestCase):
                 else:
                     toolchain_archive.validate_archive(path, self.root)
 
+    def test_parallel_sources(self):
+        source = self.steps['Prepare source and cache key']
+        start = source.index('custom=$(mktemp -d)')
+        block = source[start:source.index('for feed in packages')]
+        for fail in ('', 'feeds', 'clone'):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'scripts').mkdir()
+                os.mkfifo(root / 'ready')
+                feeds = root / 'scripts/feeds'
+                feeds.write_text('#!/bin/sh\nread -r value < ready\ntouch updated\ntest "$FAIL" != feeds\n')
+                feeds.chmod(0o755)
+                stub = 'git() { echo ready > ready; touch fetched; test "$FAIL" != clone; }\n'
+                result = subprocess.run(['bash', '-e', '-c', stub + block + 'touch joined'], cwd=root,
+                                        env=dict(os.environ, TMPDIR=tmp, FAIL=fail), timeout=5, capture_output=True)
+                self.assertEqual(result.returncode == 0, not fail, result.stderr)
+                self.assertTrue((root / 'updated').exists() and (root / 'fetched').exists())
+                self.assertEqual((root / 'joined').exists(), not fail)
+                self.assertFalse(list(root.glob('tmp.*')))
+
     def test_build(self):
         source = self.steps['Prepare source and cache key']
         self.assertIn('--filter=blob:none', source)
-        self.assertNotIn('--depth', source)
+        core, = (line for line in source.splitlines() if 'git clone' in line and '$REPO_URL' in line)
+        self.assertNotIn('--depth', core)
         compile_step = self.steps['Compile firmware']
         self.assertIn('GO_BUILD_CACHE_DIR=', compile_step)
         self.assertIn('python3 /cache-scripts/go_host.py prepare', source)
@@ -393,7 +414,7 @@ class BuildCache(unittest.TestCase):
         for outcome in ('success', 'failure'):
             self.out.mkdir(exist_ok=True)
             (self.out / 'toolchain.tar.zst').write_bytes(b'broken')
-            (self.out / 'key').write_text('tc-broken')
+            (self.out / 'key').write_text('tc-broken\n')
             log = io.StringIO()
             with contextlib.redirect_stderr(log), contextlib.redirect_stdout(io.StringIO()):
                 cache_recovery.restore('toolchain', self.root / 'tree', self.out, 'tc-broken', 'tc-broken', outcome)
@@ -411,7 +432,7 @@ class BuildCache(unittest.TestCase):
                 (root / 'staging_dir').mkdir()
                 self.out.mkdir(exist_ok=True)
                 (self.out / 'toolchain.tar.zst').touch()
-                (self.out / 'key').write_text('tc')
+                (self.out / 'key').write_text('tc\n')
 
                 def partial(archive, tree):
                     self.assertFalse((tree / 'build_dir').exists())
@@ -431,6 +452,17 @@ class BuildCache(unittest.TestCase):
                 self.assertEqual(marker.read_text(), 'protected')
                 self.assertEqual(output.getvalue().splitlines(), ['hit=false', 'matched-key=', 'poisoned=true'])
                 self.assertFalse(list(self.out.iterdir()))
+
+    def test_toolchain_marker(self):
+        archive = self.out / 'toolchain.tar.zst'
+        self.out.mkdir()
+        marker = self.out / 'key'
+        with patch.object(toolchain_archive, 'extract') as extract:
+            for data in (b'tc', b'tc\r\n', b'tc\n\n', b' tc\n', b'tc \n', b'tc\0\n', b'other\n'):
+                marker.write_bytes(data)
+                with self.subTest(data=data), self.assertRaisesRegex(ValueError, 'toolchain key mismatch'):
+                    cache.extract_toolchain(self.root, archive, 'tc')
+            extract.assert_not_called()
 
     def test_exact_toolchain(self):
         root = self.root / 'tree'

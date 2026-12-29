@@ -126,7 +126,16 @@ jobs:
           mountpoint $DK_BIN || { echo "::error::not mounted" >&2; exit 1; }
           ln -sT "$DK_BIN" bin
           ln -sT /dlcache dl
-          ./scripts/feeds update -a >/dev/null || { echo "::error::feeds update failed"; exit 1; }
+          # Fetch the independent recipes while native feeds update and index.
+          custom=$(mktemp -d)
+          cleanup() { rm -rf -- "$custom"; }
+          trap cleanup EXIT
+          git clone --depth=1 --single-branch --branch main https://github.com/yahuisme/packages.git "$custom" &
+          custom_pid=$!
+          status=0
+          ./scripts/feeds update -a >/dev/null || status=$?
+          wait "$custom_pid" || { echo "::error::custom packages clone failed"; exit 1; }
+          if ((status)); then echo "::error::feeds update failed"; exit "$status"; fi
           for feed in packages luci routing telephony; do
             test -s "feeds/$feed.index" || { echo "::error::Missing or empty feeds/$feed.index" >&2; exit 1; }
           done
@@ -147,7 +156,7 @@ jobs:
           git -C feeds/luci apply /cache-scripts/luci-overview.patch
           git -C feeds/luci apply /cache-scripts/luci-wireless.patch /cache-scripts/luci-temperature.patch
           bash /cache-scripts/firewall4.sh
-          bash /cache-scripts/packages.sh "$DK_OPENWRT"
+          bash /cache-scripts/packages.sh "$DK_OPENWRT" "$custom"
           cp .custom-revisions.tsv /build-record/custom-revisions.tsv
           python3 /cache-scripts/drivers.py "$DK_USER/sbe1v1k-patches"
           python3 /cache-scripts/external_packages.py prepare .

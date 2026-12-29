@@ -1,5 +1,6 @@
 """Recipe and payload checks; set SBE_SOURCE to a pristine core for full replay."""
 import gzip
+import json
 import os
 from pathlib import Path
 import shutil
@@ -266,7 +267,25 @@ ubus() { echo "$*"; }
                 self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=32\n'))
             self.check_hotplug(trigger)
             scan = tree / 'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/iwinfo.uc'
-            self.assertIn('iface?.multi_radio', scan.read_text())
+            code = scan.read_text()
+            band = code[code.index('function format_band('):].split('\n}', 1)[0] + '\n}'
+            start = code.index('let scan = nl80211.request(')
+            body = code[code.index('\n', start):code.index('let cell = {', start)]
+            probe = band + """
+for (let dev, iface in [{}, {radio:{radio:-1}}, {radio:{radio:'-1'}},
+                        {radio:{radio:0}}, {radio:{radio:'1'}}, {radio:{radio:1},multi_radio:true}]) {
+    let ifaces = { [dev]: iface };
+    iface.radio ??= {};
+    iface.radio.band = '5g';
+    let scan = map([2484,5180,5935], f => ({bss:{frequency:f}}));
+    """ + body + """
+        push(cells, bss.frequency);
+    }
+    print(sprintf('%J\\n', cells));
+}"""
+            results = subprocess.check_output(['ucode', '-e', probe], text=True).splitlines()
+            all_bands = [2484, 5180, 5935]
+            self.assertEqual(list(map(json.loads, results)), [all_bands] * 3 + [[5180]] * 2 + [all_bands])
             self.assertEqual(native_state(), before)
             for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent), ('iwinfo', iw)]:
                 for p in (PAYLOAD / group).glob('*.patch'):

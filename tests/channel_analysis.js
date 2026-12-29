@@ -17,7 +17,7 @@ String.prototype.format = function(...args) { return this.replace(/%[dhs]/g, () 
 const freqs = [{ band: 2, channel: 1 }, { band: 5, channel: 36, mhz: 5180 }, { band: 6, channel: 37 }];
 async function page(configs, frequencies = freqs, board = {}) {
     const network = fs.readFileSync(process.argv[3], 'utf8');
-    const device = network.slice(network.indexOf('WifiDevice = baseclass.extend(')).split('\n});')[0] + '\n});';
+    const device = require('./wifi_device')(network);
     const { getRadioBand } = Function('baseclass', '_state', `let WifiDevice; ${device} return WifiDevice;`)({extend: v => v}, board);
     const devices = configs.map((cfg, i) => ({ getName: () => `radio${i}`, get: k => cfg[k], isDisabled: () => cfg.disabled === '1', getRadioBand, getScanList: cfg.scan }));
     const env = {
@@ -44,7 +44,7 @@ async function page(configs, frequencies = freqs, board = {}) {
 async function render(...args) {
     const { dom, view } = await page(...args);
     for (const { dev, band } of Object.values(view.radios))
-        if (dev.get('radio') != null && dev.get('band')) assert.equal(band + 'g', dev.get('band'));
+        if (dev.get('radio') != null && dev.get('radio') >= 0 && dev.get('band')) assert.equal(band + 'g', dev.get('band'));
     return Array.from(dom.querySelectorAll('[data-tab-title]'), t => t.dataset.tabTitle);
 }
 (async () => {
@@ -52,6 +52,8 @@ async function render(...args) {
     assert.deepEqual(await render(layout), ['radio0 (6GHz)', 'radio1 (5GHz)', 'radio2 (2.4GHz)']);
     assert.deepEqual(await render(layout.reverse()), ['radio0 (2.4GHz)', 'radio1 (5GHz)', 'radio2 (6GHz)']);
     assert.equal((await render([{ band: '5g' }, { radio: '0' }])).length, 6);
+    for (const radio of [-1, '-1'])
+        assert.equal((await render([{ band: '5g', radio }])).length, 3);
     assert.deepEqual(await render(layout, []), []);
     assert.deepEqual(await render(layout, [freqs[1]]), ['radio1 (5GHz)']);
     const ap = { bssid: '00:11:22:33:44:55', channel: 36, center_chan1: 36, htmode: 'HE20', frequency: 5180 };

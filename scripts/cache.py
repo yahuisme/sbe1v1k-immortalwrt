@@ -183,7 +183,7 @@ def extract_toolchain(root, archive, expected):
     keyfile = archive.parent / 'key'
     if keyfile.is_symlink() or not keyfile.is_file():
         raise ValueError('missing/linked exact cache metadata')
-    if keyfile.read_text().strip() != expected:
+    if keyfile.read_bytes() != (expected + '\n').encode():
         raise ValueError('toolchain key mismatch')
     toolchain_archive.extract(archive, root)
     print('exact toolchain restored')

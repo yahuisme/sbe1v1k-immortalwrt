@@ -6,17 +6,17 @@ set -euo pipefail
 curl_patch=$(realpath "$(dirname "$0")/curl-variant-deps.patch")
 cd "$1"
 test -d package
-url=https://github.com/yahuisme/packages.git
 rm -f .custom-revisions.tsv
-stage=$(mktemp -d -t sbe1v1k-packages.XXXXXXXX)
-trap 'rm -rf -- "$stage"' EXIT
-git clone --depth=1 --single-branch --branch main "$url" "$stage/packages"
-revision=$(git -C "$stage/packages" rev-parse --verify HEAD)
+custom=$2
+test -d "$custom/.git"
+url=$(git -C "$custom" config --get remote.origin.url)
+[[ $url = https://github.com/yahuisme/packages.git ]]
+revision=$(git -C "$custom" rev-parse --verify HEAD)
 [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
 
 recipes=(luci-app-homeproxy sing-box-tiny luci-app-sbe1v1k-fancontrol luci-app-wifi7)
 for name in "${recipes[@]}"; do
-    test -s "$stage/packages/$name/Makefile" || { echo "ERROR: missing $name/Makefile" >&2; exit 1; }
+    test -s "$custom/$name/Makefile" || { echo "ERROR: missing $name/Makefile" >&2; exit 1; }
 done
 # As on W1700K, don't build the fixed GnuTLS dependencies for OpenSSL curl.
 if ! git apply --reverse --check --quiet "$curl_patch"; then
@@ -36,7 +36,7 @@ if [ -d package/feeds ]; then
 fi
 for name in "${recipes[@]}"; do
     rm -rf -- "package/$name"
-    cp -a -- "$stage/packages/$name" "package/$name"
+    cp -a -- "$custom/$name" "package/$name"
 done
 # Force the native metadata scan to see the imported providers.
 rm -f tmp/info/.*packageinfo* tmp/.packageinfo

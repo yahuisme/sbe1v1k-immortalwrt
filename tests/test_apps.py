@@ -129,8 +129,12 @@ endef
 
             def install(ok):
                 scans.write_text('')
-                run = subprocess.run(['bash', '-c', runner, ROOT / 'scripts/packages.sh', root], env=env,
-                                     capture_output=True, text=True)
+                with tempfile.TemporaryDirectory() as custom:
+                    if feed.exists():
+                        subprocess.run(['git', 'clone', '-q', '--depth=1', '--branch', 'main',
+                                        env['GIT_CONFIG_VALUE_0'], custom], env=env, check=True)
+                    run = subprocess.run(['bash', '-c', runner, ROOT / 'scripts/packages.sh', root, custom],
+                                         env=env, capture_output=True, text=True)
                 self.assertEqual(run.returncode == 0, ok, run.stderr)
                 self.assertEqual(record.exists(), ok)
 
