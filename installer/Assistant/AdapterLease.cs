@@ -152,7 +152,8 @@ internal sealed class AdapterLease
         if (a.Address.Equals(Link.Boot)) return false;
         if (a.Prefix == PrefixOrigin.Dhcp && a.Suffix == SuffixOrigin.OriginDhcp) return true;
         // A cached APIPA address is safe only if Windows confirms it is automatic.
-        return autoPrivate && a.Prefix == PrefixOrigin.WellKnown && a.Suffix == SuffixOrigin.Random &&
+        return autoPrivate && a.Prefix == PrefixOrigin.WellKnown &&
+            a.Suffix is (SuffixOrigin.LinkLayerAddress or SuffixOrigin.Random) &&
             a.PrefixLength == 16 && a.Address.GetAddressBytes() is [169, 254, > 0 and < 255, _];
     }
 

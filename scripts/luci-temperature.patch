@@ -1,6 +1,6 @@
 --- a/modules/luci-base/root/usr/share/rpcd/ucode/luci
 +++ b/modules/luci-base/root/usr/share/rpcd/ucode/luci
-@@ -736,20 +736,29 @@
+@@ -736,20 +736,35 @@
  
  	getTempInfo: {
  		call: function() {
@@ -18,9 +18,11 @@
 -			} else {
 -				return { tempinfo: error() };
 -			}
-+			function hottest(pattern, label, sensor, input) {
++			function hottest(pattern, label, sensor, input, accept) {
 +				let peak = null;
 +				for (let path in glob('/sys/class/' + pattern)) {
++					if (accept && !accept(path))
++						continue;
 +					if (label && !match(trim(readfile(path + label) ?? ''), sensor))
 +						continue;
 +
@@ -36,7 +38,11 @@
 +
 +			const cpu = hottest('thermal/thermal_zone*', '/type', /^cpu[0-3]-thermal$/, '/temp');
 +			const wifi = hottest('hwmon/hwmon*', '/name', /^ath12k_hwmon$/, '/temp1_input');
-+			const wan = hottest('net/wan/phydev/hwmon/hwmon*', null, null, '/temp1_input');
++			// PPE may attach the PHY before registering wan, leaving no phydev link.
++			// SBE1V1K WAN: MDIO 0x90000, PHY reg 0 (not the node's @5).
++			const wan = hottest('net/wan/phydev/hwmon/hwmon*', null, null, '/temp1_input') ??
++				hottest('hwmon/hwmon*', null, null, '/temp1_input',
++					path => match(realpath(path + '/device') ?? '', /\/90000\.mdio\/mdio_bus\/[^\/]+\/[^\/]+:00$/));
 +			function format(value) {
 +				return value == null ? '—' : sprintf('%.1f°C', value / 1000.0);
 +			}

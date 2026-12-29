@@ -1,4 +1,5 @@
 using System.IO.Pipes;
+using System.Net.NetworkInformation;
 using Assistant;
 
 internal static class LeaseChecks
@@ -22,6 +23,17 @@ internal static class LeaseChecks
             !AdapterLease.SimpleDhcp(true, [local with { Address = Link.Peer }], true) &&
             !AdapterLease.SimpleDhcp(true, [manual with { Address = local.Address }], true),
             "accept only confirmed automatic link-local IPv4");
+        // Get-NetIPAddress reports this Windows APIPA suffix as "Link".
+        var cached = local with { Suffix = SuffixOrigin.LinkLayerAddress,
+            State = DuplicateAddressDetectionState.Tentative };
+        check(AdapterLease.SimpleDhcp(true, [cached], true) &&
+            !AdapterLease.SimpleDhcp(true, [cached]) && !AdapterLease.SimpleDhcp(false, [cached], true) &&
+            !AdapterLease.SimpleDhcp(true, [cached, manual], true) &&
+            !AdapterLease.SimpleDhcp(true, [cached with { Prefix = PrefixOrigin.Manual }], true) &&
+            !AdapterLease.SimpleDhcp(true, [cached with { Suffix = SuffixOrigin.Manual }], true) &&
+            !AdapterLease.SimpleDhcp(true, [cached with { PrefixLength = 24 }], true) &&
+            !AdapterLease.SimpleDhcp(true, [cached with { Address = Link.Peer }], true),
+            "recognize confirmed Windows Link APIPA only");
         check(AdapterLease.Owned([manual]) && !AdapterLease.Owned([]) && !AdapterLease.Owned([manual, manual]) &&
             !AdapterLease.Owned([manual with { PrefixLength = 24 }]) &&
             !AdapterLease.Owned([manual with { Address = Link.Peer }]), "restore only the temporary address");

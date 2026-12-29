@@ -896,6 +896,11 @@ class PublishTests(unittest.TestCase):
         self.assertIn('AdapterLease.Run(args)', (src / 'Program.cs').read_text())
         self.assertIn('await LeaseChecks.Run(Check)', Path('installer/SelfTest/Program.cs').read_text())
         self.assertIn('ip.IsAutomaticPrivateAddressingActive', lease)
+        eligibility = lease.split('bool SimpleDhcp(')[1].split('bool Owned(')[0]
+        checks = Path('installer/SelfTest/LeaseChecks.cs').read_text()
+        for origin in ('SuffixOrigin.Random', 'SuffixOrigin.LinkLayerAddress'):
+            self.assertIn(origin, checks)
+            self.assertIn(origin, eligibility)
         self.assertIn('store=active', lease)
         # A disconnected adapter may hide changes made by another app.
         # Only setup may defer verification; restore and rollback need the exact address.
