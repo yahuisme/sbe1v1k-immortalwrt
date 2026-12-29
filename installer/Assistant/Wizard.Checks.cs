@@ -8,6 +8,7 @@ public partial class Wizard
     // Simulate the Windows snapshot, not the result of address validation.
     internal static (UiText? Error, bool Pending) CheckSnapshot(Link link, bool allowDown)
     {
+        if (link.Label == "Other network") return (Link.OtherNetwork, false);
         var address = new Link.IPv4(Link.Boot, 16, DuplicateAddressDetectionState.Preferred,
             PrefixOrigin.Manual, SuffixOrigin.Manual);
         if (link.Index is 0 or 3 || link.Label == "DHCP")
@@ -44,6 +45,52 @@ public partial class Wizard
                     $"page={Success.ActualWidth}, viewport={Viewport.ActualWidth}");
         }
 
+        void CheckViewport(FrameworkElement action, string state, bool allowShortScroll = false)
+        {
+            bool savedEnglish = english;
+            foreach (bool useEnglish in new[] { false, true })
+            {
+                SetLanguage(useEnglish);
+                foreach (var size in new[] { new Size(1008, 728), new Size(784, 560),
+                    new Size(464, 728), new Size(1008, 416), new Size(464, 416) })
+                {
+                    Viewport.ScrollToTop();
+                    Shell.Measure(size);
+                    Shell.Arrange(new Rect(size));
+                    Shell.UpdateLayout();
+                    Rect Bounds(FrameworkElement item) => item.TransformToAncestor(Viewport)
+                        .TransformBounds(new Rect(item.RenderSize));
+                    var rect = Bounds(action);
+                    var height = Viewport.ViewportHeight;
+                    var width = Viewport.ViewportWidth;
+                    Console.Error.WriteLine($"{state} en={useEnglish} client={size} viewport={width}x{height} action={rect}");
+                    if (rect.Width <= 0 || rect.Height <= 0 || rect.Left < -1 || rect.Right > width + 1 ||
+                        rect.Top < -1 || rect.Bottom > height + 1 && !(allowShortScroll && size.Height == 416))
+                        throw new InvalidOperationException($"Action clipped: {state} {size} {rect}");
+                    if (action == Next)
+                    {
+                        var option = Bounds(AutoIp);
+                        if (AutoIp.Visibility != Visibility.Visible || option.Height < 20 || option.Width <= 0 ||
+                            option.Top < -1 || option.Bottom > height + 1 || option.Right > width + 1 ||
+                            option.Top < Bounds(Adapters).Bottom || option.Bottom > Bounds(Confirmed).Top ||
+                            Bounds(Confirmed).Bottom > rect.Top)
+                            throw new InvalidOperationException($"Automatic IP clipped: {state} {size} {option}");
+                    }
+                    if (rect.Bottom > height + 1)
+                    {
+                        action.BringIntoView();
+                        Shell.UpdateLayout();
+                        var end = Bounds(action);
+                        if (end.Bottom > height + 1 || end.Top < -1)
+                            throw new InvalidOperationException($"Action unreachable: {state} {size}");
+                    }
+                }
+            }
+            SetLanguage(savedEnglish);
+            Viewport.ScrollToTop();
+            LayoutPage();
+        }
+
         void CheckSteps(int current, bool backupOnly = false)
         {
             var steps = Steps.Items.Cast<Stage>().ToArray();
@@ -65,9 +112,13 @@ public partial class Wizard
         if (Repository.NavigateUri != new Uri("https://github.com/yahuisme/sbe1v1k-immortalwrt") ||
             Author.NavigateUri != new Uri("https://ryanz.de"))
             throw new InvalidOperationException("Wrong sidebar links");
+        if (AutoIp.Visibility != Visibility.Visible || AutoIp.IsEnabled || AutoIp.IsChecked == true ||
+            AutoIp.ActualWidth <= 0 || AutoIp.ActualHeight <= 0)
+            throw new InvalidOperationException("Automatic IP must be visible before adapter selection");
         if (Next.IsEnabled || Records.IsExpanded || ManualAddress.Visibility != Visibility.Collapsed ||
             Destination.Visibility != Visibility.Collapsed)
             throw new InvalidOperationException("Unexpected initial state");
+        CheckViewport(Next, "initial");
         var valid = new Link("offline", 1, new string('W', 200), "001122334455");
         var invalid = new Link("invalid", 0, "Other", "001122334456");
         ListAdapters([valid, valid with { Index = 2 }]);
@@ -87,25 +138,35 @@ public partial class Wizard
             ManualAddress.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Unknown adapter accepted");
         var pending = valid with { Id = "other", Index = 3, Mac = "001122334457" };
-        ListAdapters([invalid, pending with { Label = "Auto" }]);
+        ListAdapters([invalid, pending with { Label = "Other network" }]);
         Adapters.SelectedIndex = 1;
+        if (!waitingForIsolation || AutoIp.Visibility != Visibility.Visible || AutoIp.IsEnabled || AutoIp.IsChecked == true ||
+            !NetworkHint.Text.Contains("VPN") || ManualAddress.Visibility != Visibility.Collapsed || Confirmed.IsEnabled)
+            throw new InvalidOperationException("Isolation failure hid automatic setup or prompted manual configuration");
+        CheckViewport(Next, "isolation");
+        ListAdapters([invalid, pending with { Label = "Auto" }]);
         LayoutPage();
-        if (!Automatic || ManualAddress.Visibility != Visibility.Collapsed || Next.IsEnabled ||
+        if (waitingForIsolation || !AutoIp.IsEnabled || !Automatic || ManualAddress.Visibility != Visibility.Collapsed || Next.IsEnabled ||
             !Summary().Contains("preflight=pending") || !NetworkHint.Text.Contains("授权") || !ConfirmLabel.Text.Contains("LAN1") || ConfirmLabel.Text.Contains("手动"))
             throw new InvalidOperationException("Missing DHCP shortcut or stale confirmation");
+        CheckViewport(Next, "automatic");
         Confirmed.IsChecked = true;
         AutoIp.IsChecked = false;
         if (Next.IsEnabled || ManualAddress.Visibility != Visibility.Visible || !ConfirmLabel.Text.Contains("手动"))
             throw new InvalidOperationException("Switch to manual IP kept automatic consent");
+        ListAdapters([invalid, pending with { Label = "Auto" }]);
+        if (!AutoIp.IsEnabled || Automatic || Next.IsEnabled || ManualAddress.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Refresh discarded an explicit manual choice");
         Adapters.SelectedIndex = 0;
         ListAdapters([invalid, pending]);
         if (Adapters.SelectedIndex != 0 || Next.IsEnabled || Confirmed.IsEnabled)
             throw new InvalidOperationException("Disconnected adapter replaced the selection");
         Adapters.SelectedIndex = 1;
-        if (Next.IsEnabled || !Confirmed.IsEnabled || !NetworkHint.Text.Contains("已检测到有线网卡") ||
-            !NetworkHint.Text.Contains("通电后") ||
+        if (Next.IsEnabled || !Confirmed.IsEnabled || AutoIp.IsEnabled || AutoIp.Visibility != Visibility.Visible || !NetworkHint.Text.Contains("DHCP") ||
+            !NetworkHint.Text.Contains("手动") ||
             ManualAddress.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Pending address bypassed confirmation or lost cue");
+        CheckViewport(Next, "manual", allowShortScroll: true);
         LayoutPage();
         string? copied = null;
         copyText = text => copied = text;
@@ -123,7 +184,7 @@ public partial class Wizard
             ClickValue(CopyMask, "255.255.0.0");
             English.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             LayoutPage();
-            if (CopyHint.Text != "Copied" || !NetworkHint.Text.Contains("power-on") || Next.IsEnabled ||
+            if (CopyHint.Text != "Copied" || !NetworkHint.Text.Contains("DHCP unverified") || Next.IsEnabled ||
                 !Equals(Next.Content, "Continue") || !Equals(CopyLink.Header, "Copy Repository Link"))
                 throw new InvalidOperationException("Language switch changed pending network setup");
             Chinese.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
@@ -630,6 +691,13 @@ public partial class Wizard
             FinishInstall.ActualWidth <= 0 || FinishInstall.ActualWidth > Success.ActualWidth ||
             Success.ActualWidth > Viewport.ActualWidth)
             throw new InvalidOperationException("Invalid completion layout");
+        CheckViewport(FinishInstall, "completion");
+        var finishCaption = captions[FinishInstall];
+        Caption(FinishInstall, Restoring);
+        FinishInstall.IsEnabled = false;
+        CheckViewport(FinishInstall, "restoring");
+        FinishInstall.IsEnabled = true;
+        Caption(FinishInstall, finishCaption);
         LoginDetails.IsExpanded = true;
         LayoutPage();
         if (LoginDetails.ActualWidth <= 0 || LoginDetails.ActualWidth > Success.ActualWidth ||

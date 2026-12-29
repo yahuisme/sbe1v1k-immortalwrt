@@ -38,16 +38,16 @@ You need the original low-level bootloader, not the stock OS. The Assistant can'
 
 <a id="network"></a>
 
-4. Run `SBE1V1K-Flash-Assistant.exe` and select the LAN1 adapter.
+4. Run `SBE1V1K-Flash-Assistant.exe` and select the LAN1 adapter. If prompted, disconnect other networks. The Assistant checks again automatically. Click **Refresh** if the prompt remains.
 5. If **Set IP automatically** is checked, confirm the adapter uses DHCP with no alternate configuration. Confirm the direct connection, click **Continue** and approve the Windows prompt. Go to [Preparation](#scope). Only the selected adapter's IP is changed temporarily. DNS and firewall settings stay unchanged.
 
-**Manual setup:** For a static IP, no automatic option or no administrator approval, uncheck automatic setup if shown. Note the original IP and DNS settings. Enter the values below. Click a number to copy it.
+**Manual setup:** If automatic setup stays disabled, you use a static IP or you decline authorization, leave **Set IP automatically** unchecked. Note the original IP and DNS settings. Enter the values below. Click a number to copy it.
 
 | PC IPv4 | Subnet mask | Default gateway and DNS |
 | --- | --- | --- |
 | `172.16.252.252` | `255.255.0.0` | Leave blank |
 
-After manual setup, click **Refresh**. Once the Assistant detects Ethernet or confirms the settings, check the cable and IP, tick the box and click **Continue**. The Assistant checks the IP at power-on.
+After manual setup, click **Refresh**. Check the cable and IP. When available, select **Manual IP set · Direct LAN1 connection** and click **Continue**. The Assistant checks the IP at power-on.
 
 <a id="scope"></a>
 
@@ -118,7 +118,7 @@ At **Firmware written**, keep power and Ethernet connected. The Assistant can't 
 
 #### First login (this firmware)
 
-1. Automatic setup restores DHCP on confirmed exit. If restoration fails or the Assistant closes unexpectedly, check the adapter only after verifying no write started or the router rebooted successfully. Restore DHCP manually if needed. For manual setup, set Ethernet to obtain IP and DNS automatically before signing in.
+1. With automatic setup, the Assistant restores DHCP and exits after you confirm the reboot. If restoration is unverified or the Assistant closes unexpectedly, check the selected adapter only after verifying no write started or the router rebooted successfully. Restore DHCP manually if needed. For manual setup, set Ethernet to obtain IP and DNS automatically before signing in.
 2. Once the PC has a new address, open [192.168.8.1](http://192.168.8.1/). Log in as `root` with a blank password. Check the model and version, set an administrator password and change the Wi-Fi password.
 3. Reboot the router to confirm it starts without the Assistant. Reconnect to the internet and restore the PC's original settings.
 

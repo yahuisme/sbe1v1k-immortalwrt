@@ -150,7 +150,9 @@
           CornerRadius="20" Margin="8" Padding="10,16,10,12">
    <DockPanel>
     <StackPanel DockPanel.Dock="Top" Margin="8,0,8,16">
-     <TextBlock FontWeight="SemiBold" FontSize="23">SBE1V1K</TextBlock>
+     <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
+      <TextBlock FontWeight="SemiBold" FontSize="23">SBE1V1K</TextBlock>
+     </Viewbox>
      <TextBlock x:Name="Brand" Foreground="{StaticResource Muted}" FontSize="14" Margin="0,4,0,0">刷机助手</TextBlock>
     </StackPanel>
     <Border DockPanel.Dock="Bottom" Margin="8,8,8,0" Padding="0,8,0,0"
@@ -174,7 +176,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261229-r2" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261229-r3" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -226,11 +228,11 @@
     <TextBlock VerticalAlignment="Center" Foreground="{StaticResource Muted}">|</TextBlock>
     <Button x:Name="English" Click="ChangeLanguage" Style="{StaticResource Plain}" MinHeight="32" Padding="8,4">English</Button>
    </StackPanel>
-  <ScrollViewer x:Name="Viewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+  <ScrollViewer x:Name="Viewport" SizeChanged="FitSetup" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                 VerticalContentAlignment="Center" Focusable="False">
    <StackPanel MaxWidth="640" Margin="16,12" VerticalAlignment="Center">
     <StackPanel x:Name="Connection">
-     <Canvas Width="240" Height="100" HorizontalAlignment="Center">
+     <Canvas x:Name="ConnectionArt" Width="240" Height="100" HorizontalAlignment="Center">
       <Ellipse Width="134" Height="7" Canvas.Top="89" Fill="#11001639"/>
       <Ellipse Width="70" Height="8" Canvas.Top="88" Canvas.Left="168" Fill="#11001639"/>
       <Path Stroke="#2285ED" StrokeThickness="3" Data="M125,85 H142 C162,85 146,62 165,62 H179"/>
@@ -246,7 +248,7 @@
      </Canvas>
      <TextBlock x:Name="ConnectTitle" Style="{StaticResource TitleText}">直连 LAN1</TextBlock>
      <TextBlock x:Name="DisconnectTip" Style="{StaticResource Note}">断开其他网络，关闭共享、网桥和转发。</TextBlock>
-     <Grid Margin="0,16,0,0">
+     <Grid x:Name="AdapterRow" Margin="0,16,0,0">
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <ComboBox x:Name="Adapters" Tag="选择有线网卡" SelectionChanged="AdapterChanged" AutomationProperties.Name="专用有线网卡"
                 MinHeight="46" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
@@ -291,11 +293,12 @@
       </ComboBox>
       <Button x:Name="RefreshButton" Grid.Column="1" Style="{StaticResource Secondary}" Margin="8,0,0,0" Click="Refresh">刷新</Button>
      </Grid>
-     <TextBlock x:Name="NetworkHint" Style="{StaticResource Note}" TextAlignment="Left" FontSize="14"
-                Margin="2,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
-     <CheckBox x:Name="AutoIp" Visibility="Collapsed" Margin="2,10,0,0" Checked="IpChoice" Unchecked="IpChoice">
-      <TextBlock x:Name="AutoLabel" Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">自动设置 IP，正常退出时恢复</TextBlock>
+     <CheckBox x:Name="AutoIp" IsEnabled="False" Margin="2,16,0,0" VerticalContentAlignment="Center"
+               Checked="IpChoice" Unchecked="IpChoice">
+      <TextBlock x:Name="AutoLabel" Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">自动设置 IP</TextBlock>
      </CheckBox>
+     <TextBlock x:Name="NetworkHint" Style="{StaticResource Note}" TextAlignment="Left" FontSize="13"
+                Margin="2,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
      <Border x:Name="ManualAddress" Visibility="Collapsed" Background="{StaticResource Soft}" CornerRadius="16" Padding="16,12" Margin="0,8,0,0">
       <StackPanel>
        <Grid>
@@ -319,9 +322,9 @@
                   AutomationProperties.LiveSetting="Polite"><Run x:Name="CopyHint" Text="点击数字复制"/><Run x:Name="SetupHint"> · 手动设置，网关、DNS 留空。保存后刷新。</Run></TextBlock>
       </StackPanel>
      </Border>
-     <CheckBox x:Name="Confirmed" Margin="2,12,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
+     <CheckBox x:Name="Confirmed" Margin="2,16,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
                IsEnabled="False" Checked="UpdateNext" Unchecked="UpdateNext">
-      <TextBlock x:Name="ConfirmLabel" Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已手动设置 IP 并直连 LAN1</TextBlock>
+      <TextBlock x:Name="ConfirmLabel" Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已确认所选网卡直连 LAN1</TextBlock>
      </CheckBox>
      <Button x:Name="Next" Style="{StaticResource Primary}" Click="ContinueSetup" IsEnabled="False">继续</Button>
     </StackPanel>
@@ -393,7 +396,7 @@
      <Button x:Name="Stop" Click="Finish" Margin="0,8,0,0" Style="{StaticResource Plain}" IsEnabled="False">停止</Button>
     </StackPanel>
     <StackPanel x:Name="Success" Visibility="Collapsed">
-     <Grid Width="96" Height="96" HorizontalAlignment="Center">
+     <Grid x:Name="CompletionArt" Width="96" Height="96" HorizontalAlignment="Center">
       <Ellipse Fill="#E7F6EE"/>
       <Path x:Name="SuccessMark" Stroke="{StaticResource SuccessGreen}" StrokeThickness="5" StrokeLineJoin="Round"
             StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M26,48 L42,64 71,33"/>

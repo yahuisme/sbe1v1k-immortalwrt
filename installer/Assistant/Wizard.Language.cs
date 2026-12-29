@@ -33,15 +33,15 @@ public partial class Wizard
         }
         Register(Brand, "Flash Assistant");
         Register(ProjectLink, "GitHub ↗");
-        Register(ConnectTitle, "Connect directly to LAN1");
+        Register(ConnectTitle, "Connect to LAN1");
         Register(DisconnectTip, "Disconnect other networks. Disable sharing, bridging and forwarding.");
         Register(RefreshButton, "Refresh");
         Register(IpLabel, "PC IPv4");
         Register(MaskLabel, "Subnet mask");
         Register(CopyHint, "Click to copy");
         Register(SetupHint, " · Manual IP, no gateway or DNS. Save and refresh.");
-        Register(AutoLabel, "Set IP automatically and restore on normal exit");
-        Register(ConfirmLabel, "Manual IP set · Direct LAN1 connection");
+        Register(AutoLabel, "Set IP automatically");
+        Register(ConfirmLabel, "Connected directly to LAN1");
         Register(Next, "Continue");
         Register(Back, "〈 Back");
         Register(PrepTitle, "Preparation");

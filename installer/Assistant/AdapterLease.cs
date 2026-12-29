@@ -49,7 +49,7 @@ internal sealed class AdapterLease
 
     public static async Task<AdapterLease> Open(Link link)
     {
-        if (!CanConfigure(link) || !Guid.TryParse(link.Id, out var id) || Environment.ProcessPath is not string exe)
+        if (AutoBlock(link) != null || !Guid.TryParse(link.Id, out var id) || Environment.ProcessPath is not string exe)
             throw new IOException("请重新选择专用网卡。");
         string nonce = Guid.NewGuid().ToString("N");
         var server = Listen("SBE1V1K-" + nonce);
@@ -143,9 +143,18 @@ internal sealed class AdapterLease
     }
 
     // Never infer DHCP just from an empty address list on a disconnected interface.
-    internal static bool SimpleDhcp(bool dhcp, Link.IPv4[] addresses) => dhcp &&
-        (addresses.Length == 0 || addresses is [var a] && a.Prefix == PrefixOrigin.Dhcp &&
-            a.Suffix == SuffixOrigin.OriginDhcp && !a.Address.Equals(Link.Boot));
+    internal static bool SimpleDhcp(bool dhcp, Link.IPv4[] addresses, bool autoPrivate = false)
+    {
+        if (!dhcp) return false;
+        if (addresses.Length == 0) return true;
+        if (addresses.Length != 1) return false;
+        var a = addresses[0];
+        if (a.Address.Equals(Link.Boot)) return false;
+        if (a.Prefix == PrefixOrigin.Dhcp && a.Suffix == SuffixOrigin.OriginDhcp) return true;
+        // A cached APIPA address is safe only if Windows confirms it is automatic.
+        return autoPrivate && a.Prefix == PrefixOrigin.WellKnown && a.Suffix == SuffixOrigin.Random &&
+            a.PrefixLength == 16 && a.Address.GetAddressBytes() is [169, 254, > 0 and < 255, _];
+    }
 
     internal static bool Owned(Link.IPv4[] addresses) => addresses is [var a] &&
         a.Address.Equals(Link.Boot) && a.PrefixLength == 16 &&
@@ -154,11 +163,11 @@ internal sealed class AdapterLease
     internal static bool RestoreAllowed(bool attempted, bool confirmed, bool completed, bool failed) =>
         !failed && (!attempted || confirmed && completed);
 
-    enum State { Other, Dhcp, Temporary, Offline }
+    internal enum State { Other, Dhcp, Temporary, Offline, Static, Multiple, UnknownOrigin }
 
-    static State Inspect(Link link, bool initial)
+    static State Inspect(Link link, bool initial, NetworkInterface[]? snapshot = null)
     {
-        var all = NetworkInterface.GetAllNetworkInterfaces();
+        var all = snapshot ?? NetworkInterface.GetAllNetworkInterfaces();
         if (!Guid.TryParse(link.Id, out var id) || link.Index <= 0 || !Link.List(all).Any(link.SameAdapter))
             return State.Other;
         var nic = all.Single(n => n.Id == link.Id);
@@ -168,24 +177,52 @@ internal sealed class AdapterLease
         if (!down && nic.OperationalStatus != OperationalStatus.Up) return State.Other;
         using var key = Registry.LocalMachine.OpenSubKey(
             $@"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{id:B}");
-        if (key?.GetValue("EnableDHCP") is not 1) return State.Other;
+        var persisted = key?.GetValue("EnableDHCP");
+        if (persisted is not (0 or 1)) return State.Other;
         var props = nic.GetIPProperties();
         var ip = props.GetIPv4Properties();
         var addresses = props.UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
             .Select(a => new Link.IPv4(a.Address, a.PrefixLength, a.DuplicateAddressDetectionState,
                 a.PrefixOrigin, a.SuffixOrigin)).ToArray();
         if (ip.IsForwardingEnabled || ip.Index != link.Index) return State.Other;
-        if (SimpleDhcp(ip.IsDhcpEnabled, addresses)) return initial && link.HasDefaultRoute() ? State.Other : State.Dhcp;
+        if (persisted is 0) return initial && !ip.IsDhcpEnabled ? State.Static : State.Other;
+        if (SimpleDhcp(ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive))
+            return initial && link.HasDefaultRoute() ? State.Other : State.Dhcp;
+        if (initial) return addresses.Length > 1 ? State.Multiple : ip.IsDhcpEnabled ? State.UnknownOrigin : State.Other;
         if (link.HasDefaultRoute()) return State.Other;
         if (Owned(addresses)) return State.Temporary;
         // Media disconnected can hide the address. Never authorize packets on this evidence.
         return down && !ip.IsDhcpEnabled && addresses.Length == 0 ? State.Offline : State.Other;
     }
 
-    internal static bool CanConfigure(Link link)
+    internal static readonly UiText Unverified = new("未确认 DHCP，请刷新或手动设置。",
+        "DHCP unverified. Refresh or set IP manually.");
+
+    internal static UiText? AutoBlock(Link link, NetworkInterface[]? snapshot = null)
     {
-        try { return Inspect(link, true) == State.Dhcp; }
-        catch { return false; }
+        try
+        {
+            return Inspect(link, true, snapshot) switch
+            {
+                State.Dhcp => null,
+                State.Static => new UiText("当前为固定 IP，请手动设置。", "Static IP. Set IP manually."),
+                State.Multiple => new UiText("有多个 IPv4 地址，请手动设置。", "Multiple IPv4 addresses. Set IP manually."),
+                State.UnknownOrigin => new UiText("无法确认地址来源，请刷新或手动设置。", "Address source unclear. Refresh or set IP manually."),
+                _ => Unverified
+            };
+        }
+        catch { return Unverified; }
+    }
+
+    // Allow a rebooting LAN port to return. Only observe, never retry a write.
+    internal static async Task<State> WaitForRestore(State state, Func<State> inspect, Func<Task> pause)
+    {
+        for (int i = 0; i < 32 && state == State.Offline; i++)
+        {
+            await pause();
+            state = inspect();
+        }
+        return state;
     }
 
     static async Task SetAddress(Link link, bool dhcp)
@@ -195,11 +232,7 @@ internal sealed class AdapterLease
         // never clear an unseen address or a replacement configuration.
         if (dhcp)
         {
-            for (int i = 0; i < 20 && state == State.Offline; i++)
-            {
-                await Task.Delay(250);
-                state = Inspect(link, false);
-            }
+            state = await WaitForRestore(state, () => Inspect(link, false), () => Task.Delay(250));
             if (state == State.Dhcp) return;
         }
         if (dhcp ? state != State.Temporary : state != State.Dhcp)

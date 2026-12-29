@@ -14,6 +14,14 @@ internal static class LeaseChecks
             System.Net.NetworkInformation.PrefixOrigin.Manual, System.Net.NetworkInformation.SuffixOrigin.Manual);
         check(AdapterLease.SimpleDhcp(true, []) && !AdapterLease.SimpleDhcp(false, []) &&
             !AdapterLease.SimpleDhcp(true, [manual]), "never replace static IPv4");
+        var local = manual with { Address = System.Net.IPAddress.Parse("169.254.31.42"),
+            Prefix = System.Net.NetworkInformation.PrefixOrigin.WellKnown,
+            Suffix = System.Net.NetworkInformation.SuffixOrigin.Random };
+        check(AdapterLease.SimpleDhcp(true, [local], true) && !AdapterLease.SimpleDhcp(true, [local]) &&
+            !AdapterLease.SimpleDhcp(false, [local], true) && !AdapterLease.SimpleDhcp(true, [local, manual], true) &&
+            !AdapterLease.SimpleDhcp(true, [local with { Address = Link.Peer }], true) &&
+            !AdapterLease.SimpleDhcp(true, [manual with { Address = local.Address }], true),
+            "accept only confirmed automatic link-local IPv4");
         check(AdapterLease.Owned([manual]) && !AdapterLease.Owned([]) && !AdapterLease.Owned([manual, manual]) &&
             !AdapterLease.Owned([manual with { PrefixLength = 24 }]) &&
             !AdapterLease.Owned([manual with { Address = Link.Peer }]), "restore only the temporary address");
@@ -22,6 +30,20 @@ internal static class LeaseChecks
             !AdapterLease.RestoreAllowed(true, true, false, false) &&
             !AdapterLease.RestoreAllowed(true, false, true, false) &&
             !AdapterLease.RestoreAllowed(true, true, true, true), "preserve failed and ambiguous writes");
+        foreach (var final in new[] { AdapterLease.State.Dhcp, AdapterLease.State.Temporary, AdapterLease.State.Other })
+        {
+            int reads = 0;
+            var result = await AdapterLease.WaitForRestore(AdapterLease.State.Offline,
+                () => ++reads < 24 ? AdapterLease.State.Offline : final, () => Task.CompletedTask);
+            check(reads == 24 && result == final, "link reappears after reboot");
+            result = await AdapterLease.WaitForRestore(final, () => throw new InvalidOperationException(),
+                () => throw new InvalidOperationException());
+            check(result == final, "never retry a changed or verified configuration");
+        }
+        int offlineReads = 0;
+        var hidden = await AdapterLease.WaitForRestore(AdapterLease.State.Offline,
+            () => { offlineReads++; return AdapterLease.State.Offline; }, () => Task.CompletedTask);
+        check(offlineReads == 32 && hidden == AdapterLease.State.Offline, "unseen address never authorizes restore");
         foreach (string mode in new[] { "restore", "keep", "disconnect", "wrong owner", "bad start", "refuse", "changed", "bad command" })
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));

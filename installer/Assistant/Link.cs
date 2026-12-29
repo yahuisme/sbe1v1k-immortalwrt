@@ -23,6 +23,9 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
             return new Link(n.Id, n.GetIPProperties().GetIPv4Properties().Index, $"{n.Name}  ·  {n.Description}  ·  {mac}", mac);
         });
 
+    internal static readonly UiText OtherNetwork = new("请断开其他网络，包括 Wi-Fi 和 VPN。",
+        "Disconnect other networks, including Wi-Fi and VPNs.");
+
     // Physical cabling cannot be inferred. Require explicit confirmation in addition to isolation.
     public bool Check(bool allowDown = false, NetworkInterface[]? snapshot = null)
     {
@@ -34,8 +37,7 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
                 "Check the selected Ethernet adapter and LAN1 connection.").Io();
         if (all.Any(n => n.Id != Id && n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
                          n.OperationalStatus == OperationalStatus.Up))
-            throw new UiText("请断开其他网络（含 Wi-Fi、VPN 和虚拟网卡）。",
-                "Disconnect other networks, including Wi-Fi, VPNs and virtual adapters.").Io();
+            throw OtherNetwork.Io();
         var props = nic.GetIPProperties();
         var ip = props.GetIPv4Properties();
         var addresses = props.UnicastAddresses.Where(x => x.Address.AddressFamily == AddressFamily.InterNetwork)
