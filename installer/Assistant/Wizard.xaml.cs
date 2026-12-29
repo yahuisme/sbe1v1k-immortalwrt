@@ -354,8 +354,12 @@ public partial class Wizard : Window
     void UpdateNext(object sender, RoutedEventArgs e)
     {
         Next.IsEnabled = Connected;
-        if (Next.IsEnabled && Next.IsVisible && Viewport.ScrollableHeight > 0)
-            Next.BringIntoView();
+        if (Next.IsEnabled && Connection.Visibility == Visibility.Visible && Viewport.ScrollableHeight > 0)
+        {
+            double bottom = Next.TranslatePoint(new Point(0, Next.ActualHeight), Viewport).Y;
+            if (bottom > Viewport.ViewportHeight)
+                Viewport.ScrollToVerticalOffset(Viewport.VerticalOffset + bottom - Viewport.ViewportHeight + 8);
+        }
     }
 
     void SetupUnverified(Link link)

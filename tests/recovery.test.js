@@ -378,7 +378,7 @@ async function checkLarge() {
   assert.equal(recovery.posts[0].url, '/action/prepare/firmware' + largeQuery);
   recovery.prepared();
   recovery.posts[0].emit('load'); await flush();
-  assert.equal(recovery.posts[1].url, '/upload/firmware' + largeQuery);
+  assert.equal(recovery.posts[1].url, '/upload/firmware' + largeQuery + '&id=' + recovery.status.update_id);
 }
 
 function flashFirmware(p) {
@@ -519,12 +519,13 @@ async function checkUpdate() {
   assert.match(lost.visible('view-title').textContent, /未确认/);
   assert.doesNotMatch(lost.get('view-copy').textContent, /恢复网卡/);
   assert.equal(lost.posts.length, 1);
-  for (const event of ['error', 'silent']) {
+  for (const event of ['error', 'silent', 'empty']) {
     const p = await page(ready, partitions(), '#uboot');
     (await select(p)).emit('click'); p.get('confirm-write').emit('click');
     const id = p.status.update_id;
     p.finished(1); p.status.update_sha256 = digest; p.status.update_id = 'stale';
     if (event === 'error') p.posts[0].emit(event);
+    if (event === 'empty') { p.posts[0].responseText = ''; p.posts[0].emit('load'); }
     await flush();
     assert.ok(p.timers[500], 'keep checking after a lost update receipt');
     await p.timers[500](); await flush();
@@ -649,7 +650,7 @@ async function checkUpdate() {
       q.get('lang-en').emit('click');
       assert.match(q.visible('status-message').textContent, /may have changed.*not reboot.*do not.*retry/i);
       q.get('confirm-write').emit('click');
-    } else assert.match(q.get('view-title').textContent, fault === 'reject' ? /未写入/ : /未确认/);
+    } else assert.match(q.get('view-title').textContent, fault === 'reject' || fault === 'missing' ? /未写入/ : /未确认/);
     assert.equal(q.posts.length, 1);
   }
 }
@@ -881,7 +882,7 @@ async function checkQwrt() {
   const query = '?format=tar&profile=qwrt&board=askey_sbe1v1k';
   assert.equal(p.posts[0].url, '/action/prepare/firmware' + query);
   p.prepared(); p.posts[0].emit('load'); await flush();
-  assert.equal(p.posts[1].url, '/upload/firmware' + query);
+  assert.equal(p.posts[1].url, '/upload/firmware' + query + '&id=' + p.status.update_id);
 
   for (const invalid of [{qwrt_unlocked: undefined}, {qwrt_unlocked: '1'}, {qwrt_unlocked: 0},
                          {firmware_locked: 1}, {boot_ready: 0}, {rootarg: ''}, {kernel_pad: 32 * MiB}]) {
@@ -1183,6 +1184,36 @@ async function main() {
     assert.equal(refused.posts.length, upload ? 2 : 1);
   }
 
+  // An OK arriving long after all bytes were sent is not forward progress.
+  const stalled = await page();
+  await stalled.select(image()); flashFirmware(stalled);
+  stalled.prepared(); stalled.posts[0].emit('load'); await flush();
+  const stalledSize = stalled.status.write_total;
+  stalled.posts[1].upload.emit('progress', {lengthComputable: true, loaded: stalledSize, total: stalledSize});
+  await stalled.advance(80000);
+  stalled.posts[1].emit('load'); await flush(); await stalled.advance(11000);
+  assert.equal(stalled.get('view-title').textContent, '写入结果未确认');
+  assert.equal(stalled.posts.length, 2);
+
+  for (const event of ['empty', 'error', 'timeout', 'bad']) {
+    const p = await page();
+    await p.select(image()); flashFirmware(p);
+    p.prepared(); p.posts[0].emit('load'); await flush();
+    const id = p.status.update_id;
+    assert.match(id, /^[a-f0-9]{16}$/);
+    const request = p.posts[1];
+    request.responseText = event === 'bad' ? 'unexpected' : '';
+    request.emit(event === 'empty' || event === 'bad' ? 'load' : event);
+    await flush();
+    assert.ok(p.timers[500]);
+    p.finished(1); p.status.update_id = '';
+    await p.timers[500](); await flush();
+    assert.doesNotMatch(p.get('view-title').textContent, /完成/);
+    p.status.update_id = id;
+    await p.timers[500](); await flush();
+    assert.equal(p.get('view-title').textContent, '固件写入完成');
+    assert.equal(p.posts.length, 2);
+  }
   for (const reply of ['', 'unexpected']) {
     const p = await page();
     await p.select(image()); flashFirmware(p);
@@ -1334,7 +1365,7 @@ async function main() {
   p.prepared();
   p.posts[0].emit('load');
   await flush();
-  assert.equal(p.posts[1].url, '/upload/firmware' + query);
+  assert.equal(p.posts[1].url, '/upload/firmware' + query + '&id=' + p.status.update_id);
   assert.equal(p.posts.length, 2);
   // /status can finish before the upload XHR delivers its last events.
   for (const field of ['erase_done', 'erase_total', 'done', 'total']) {
@@ -1351,11 +1382,11 @@ async function main() {
   assert.equal(p.visible('view-title').textContent, '固件写入完成');
   assert.match(result, /勿断电.*手动重启/);
   p.get('lang-en').emit('click');
-  assert.match(p.get('view-copy').textContent, /automatic reboot.*IP.*DNS.*this build.*192\.168\.8\.1/i);
+  assert.match(p.get('view-copy').textContent, /automatic reboot.*original adapter settings.*this build.*192\.168\.8\.1/i);
   assert.equal(p.get('write-percent').textContent, '100%');
   p.get('lang-zh').emit('click');
   assert.equal(p.get('status-message').textContent, result);
-  assert.match(p.get('view-copy').textContent, /自动获取.*192\.168\.8\.1/);
+  assert.match(p.get('view-copy').textContent, /恢复网卡原设置.*192\.168\.8\.1/);
   assert.doesNotMatch(p.get('view-copy').textContent, /助手|选择固件/);
   assert.equal(p.get('upload-view').hidden, true);
   assert.equal(p.get('firmware-actions').hidden, true);

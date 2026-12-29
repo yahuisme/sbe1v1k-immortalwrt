@@ -358,7 +358,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261229-r10</span>
+      <span id="tool-version">20261230-r1</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -928,7 +928,7 @@ async function inspectSelectedFile(file){
 function writeLock(){
   if(lockReason)return lockReason;
   if(!updateMode&&firmwareLocked)return ["请先核对 QWRT 授权和备份。10 秒内短按 Reset 5 次，仅本次解锁。","Check QWRT authorization and backups first. Press Reset 5 times within 10 seconds to unlock this session only."];
-  if(updateMode&&(!window.crypto||!window.crypto.getRandomValues))return ["请换用支持安全随机数的浏览器。","Use a browser with secure random number support."];
+  if(!window.crypto||!window.crypto.getRandomValues)return ["请换用支持安全随机数的浏览器。","Use a browser with secure random number support."];
   if(updateMode&&!updateReady)return ["仅已安装的兼容 Web U-Boot 可更新，临时引导不支持更新。","Updates require a compatible installed Web U-Boot. Temporary boot is not supported."];
   return bootReady?"":["未核实兼容引导，请使用刷机助手。","Compatible bootloader not verified. Use the Flash Assistant."];
 }
@@ -1235,7 +1235,7 @@ function finishWrite(){
   show("view-title",updateMode?["Web U-Boot 更新完成","Web U-Boot Update Complete"]:["固件写入完成","Firmware Flash Complete"]);
   show(viewCopy,updateMode?
     ["设备自动重启后，恢复网卡原设置，用原管理地址检查系统。","After the automatic reboot, restore the adapter settings and check the system at its previous address."]:
-    ["设备自动重启后，将网卡改为自动获取 IP 和 DNS。登录管理页核对版本（本项目默认 192.168.8.1）。","After the automatic reboot, set IP and DNS to automatic. Sign in to check the version (default for this build: 192.168.8.1)."]);
+    ["设备自动重启后，恢复网卡原设置，登录管理页核对版本（本项目默认 192.168.8.1）。","After the automatic reboot, restore the original adapter settings. Sign in to check the version (default for this build: 192.168.8.1)."]);
   setState(["等待重启","Wait for reboot"],"success",["请保持网线连接，勿断电或手动重启。","Keep power and Ethernet connected. Do not reboot manually."]);
 }
 
@@ -1386,28 +1386,26 @@ function sendUpload(){
     setProgress("upload",event.loaded*100/event.total,complete?"complete":"active");
     document.getElementById("progress-detail").textContent=formatBytes(event.loaded)+" / "+formatBytes(event.total);
   });
-  xhr.addEventListener("load",function(){
+  function receipt(accepted){
     if(pollOutcome!==0)return;
-    // Once erase has started, only device progress can settle the result.
-    if(writeSeen)return pollStatus(pollEpoch);
-    if(missingAck(xhr)){
-      unconfirmed(["上传未确认。","No valid upload receipt. "]);
-      return;
+    if(!writeSeen){
+      if(accepted){
+        sent=selectedFile.size;
+        setProgress("upload",100,"complete");
+        document.getElementById("progress-detail").textContent="";
+        receiving();
+      }else{
+        setState(["等待结果","Waiting"],"working",["正在核对写入结果，勿重试。","Checking the write result. Do not retry."]);
+      }
     }
-    sent=selectedFile.size;
-    setProgress("upload",100,"complete");
-    document.getElementById("progress-detail").textContent="";
-    waitForResult();
-    receiving();
     pollStatus(pollEpoch);
-  });
-  xhr.addEventListener("error",function(){
-    if(pollOutcome!==0)return;
-    if(!writeSeen)setState(["等待结果","Waiting"],"working",["连接中断。正在核对写入结果，请等待，勿重试。","Connection lost. Checking the write result. Wait and do not retry."]);
-    pollStatus(pollEpoch);
-  });
-  xhr.open("POST",updateMode?"/upload/uboot?layout="+activeLayout+"&sha256="+updateDigest+"&id="+updateId:
-    "/upload/firmware?format=tar"+selectedProfileQuery(),true);
+  }
+  xhr.addEventListener("load",function(){receipt(!missingAck(xhr))});
+  xhr.addEventListener("error",function(){receipt(false)});
+  xhr.addEventListener("timeout",function(){receipt(false)});
+  var url=updateMode?"/upload/uboot?layout="+activeLayout+"&sha256="+updateDigest:
+    "/upload/firmware?format=tar"+selectedProfileQuery();
+  xhr.open("POST",url+"&id="+updateId,true);
   xhr.setRequestHeader("Content-Type","application/octet-stream");
   xhr.send(selectedFile);
 }
@@ -1440,9 +1438,9 @@ function startWrite(){
   lastDone=0;
   writeSeen=false;
   checkingPrepare=false;
+  // Bind even a lost receipt to this write, not a previous upload of the same size.
+  updateId=Array.from(window.crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,"0")).join("");
   if(updateMode){
-    // A lost response must not let a previous attempt with the same file claim this result.
-    updateId=Array.from(window.crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,"0")).join("");
     sendUpload();
     startPolling();
     return;

@@ -64,11 +64,16 @@ public partial class Wizard
                     Shell.Measure(size);
                     Shell.Arrange(new Rect(size));
                     Shell.UpdateLayout();
-                    Rect Bounds(FrameworkElement item) => item.TransformToAncestor(Viewport)
+                    FrameworkElement pane = action == Write ? WriteBar : Viewport;
+                    Rect Bounds(FrameworkElement item) => item.TransformToAncestor(pane)
                         .TransformBounds(new Rect(item.RenderSize));
                     var rect = Bounds(action);
-                    var height = Viewport.ViewportHeight;
-                    var width = Viewport.ViewportWidth;
+                    var height = action == Write ? pane.ActualHeight : Viewport.ViewportHeight;
+                    var width = action == Write ? pane.ActualWidth : Viewport.ViewportWidth;
+                    if (action == Write && (WriteBar.Visibility != Visibility.Visible || !Write.IsEnabled ||
+                        Bounds(InstallHint).Bottom > rect.Top || Viewport.ActualHeight <= 0 ||
+                        WriteBar.TranslatePoint(new Point(0, height), MainPane).Y > MainPane.ActualHeight + 1))
+                        throw new InvalidOperationException("Write action or data-loss warning clipped");
                     Console.Error.WriteLine($"{state} en={useEnglish} client={size} viewport={width}x{height} action={rect}");
                     if (rect.Width <= 0 || rect.Height <= 0 || rect.Left < -1 || rect.Right > width + 1 ||
                         rect.Top < -1 || rect.Bottom > height + 1 && !(allowShortScroll && size.Height == 416))
@@ -84,11 +89,13 @@ public partial class Wizard
                     }
                     if (rect.Bottom > height + 1)
                     {
-                        action.BringIntoView();
+                        Confirmed.IsChecked = true;
                         Shell.UpdateLayout();
                         var end = Bounds(action);
-                        if (end.Bottom > height + 1 || end.Top < -1)
+                        if (!Next.IsEnabled || end.Bottom > height + 1 || end.Top < -1 ||
+                            end.Left < -1 || end.Right > width + 1)
                             throw new InvalidOperationException($"Action unreachable: {state} {size}");
+                        Confirmed.IsChecked = false;
                     }
                 }
             }
@@ -606,7 +613,7 @@ public partial class Wizard
         if (!InstallHint.Text.Contains("用户数据将丢失")) throw new InvalidOperationException("Missing destructive warning");
         if (PartitionDetails.IsExpanded || PartitionDetails.Visibility != Visibility.Visible || Impact.Text.Contains("MiB"))
             throw new InvalidOperationException("Partition details should start collapsed");
-        CheckViewport(Write, "partition", allowShortScroll: true);
+        CheckViewport(Write, "partition");
         PartitionDetails.IsExpanded = true;
         LayoutPage();
         if (PartitionInfo.ActualWidth <= 0 || PartitionInfo.ActualWidth > Session.ActualWidth)
@@ -635,21 +642,22 @@ public partial class Wizard
         Recovery.Phase[] system = [Recovery.Phase.Check, Recovery.Phase.Prepare,
             Recovery.Phase.UploadAndWrite, Recovery.Phase.AwaitWrite];
         foreach (var route in new[] { full, system })
-        foreach (var last in route)
+        foreach (var last in route.Append(Recovery.Phase.Reconcile))
         foreach (bool refused in new[] { false, true })
         {
             if (refused && last is not (Recovery.Phase.Prepare or Recovery.Phase.Upload or Recovery.Phase.Repartition) &&
-                !(route == system && last == Recovery.Phase.AwaitWrite)) continue;
+                !(route == system && last is Recovery.Phase.AwaitWrite or Recovery.Phase.Reconcile)) continue;
             var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var pendingWrite = RunInstall(() => result.Task);
-            foreach (var phase in route)
+            foreach (var step in route)
             {
+                var phase = step == Recovery.Phase.AwaitWrite ? last : step;
                 ReportInstall(phase);
                 CheckSteps(4);
                 if (RequestStop() || automatic.IsCompleted || InstallOptions.Visibility != Visibility.Collapsed ||
                     ShowBackup.Visibility != Visibility.Collapsed ||
                     attempted != (phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition or
-                        Recovery.Phase.Confirm or Recovery.Phase.AwaitWrite) ||
+                        Recovery.Phase.Confirm or Recovery.Phase.Reconcile or Recovery.Phase.AwaitWrite) ||
                     writeRequestConfirmed != (phase == Recovery.Phase.AwaitWrite))
                     throw new InvalidOperationException("Unsafe install progress");
                 if (phase is Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite)
@@ -673,7 +681,7 @@ public partial class Wizard
                     if (ProgressLabel.Text != "" || !Activity.IsIndeterminate)
                         throw new InvalidOperationException("Stale upload progress");
                 }
-                if (phase == Recovery.Phase.AwaitWrite && Status.Text != "正在确认写入结果")
+                if (phase is Recovery.Phase.AwaitWrite or Recovery.Phase.Reconcile && Status.Text != "正在确认写入结果")
                     throw new InvalidOperationException("Missing write verification");
                 if (phase == last) break;
             }

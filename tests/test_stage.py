@@ -291,7 +291,7 @@ class PublishTests(unittest.TestCase):
         visible = ''.join(''.join(child.itertext()) for child in page if child is not details)
         for cue in ('自动重启', '断电', '拔线', '再点击「完成」'):
             self.assertIn(cue, visible)
-        for cue in ('刷机完成', '固件写入完成', '自动重启', '自动获取 IP 和 DNS', '固件发布说明', '核对'):
+        for cue in ('刷机完成', '固件写入完成', '自动重启', '恢复网卡原设置', '固件发布说明', '核对'):
             self.assertIn(cue, ''.join(page.itertext()))
         self.assertEqual([(b.text, b.get('Click')) for b in page.iter() if b.tag.endswith('}Button')],
                          [('完成', 'Finish')])
@@ -330,10 +330,13 @@ class PublishTests(unittest.TestCase):
         self.assertIn(nodes['CompletionArt'], nodes['Success'].iter())
         self.assertEqual(nodes['Viewport'].get('VerticalScrollBarVisibility'), 'Auto')
         checks = Path('installer/Assistant/Wizard.Checks.cs').read_text()
-        self.assertIn('TransformToAncestor(Viewport)', checks)
+        self.assertIn('action == Write ? WriteBar : Viewport', checks)
+        self.assertIn('TransformToAncestor(pane)', checks)
         self.assertIn('CheckViewport(Next', checks)
         self.assertIn('CheckViewport(FinishInstall, "restoring")', checks)
-        self.assertIn('Next.BringIntoView()', Path('installer/Assistant/Wizard.xaml.cs').read_text())
+        self.assertIn('Confirmed.IsChecked = true;', checks)
+        self.assertNotIn('action.BringIntoView()', checks)
+        self.assertIn('Viewport.ScrollToVerticalOffset(', Path('installer/Assistant/Wizard.xaml.cs').read_text())
 
     def test_setup_polish(self):
         assistant = Path('installer/Assistant')
@@ -605,9 +608,14 @@ class PublishTests(unittest.TestCase):
         self.assertIn('if (!resume)', run.split('await Tftp.BootAsync')[0])
         _, nodes = self.wizard_nodes()
         self.assertEqual([e.get('Click') for e in nodes['Session'].iter() if e.tag.endswith('}Button')],
-                         ['InstallNow', 'OpenBackup', 'Finish'])
-        self.assertIn(nodes['Write'], nodes['InstallOptions'].iter())
-        self.assertIn(nodes['InstallHint'], nodes['InstallOptions'].iter())
+                         ['OpenBackup', 'Finish'])
+        bar = nodes['WriteBar']
+        self.assertEqual(bar.get('DockPanel.Dock'), 'Bottom')
+        self.assertIn(bar, nodes['MainPane'].iter())
+        self.assertNotIn(bar, nodes['Viewport'].iter())
+        self.assertEqual(bar.get('Visibility'), '{Binding Visibility, ElementName=InstallOptions}')
+        self.assertIn(nodes['Write'], bar.iter())
+        self.assertIn(nodes['InstallHint'], bar.iter())
         self.assertNotIn(nodes['ShowBackup'], nodes['InstallOptions'].iter())
 
     def test_firmware_uses_verified_layout(self):
@@ -735,7 +743,7 @@ class PublishTests(unittest.TestCase):
         _, nodes = self.wizard_nodes()
         hint = ''.join(nodes['InstallHint'].itertext()).strip()
         self.assertEqual(hint, '将清空系统和配置。')
-        options = list(nodes['InstallOptions'].iter())
+        options = list(nodes['InstallOptions'].iter()) + list(nodes['WriteBar'].iter())
         order = [options.index(nodes[k]) for k in ('CheckedFile', 'Expanded', 'Impact', 'InstallHint', 'Write')]
         self.assertEqual(order, sorted(order))
         self.assertIn('勿断电、拔线、重启或退出助手', Path('installer/Assistant/Wizard.Install.cs').read_text())
@@ -783,7 +791,8 @@ class PublishTests(unittest.TestCase):
         self.assertIn('重新备份', guide)
         self.assertIn('仅备份（已在恢复页）', guide)
         self.assertNotRegex(guide + wizard, '另存|仅结束备份|复制到另一块磁盘')
-        self.assertIn('自动获取 IP 和 DNS', guide)
+        self.assertIn('恢复网卡原设置', guide)
+        self.assertNotIn('自动获取 IP 和 DNS', guide)
         self.assertNotIn('退出助手，正常重启', guide)
 
     def test_install_waits_follow_progress(self):
@@ -1121,6 +1130,9 @@ class PublishTests(unittest.TestCase):
         for path in ('installer/Assistant/Install.cs', 'installer/SelfTest/InstallChecks.cs'):
             app = Path(path).read_text()
             self.assertIn('update_sha256', app)
+            self.assertIn('update_id', app)
+            self.assertIn('"&id="', app)
+            self.assertIn('Phase.Reconcile', app)
             self.assertNotIn('/upload/uboot', app)
 
     def test_boot_sources(self):

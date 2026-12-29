@@ -67,7 +67,7 @@ public partial class Wizard
         Register(CompleteHint, "Firmware written. Keep power and Ethernet connected.");
         Register(RebootHint, "Wait for the router to reboot automatically, then click Finish.");
         Register(LoginTitle, "First login");
-        Register(RestoreTip, "After exiting, restore your original adapter settings. If you used DHCP, set IP and DNS to automatic.");
+        Register(RestoreTip, "After exiting, restore the original adapter settings, including DNS.");
         Register(LoginTip, "See firmware release notes for address and login.");
         Register(PasswordTip, "Check model and version. Set admin and Wi-Fi passwords.");
         Register(FinishInstall, "Finish");

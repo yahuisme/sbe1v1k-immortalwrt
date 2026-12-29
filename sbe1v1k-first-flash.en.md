@@ -113,7 +113,7 @@ Wait for **Firmware written**, not just upload completion. Keep power and Ethern
 <a id="adapter"></a>
 
 - **Automatic setup:** Click **Finish** once to restore DHCP and exit. No second prompt or wait for a new IP address.
-- **Manual setup:** Restore the adapter yourself after exit. For DHCP, set IP and DNS to automatic. For a static IP, restore the settings you recorded.
+- **Manual setup:** After exiting, restore the original adapter settings, including DNS.
 
 <a id="login"></a>
 
@@ -166,7 +166,7 @@ No IP? Set the PC to `172.16.252.252`, mask `255.255.0.0`. Leave gateway and DNS
 
 1. Click **Flash Firmware → Choose Firmware** and select `*-squashfs-sysupgrade.bin`. For other images, [check compatibility](#compatibility) first.
 2. Once recognized, click **Upload and Flash Firmware**. Check the filename and layout, then click **Confirm Flash**. Don't unplug power or Ethernet, refresh or reboot manually.
-3. Wait for **Firmware Flash Complete** and the automatic reboot. Set IP and DNS to automatic. Follow [First login](#login) to check the version ([192.168.8.1](http://192.168.8.1/) for this build). Don't retry after a [write error](#write-error).
+3. Wait for **Firmware Flash Complete** and the automatic reboot. Restore the original adapter settings. Follow [First login](#login) to check the version ([192.168.8.1](http://192.168.8.1/) for this build). Don't retry after a [write error](#write-error).
 
 <a id="web-uboot"></a>
 

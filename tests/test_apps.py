@@ -122,8 +122,14 @@ endef
                                                 'user.email=test@example.invalid', *args],
                                                cwd=feed, env=env, text=True).strip()
 
+            # Count full feed traversals separately from git's own work.
+            scans = root / 'feed-scans'
+            env['SCANS'] = str(scans)
+            runner = 'find() { if [[ $1 == package/feeds ]]; then echo scan >> "$SCANS"; fi; command find "$@"; }; source "$0"'
+
             def install(ok):
-                run = subprocess.run(['bash', ROOT / 'scripts/packages.sh', root], env=env,
+                scans.write_text('')
+                run = subprocess.run(['bash', '-c', runner, ROOT / 'scripts/packages.sh', root], env=env,
                                      capture_output=True, text=True)
                 self.assertEqual(run.returncode == 0, ok, run.stderr)
                 self.assertEqual(record.exists(), ok)
@@ -139,7 +145,15 @@ endef
                 stale.touch()
                 target = stale.with_name('.targetinfo-qualcommbe')
                 target.touch()
+                nested = root / 'package/feeds/custom/net'
+                nested.mkdir(parents=True, exist_ok=True)
+                (nested / 'sing-box').symlink_to(root / 'original/sing-box')
+                regular = nested / RECIPES[0]
+                regular.write_text('local recipe')
                 install(True)
+                self.assertEqual(scans.read_text().splitlines(), ['scan'])
+                self.assertFalse((nested / 'sing-box').is_symlink())
+                self.assertEqual(regular.read_text(), 'local recipe')
                 self.assertTrue(target.exists())
                 gated = ' '.join('+PACKAGE_libcurl-gnutls:' + dep for dep in ('libgnutls', 'libidn2', 'zlib'))
                 self.assertEqual(curl.read_text(), original.replace('+libgnutls +libidn2 +zlib', gated))

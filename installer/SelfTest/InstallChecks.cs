@@ -353,7 +353,8 @@ internal static class InstallChecks
             ("validation",2), ("migration",3), ("capacity",3), ("profile",3), ("staleLayout",3), ("staleMap",3),
             ("sourceProfile",0), ("small",0), ("changedMap",0), ("changedAfter",3),
             ("map",3), ("noBoot",3), ("shortBoot",3), ("wrongBootTotal",3), ("staleBoot",3),
-            ("webBoot",3), ("bootReset",3), ("lostPlan",3), ("commit",4), ("shortErase",4), ("wrongProgress",4),
+            ("webBoot",3), ("bootReset",3), ("lostPlan",3), ("commit",4), ("emptyAck",4), ("lostAck",4),
+            ("lostWrongId",4), ("lostShort",4), ("shortErase",4), ("wrongProgress",4),
             ("unexpectedErase",1), ("webId",4), ("wrongPlan",4), ("progress",4),
             ("bootPartialErase",3), ("bootPlanReset",3), ("emptyWrite",4),
             ("webWrite",4), ("lostStatus",4), ("transient",4), ("cancelRead",4), ("status400",4),
@@ -407,7 +408,9 @@ internal static class InstallChecks
             catch (Recovery.WriteFailed) { failed = true; }
             catch (OperationCanceledException) when (limit.IsCancellationRequested) { cancelled = true; }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
-            check(success == (initial || legacyOnly || fault is "" or "transient" or "progress") && fake.Posts == expected &&
+            bool recovered = fault is "commit" or "emptyAck" or "lostAck" ||
+                keep && fault is "upload" or "post503" or "rejected";
+            check(success == (initial || legacyOnly || recovered || fault is "" or "transient" or "progress") && fake.Posts == expected &&
                 failed == (fault is "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
                 refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot" or "refuseBootPlanned") &&
                 uploadSamples == (expected >= 2 && fault != "beforeBody" ? 1 : 0) &&
@@ -416,10 +419,14 @@ internal static class InstallChecks
             if (fault == "afterErase") check(fake.FinalReads == 2, "refusal after erase indication remains unsafe");
             if (fault == "afterEraseLoss") check(fake.FinalReads == 3, "lost GET must not reset erase evidence");
             if (fault == "transient") check(fake.Interrupted.Count == 4 && fake.ArtInterrupted, "retry status, identity and partial ART");
+            if (keep && fault is "beforeBody" or "upload" or "post503" or "rejected")
+                check(fake.FinalReads == 1 && phases.Contains(Recovery.Phase.Reconcile) &&
+                    phases.Contains(Recovery.Phase.AwaitWrite) == recovered, "verify final upload without replay");
             if (step == 4 || legacyOnly)
             {
-                bool acknowledged = fault != "commit";
-                int reads = !acknowledged ? 0 : fault == "progress" ? 4 : fault is "lostStatus" or "transient" ? 3 : 1;
+                bool acknowledged = fault is not ("lostWrongId" or "lostShort");
+                int reads = fault == "progress" ? 4 : fault is "lostStatus" or "transient" ? 3 : 1;
+                check(phases.Contains(Recovery.Phase.Reconcile) == (recovered || !acknowledged), "lost receipt must only read status");
                 check(phases.Contains(keep ? Recovery.Phase.UploadAndWrite : Recovery.Phase.Upload) &&
                     phases.Contains(Recovery.Phase.AwaitWrite) == acknowledged &&
                     fake.FinalReads == reads, $"{target} {fault}: final write request acknowledgement");
@@ -439,6 +446,7 @@ internal static class InstallChecks
         byte[] file, Action cancel, string factory = "", string factoryMap = "", bool stale = false) : HttpMessageHandler
     {
         int Step => keep && Posts == 2 ? 4 : Posts;
+        string writeId = "";
         public int Posts { get; private set; }
         public int FinalReads { get; private set; }
         public HashSet<string> Interrupted { get; } = new();
@@ -466,8 +474,17 @@ internal static class InstallChecks
                 if (Posts == 2 && (req.Content!.Headers.ContentLength != file.Length ||
                     req.Content.Headers.ContentType?.MediaType != "application/octet-stream" || req.Headers.TransferEncodingChunked == true))
                     throw new Exception("incorrect firmware framing");
+                if (Step == 4)
+                {
+                    if (!path.StartsWith(url + "&id=", StringComparison.Ordinal)) throw new Exception("missing write ID");
+                    writeId = path[(url.Length + 4)..];
+                    if (writeId.Length != 16 || !writeId.All(char.IsAsciiHexDigitLower)) throw new Exception("bad write ID");
+                    url += "&id=" + writeId;
+                }
                 if (path != url || !(await req.Content!.ReadAsByteArrayAsync(ct)).SequenceEqual(payload))
                     throw new Exception("incorrect POST");
+                if (Step == 4 && fault == "emptyAck") return Text("");
+                if (Step == 4 && fault is "lostAck" or "lostWrongId" or "lostShort") throw new IOException("lost receipt");
                 if (Posts == 1 && fault == "prepare" || Posts == 2 && fault == "upload" ||
                     Posts == 3 && fault == "migration" || Posts == 4 && fault == "commit")
                     throw new HttpRequestException("ambiguous write");
@@ -549,12 +566,12 @@ internal static class InstallChecks
             if (Step == 1) prepareReads++;
             if (Step == 2) uploadReads++;
             // A contradictory intermediate reply must stop the operation even if the next looks valid.
-            static HttpResponseMessage Pending(int state, int bytes = 0, int units = 0, int cleared = 0, int writtenBytes = 0) =>
+            HttpResponseMessage Pending(int state, int bytes = 0, int units = 0, int cleared = 0, int writtenBytes = 0) =>
                 Text(System.Text.Json.JsonSerializer.Serialize(new {
                     phase = state, in_progress = state == 0 ? 0 : 1, error = 0, ok = 0, reboot = 0,
                     prepared = 0, done = cleared + writtenBytes, total = units == 0 ? 0 : units + bytes,
                     erase_done = cleared, erase_total = units, write_done = writtenBytes,
-                    write_total = bytes, update_id = "", update_sha256 = "" }));
+                    write_total = bytes, update_id = writeId, update_sha256 = "" }));
             if (Step == 1 && prepareReads == 1 && fault == "unexpectedErase") return Pending(1);
             if (Step == 3 && bootReads == 2 && fault == "bootReset") return Pending(0);
             if (Step == 3 && bootReads == 1 && fault == "lostPlan") return Pending(2, BootPins.SecondSize + 262144, 1000);
@@ -596,7 +613,7 @@ internal static class InstallChecks
             if (Step == 4 && fault == "wrongTotal") total--;
             int written = phase == 3 ? total : failed ? total / 2 : 0;
             if (phase == 4 && fault == "stalePrepare" || phase == -2 && fault == "badRefusal") written = 1;
-            if (Step == 3 && fault == "shortBoot" || Step == 4 && fault == "shortWrite") written--;
+            if (Step == 3 && fault == "shortBoot" || Step == 4 && fault is "shortWrite" or "lostShort") written--;
             int erase = planned ? (Step == 3 ? 1000 : 3000) : 0;
             int erased = phase == 3 || failed ? erase : 0;
             if (bootFailure && fault != "failedGpt") { erased = erase; written = BootPins.SecondSize; }
@@ -609,7 +626,7 @@ internal static class InstallChecks
                 erase_total = Step == 3 && fault == "badBootRefusal" ? erase - 1 : erase,
                 error = phase < 0 && fault is not ("validation" or "missingError") ? 1 : 0,
                 in_progress = phase is 1 or 2 || failed && fault == "busyFailure" ? 1 : 0,
-                update_id = Step == 4 && fault == "webId" ? "0123456789abcdef" : "",
+                update_id = Step == 4 && fault is "webId" or "lostWrongId" ? "foreign" : writeId,
                 update_sha256 = (Step == 0 && fault == "webIdle" || Step == 3 && fault == "webBoot" ||
                     Step == 4 && fault is "webWrite" or "webFailure") ? new string('a', 64) : "",
                 prepared = phase == 4 ? 1 : 0, ok = phase == 3 ? 1 : 0,

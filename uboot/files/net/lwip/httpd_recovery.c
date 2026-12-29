@@ -4573,6 +4573,32 @@ static bool recovery_firmware_query(const char *query, enum recovery_sbe1v1k_lay
 	return false;
 }
 
+/* A final POST can lose its receipt. Echo its nonce only after admission.
+ * Untagged API 4 clients retain the exact original query contract. */
+static bool recovery_write_query(const char *query, enum recovery_sbe1v1k_layout profile,
+				 const char **write_id)
+{
+	const char *id = strstr(query, "&id=");
+	char base[sizeof("?format=tar&profile=mainline&board=askey_sbe1v1k")];
+	size_t i, len;
+
+	if (!id)
+		return recovery_firmware_query(query, profile);
+	len = id - query;
+	id += 4;
+	if (len >= sizeof(base) || strlen(id) != sizeof(update_id) - 1)
+		return false;
+	for (i = 0; id[i]; i++)
+		if (!strchr("0123456789abcdef", id[i]))
+			return false;
+	memcpy(base, query, len);
+	base[len] = '\0';
+	if (!recovery_firmware_query(base, profile))
+		return false;
+	*write_id = id;
+	return true;
+}
+
 static int recovery_layout_from_uri(const char *uri,
 				    enum recovery_sbe1v1k_layout *layout)
 {
@@ -4666,6 +4692,7 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 	static const char commit[] = "/action/commit";
 	static const char update[] = "/upload/uboot";
 	enum recovery_sbe1v1k_layout target;
+	const char *write_id = NULL;
 
 	(void)http_request;
 	(void)http_request_len;
@@ -4690,7 +4717,8 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 	post_dest = recv_base;
 	if (recovery_stream.prepared) {
 		if (strncmp(uri, upload, sizeof(upload) - 1) ||
-		    !recovery_firmware_query(uri + sizeof(upload) - 1, recovery_stream.profile) ||
+		    !recovery_write_query(uri + sizeof(upload) - 1, recovery_stream.profile, &write_id) ||
+		    (write_id && recovery_stream.installing) ||
 		    recovery_stream.total_expected != content_len ||
 		    recovery_check_sbe1v1k_map(active_sbe1v1k_layout))
 			goto reject;
@@ -4707,7 +4735,8 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 					goto reject;
 			} else if (prog_phase != 3 || !boot_ready || content_len != 64 ||
 				   strncmp(uri, commit, sizeof(commit) - 1) ||
-				   !recovery_firmware_query(uri + sizeof(commit) - 1, active_sbe1v1k_layout)) {
+				   !recovery_write_query(uri + sizeof(commit) - 1, active_sbe1v1k_layout,
+							 &write_id)) {
 				goto reject;
 			}
 		} else if (!strncmp(uri, update, sizeof(update) - 1)) {
@@ -4738,8 +4767,10 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 		prog_write_done = prog_write_total = 0;
 		prog_reboot = 0;
 	}
-	if (!update_fit)
-		update_sha256[0] = update_id[0] = '\0';
+	if (!update_fit) {
+		update_sha256[0] = '\0';
+		strlcpy(update_id, write_id ? write_id : "", sizeof(update_id));
+	}
 	upload_done = 0;
 	recv_off = 0;
 	recv_total = content_len;

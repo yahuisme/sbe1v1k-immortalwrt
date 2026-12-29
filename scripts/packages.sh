@@ -28,9 +28,11 @@ if [[ -e package/sing-box || -L package/sing-box ]]; then
     exit 1
 fi
 if [ -d package/feeds ]; then
-    for name in sing-box "${recipes[@]}"; do
-        find package/feeds -type l -name "$name" -delete
+    matches=(-name sing-box)
+    for name in "${recipes[@]}"; do
+        matches+=(-o -name "$name")
     done
+    find package/feeds -type l \( "${matches[@]}" \) -delete
 fi
 for name in "${recipes[@]}"; do
     rm -rf -- "package/$name"

@@ -23,7 +23,7 @@ internal static partial class Recovery
 
     internal sealed class QwrtLocked() : UiException(new UiText("QWRT 尚未解锁，未写入。", "QWRT is still locked. Nothing written.")) { }
 
-    internal enum Phase { Check, Prepare, Upload, UploadAndWrite, Repartition, Confirm, AwaitWrite }
+    internal enum Phase { Check, Prepare, Upload, UploadAndWrite, Repartition, Confirm, Reconcile, AwaitWrite }
     internal sealed class Refused() : UiException(new UiText("设备拒绝了本次操作，未写入。",
         "The device rejected the request. Nothing was written.")) { }
     internal sealed class WriteFailed(bool boot = false) : UiException(boot
@@ -143,14 +143,25 @@ internal static partial class Recovery
                     "Device calibration data does not match this backup.").Invalid();
         }
 
-        async Task Post(string path, HttpContent body)
+        string writeId = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
+        bool acknowledged = false;
+        async Task Post(string path, HttpContent body, bool final = false)
         {
+            if (final) path += "&id=" + writeId;
             using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = body };
             request.Headers.ConnectionClose = true;
-            using var response = await client.SendAsync(request, token);
-            if (response.StatusCode != HttpStatusCode.OK || await response.Content.ReadAsStringAsync(token) != "OK")
-                throw new UiText("设备未确认本次请求。",
+            try
+            {
+                using var response = await client.SendAsync(request, token);
+                bool ok = response.StatusCode == HttpStatusCode.OK && await response.Content.ReadAsStringAsync(token) == "OK";
+                if (final) acknowledged = ok;
+                else if (!ok) throw new UiText("设备未确认本次请求。",
                     "The device did not acknowledge the request.").Invalid();
+            }
+            catch (Exception ex) when (final && !token.IsCancellationRequested && TransientRead(ex))
+            {
+                // Only the terminal request may fall through to read-only verification.
+            }
         }
 
         bool bootInstalled = false;
@@ -176,9 +187,9 @@ internal static partial class Recovery
                 RequireUniqueFields(status.RootElement);
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
                 if (status.RootElement.GetProperty("update_sha256").GetString() != "" ||
-                    status.RootElement.GetProperty("update_id").GetString() != "")
-                    throw new UiText("检测到网页更新状态，停止助手操作。",
-                        "Web update detected. Assistant stopped.").Invalid();
+                    status.RootElement.GetProperty("update_id").GetString() != (reboot == 1 ? writeId : ""))
+                    throw new UiText("设备状态不属于本次操作。",
+                        "Device status does not match this operation.").Invalid();
                 int phase = Field("phase");
                 int done = Field("done");
                 int erased = Field("erase_done"), written = Field("write_done");
@@ -250,7 +261,7 @@ internal static partial class Recovery
         upload.Headers.ContentType = new("application/octet-stream");
         // A full install stages the upload in RAM. System-only can erase on receipt.
         report(keep ? Phase.UploadAndWrite : Phase.Upload);
-        await Post("/upload/firmware" + suffix, upload);
+        await Post("/upload/firmware" + suffix, upload, final: keep);
         if (!keep)
         {
             await Expect(5);
@@ -261,9 +272,10 @@ internal static partial class Recovery
             report(Phase.Confirm);
             await Identify(true);
             await Expect(3);
-            await Post("/action/commit" + suffix, new StringContent(digest, Encoding.ASCII));
+            await Post("/action/commit" + suffix, new StringContent(digest, Encoding.ASCII), final: true);
         }
-        report(Phase.AwaitWrite);
+        report(acknowledged ? Phase.AwaitWrite : Phase.Reconcile);
         await Expect(3, reboot: 1);
+        if (!acknowledged) report(Phase.AwaitWrite);
     }
 }

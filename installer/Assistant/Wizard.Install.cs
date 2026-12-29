@@ -129,7 +129,7 @@ public partial class Wizard
             Recovery.Phase.Confirm => new UiText("正在核对分区与写入权限", "Checking partitions and write access"),
             Recovery.Phase.Prepare => new UiText("设备准备接收固件", "Preparing the router for upload"),
             Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite => new UiText("正在上传固件", "Uploading firmware"),
-            Recovery.Phase.AwaitWrite => new UiText("正在确认写入结果", "Checking write result"),
+            Recovery.Phase.Reconcile or Recovery.Phase.AwaitWrite => new UiText("正在确认写入结果", "Checking write result"),
             _ => throw new InvalidOperationException()
         };
         Present(Press, text, new UiText("勿断电、拔线、重启或退出助手。", "Do not disconnect power or Ethernet, reboot or exit."));
