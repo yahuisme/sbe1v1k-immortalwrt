@@ -341,7 +341,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261229-r5</span>
+      <span id="tool-version">20261229-r6</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -1384,6 +1384,8 @@ function sendUpload(){
   });
   xhr.addEventListener("load",function(){
     if(pollOutcome!==0)return;
+    // Once erase has started, only device progress can settle the result.
+    if(writeSeen)return pollStatus(pollEpoch);
     if(missingAck(xhr)){
       unconfirmed(["上传未确认。","No valid upload receipt. "]);
       return;
@@ -1391,7 +1393,8 @@ function sendUpload(){
     sent=selectedFile.size;
     setProgress("upload",100,"complete");
     document.getElementById("progress-detail").textContent="";
-    if(!writeSeen){waitForResult();receiving();}
+    waitForResult();
+    receiving();
     pollStatus(pollEpoch);
   });
   xhr.addEventListener("error",function(){

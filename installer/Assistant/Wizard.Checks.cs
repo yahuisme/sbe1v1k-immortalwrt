@@ -152,9 +152,14 @@ public partial class Wizard
             throw new InvalidOperationException("Missing DHCP shortcut or stale confirmation");
         CheckViewport(Next, "automatic");
         Confirmed.IsChecked = true;
-        SetupUnverified(pending);
-        if (Confirmed.IsEnabled || Next.IsEnabled || Automatic || ConfirmLabel.Text.Contains("手动") || ManualAddress.Visibility != Visibility.Collapsed)
-            throw new InvalidOperationException("Unverified setup retained consent or assumed manual setup");
+        SetupUnverified(pending with { Label = "Auto" });
+        if (Confirmed.IsChecked == true || !Confirmed.IsEnabled || Next.IsEnabled || Automatic ||
+            ManualAddress.Visibility != Visibility.Visible || !NetworkHint.Text.Contains("核对") ||
+            !ConfirmLabel.Text.Contains("已核对 IP") || Notice.Visibility == Visibility.Visible)
+            throw new InvalidOperationException("Unverified setup must recheck without retrying or keeping consent");
+        CheckViewport(Next, "recheck", allowShortScroll: true);
+        Confirmed.IsChecked = true;
+        if (!Next.IsEnabled) throw new InvalidOperationException("Recheck still requires Refresh");
         ListAdapters([invalid, pending with { Label = "Auto" }]);
         if (Automatic || Next.IsEnabled || !Confirmed.IsEnabled || ConfirmLabel.Text != "已核对 IP 并直连 LAN1")
             throw new InvalidOperationException("Refresh changed IP source or retried setup");
@@ -413,7 +418,7 @@ public partial class Wizard
                 throw new InvalidOperationException("Misleading reinstall confirmation");
             Expanded.IsChecked = true;
             string expandedSummary = FlashSummary(backup!.Device, Selection, sample, "expanded");
-            if (!expandedSummary.Contains("更新 Web U-Boot") || expandedSummary.Contains("第 27 分区起") != (profile != "expanded") ||
+            if (!expandedSummary.Contains("更新 Web U-Boot") || expandedSummary.Contains("用户数据将丢失") != (profile != "expanded") ||
                 expandedSummary.Contains("MiB") || expandedSummary.Contains("挂载"))
                 throw new InvalidOperationException("Wrong expanded confirmation");
             if (Selection != Recovery.Plan.Expanded || Impact.Text.Contains("重建") != (profile != "expanded") ||
@@ -500,6 +505,10 @@ public partial class Wizard
             throw new InvalidOperationException("No compatible layout must leave only backup actions");
         StartSession(false);
         firmware = sample;
+        Verified(saved with { Device = new("factory", false, true, "compact") }, false);
+        if (!Impact.Text.Contains("用户数据将丢失") || Impact.Text.Contains("第 27 分区起") ||
+            !FlashSummary(backup!.Device, Selection, sample, "mainline").Contains("用户数据将丢失"))
+            throw new InvalidOperationException("Compact source must warn about data loss regardless of numbering");
         Verified(saved with { Device = new("large", false, true) }, false);
         if (Selection != Recovery.Plan.Mainline || KeepBoot.Visibility != Visibility.Collapsed || !Impact.Text.Contains("重建") ||
             !Impact.Text.Contains("第 25 分区") || !Cue.Text.Contains("旧版"))
@@ -585,7 +594,7 @@ public partial class Wizard
             !CheckedFile.Text.Contains(imageName) || !CheckedFile.Text.Contains("SHA-256") || !Impact.Text.Contains("40"))
             throw new InvalidOperationException("Missing verified installation options");
         Expanded.IsChecked = true;
-        if (!Impact.Text.Contains("27")) throw new InvalidOperationException("Missing destructive warning");
+        if (!Impact.Text.Contains("用户数据将丢失")) throw new InvalidOperationException("Missing destructive warning");
         CheckSteps(4);
         var selected = firmware;
         string folder = Output.Text;
@@ -593,10 +602,10 @@ public partial class Wizard
         SetLanguage(true);
         LayoutPage();
         string summary = FlashSummary(backup!.Device, Selection, selected!, "expanded");
-        if (!summary.Contains("partition 27 onward") || summary.Contains("unverified") || summary.Contains("MiB"))
+        if (!summary.Contains("user data will be lost") || summary.Contains("unverified") || summary.Contains("MiB"))
             throw new InvalidOperationException("Wrong English flash confirmation");
         if (!ReferenceEquals(firmware, selected) || Output.Text != folder || !CheckedFile.Text.Contains(imageName) ||
-            !LogBox.Text.Contains("Keep this entry") || !Impact.Text.Contains("partition 27 onward") ||
+            !LogBox.Text.Contains("Keep this entry") || !Impact.Text.Contains("user data will be lost") ||
             !Impact.Text.Contains("stock_hlos") || !Impact.Text.Contains("545 MiB") || !FirmwareHint.Text.Contains("p28 0:HLOS") ||
             Selection != Recovery.Plan.Expanded || !Impact.Text.Contains("manual") || !Write.IsEnabled || !Equals(Write.Content, "Full Install") ||
             Write.ActualWidth <= 0 || Write.ActualWidth > Viewport.ActualWidth || automatic.IsCompleted)

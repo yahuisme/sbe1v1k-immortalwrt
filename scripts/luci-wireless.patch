@@ -24,7 +24,7 @@
  		expect: { results: [] }
  	}),
  
-@@ -57,59 +66,64 @@
+@@ -57,59 +66,63 @@
  		const step = chan_analysis.col_width;
  		const height_diff = (height-(height-(res.signal*-4)));
  
@@ -134,11 +134,10 @@
 +		graph.text.setAttribute('x', offset_tbl[res.channel]-step);
 +		graph.text.setAttribute('y', height_diff - 2);
 +		graph.group.style.zIndex = res.signal*-1;
-+		graph.group.style.opacity = res.stale ? '0.5' : null;
  	},
  
  	create_channel_graph(chan_analysis, freq_tbl, band) {
-@@ -162,7 +176,8 @@
+@@ -162,7 +175,8 @@
  				/* Check if we are transitioning to another 5/6Ghz band range */
  				if ((next_channel - channel) == 4) {
  					for (let j=1; j < 4; j++) {
@@ -148,7 +147,7 @@
  						if (j == 2)
  							createGraphHLine(G,curr_offset+step, 0.1, 0);
  						else
-@@ -185,78 +199,64 @@
+@@ -185,78 +198,64 @@
  			}
  		}
  		createGraphHLine(G,curr_offset+step, 0.1, 1);
@@ -272,7 +271,7 @@
  
  			results.sort(function(a, b) {
  				if (a.channel !== b.channel)
-@@ -284,11 +284,12 @@
+@@ -284,11 +283,12 @@
  				let chan_width = 2;
  
  				/* Skip WiFi not supported by the current band */
@@ -286,7 +285,7 @@
  				res.channel_width = "20 MHz";
  				if (res.ht_operation != null) {
  					/* Detect 40 MHz operation by looking for the presence of
-@@ -326,8 +327,8 @@
+@@ -326,8 +326,8 @@
  							if (diff == 8) {
  								chan_width = 16;
  								res.channel_width = "160 MHz";
@@ -297,7 +296,7 @@
  								chan_width = 8;
  								res.channel_width = "80+80 MHz";
  								center_channels.push(res.vht_operation.center_freq_2);
-@@ -336,7 +337,9 @@
+@@ -336,7 +336,9 @@
  					} else if (res.vht_operation.channel_width == 8080) {
  						res.channel_width = "80+80 MHz";
  						chan_width = 8;
@@ -308,7 +307,7 @@
  					} else if (res.vht_operation.channel_width == 160) {
  						res.channel_width = "160 MHz";
  						chan_width = 16;
-@@ -344,6 +347,7 @@
+@@ -344,6 +346,7 @@
  				}
  
  				if (res.he_operation?.channel_width > 20) {
@@ -316,7 +315,7 @@
  					center_channels[0] = res.he_operation.center_freq_1;
  					chan_width = res.he_operation.channel_width / 10;
  					switch (res.he_operation.channel_width) {
-@@ -353,17 +357,28 @@
+@@ -353,17 +356,28 @@
  						case 80:
  							res.channel_width = "80 MHz";
  							break;
@@ -348,7 +347,7 @@
  				}
  
  				this.add_wifi_to_graph(chan_analysis, res, scanCache, center_channels, chan_width);
-@@ -379,17 +394,18 @@
+@@ -379,17 +393,18 @@
  					E('span', { 'style': s }, '%h'.format(res.mode)),
  					E('span', { 'style': s }, '%h'.format(res.bssid))
  				]);
@@ -374,7 +373,7 @@
  	},
  
  	radios: {},
-@@ -415,7 +431,7 @@
+@@ -415,7 +430,7 @@
  				for (let d of data) {
  					ret[d.getName()] = { dev : d };
  
@@ -383,7 +382,7 @@
  					.then(L.bind(function(radio, data) {
  						ret[radio.getName()].freq = data;
  					}, this, d)));
-@@ -445,9 +461,10 @@
+@@ -445,9 +460,10 @@
  				[6] : { title: '6GHz', channels: [] },
  			};
  
@@ -396,7 +395,7 @@
  					bands[freq.band].channels.push(freq.channel);
  			});
  
-@@ -472,10 +489,11 @@
+@@ -472,10 +488,11 @@
  					graph: csvg,
  					offset_tbl: {},
  					col_width: 0,
@@ -410,7 +409,7 @@
  					dev: wifiDevs[ifname].dev,
  					band: band,
  					graph: graph_data,
-@@ -484,18 +502,21 @@
+@@ -484,18 +501,21 @@
  					loadedOnce: false,
  				};
  

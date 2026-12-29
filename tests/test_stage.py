@@ -949,7 +949,10 @@ class PublishTests(unittest.TestCase):
         self.assertIn('Log(addressPending ? PowerOnCheck : IpVerified);', setup.split('finally { changingAddress')[1])
         self.assertIn('pending ? PowerOnCheck', wizard)
         self.assertIn('SetupUnverified(link);', setup)
-        self.assertIn('SetupUnverified(pending);', (src / 'Wizard.Checks.cs').read_text())
+        fallback = wizard.split('void SetupUnverified(')[1].split('async void ContinueSetup(')[0]
+        self.assertIn('CheckNetwork(link', fallback)
+        self.assertNotIn('AdapterLease.Open', fallback)
+        self.assertIn('SetupUnverified(', (src / 'Wizard.Checks.cs').read_text())
         self.assertIn('auto || error != null || !pending ? DirectConnection', wizard)
         self.assertLess(boot.index('link.Check();'), boot.index('prompt(file == Images.First'))
         prompt = wizard.split('void Prompt(')[1].split('void WaitingForPage(')[0]

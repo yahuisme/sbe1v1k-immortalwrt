@@ -63,6 +63,11 @@ public partial class Wizard
             $"No layout specified. Verify boot support and upgrades to {kernel}.");
     }
 
+    static UiText PartitionImpact(Recovery.Device source, string profile) => source.ChangesGeometry(profile)
+        ? new UiText("将重建分区表，原系统、配置和用户数据将丢失。请先备份。",
+            "Rebuilds the partition table. The current system, settings and user data will be lost. Back up first.")
+        : new UiText("保留分区表。", "Keeps the partition table.");
+
     void UpdateImpact()
     {
         if (backup is not { } saved || firmware is not { } package) return;
@@ -78,8 +83,8 @@ public partial class Wizard
         FirmwareHint.Visibility = warning.Zh.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         UiText impact = keep ? new UiText("保留 Web U-Boot、启动设置和分区表。", "Keeps Web U-Boot, boot settings and the partition table.") :
             (saved.Device.Factory is "gap" or "compact" ? new UiText("复制第 25 分区到空闲区，补建第 26 分区。", "Copies partition 25 to free space to recreate partition 26. ") : "") +
-            (!saved.Device.ChangesGeometry(profile) ? new UiText("保留分区表。", "Keeps the partition table. ") : new UiText("重建分区表，第 27 分区起的数据将丢失。", "Rebuilds the partition table. All data from partition 27 onward will be lost. ")) +
-            new UiText("更新 Web U-Boot（第 40 分区）和启动设置。", "Updates Web U-Boot (partition 40) and boot settings.");
+            PartitionImpact(saved.Device, profile) +
+            new UiText("更新 Web U-Boot（第 40 分区）和启动设置。", " Updates Web U-Boot (partition 40) and boot settings.");
         if (profile == "expanded")
         {
             impact += saved.Device.ChangesGeometry(profile)
@@ -132,9 +137,7 @@ public partial class Wizard
         else
         {
             effect = T("更新 Web U-Boot 和启动设置。", "Updates Web U-Boot and boot settings. ");
-            effect += source.ChangesGeometry(profile)
-                ? T("重建分区表，第 27 分区起的数据将丢失。", "Rebuilds the partition table. Data from partition 27 onward will be lost.")
-                : T("保留分区表。", "Keeps the partition table.");
+            effect += PartitionImpact(source, profile).Get(english);
             if (profile != "expanded" && (source.Profile == "expanded" || source.Large || source.Factory != ""))
                 effect += T("覆盖第 25 分区。", " Overwrites partition 25.");
         }

@@ -176,7 +176,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261229-r5" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261229-r6" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -319,7 +319,7 @@
         </StackPanel>
        </Grid>
        <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap"
-                  AutomationProperties.LiveSetting="Polite"><Run x:Name="CopyHint" Text="点击数字复制"/><Run x:Name="SetupHint"> · 手动设置，网关、DNS 留空。保存后刷新。</Run></TextBlock>
+                  AutomationProperties.LiveSetting="Polite"><Run x:Name="CopyHint" Text="点击数字复制"/><Run x:Name="SetupHint"> · 手动设置时，网关和 DNS 留空。改动后点「刷新」。</Run></TextBlock>
       </StackPanel>
      </Border>
      <CheckBox x:Name="Confirmed" Margin="2,16,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"

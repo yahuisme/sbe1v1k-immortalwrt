@@ -1121,6 +1121,23 @@ async function main() {
     assert.equal(refused.posts.length, upload ? 2 : 1);
   }
 
+  for (const reply of ['', 'unexpected']) {
+    const p = await page();
+    await p.select(image()); flashFirmware(p);
+    p.prepared(); p.posts[0].emit('load'); await flush();
+    Object.assign(p.status, {prepared: 0, phase: 1, in_progress: 1, done: 1, erase_done: 1,
+      erase_total: 3000, total: 3000 + p.status.write_total});
+    await p.timers[500](); await flush();
+    assert.equal(p.get('state').textContent, '擦除中');
+    p.posts[1].responseText = reply; p.posts[1].emit('load'); await flush();
+    assert.ok(p.timers[500], 'an invalid receipt must not interrupt observed erase progress');
+    p.finished(1); p.status.in_progress = 0;
+    if (reply) p.status.write_done--;
+    await p.timers[500](); await flush(); await p.advance(91000);
+    assert.equal(p.get('view-title').textContent, reply ? '写入结果未确认' : '固件写入完成');
+    assert.equal(p.posts.length, 2);
+  }
+
   const conflict = await page();
   await conflict.select(image());
   flashFirmware(conflict);

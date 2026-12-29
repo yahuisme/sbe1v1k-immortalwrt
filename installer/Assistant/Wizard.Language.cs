@@ -39,7 +39,7 @@ public partial class Wizard
         Register(IpLabel, "PC IPv4");
         Register(MaskLabel, "Subnet mask");
         Register(CopyHint, "Click to copy");
-        Register(SetupHint, " · Manual IP, no gateway or DNS. Save and refresh.");
+        Register(SetupHint, " · For manual setup, leave gateway and DNS blank. Refresh after changes.");
         Register(AutoLabel, "Set IP automatically");
         Register(ConfirmLabel, "Connected directly to LAN1");
         Register(Next, "Continue");

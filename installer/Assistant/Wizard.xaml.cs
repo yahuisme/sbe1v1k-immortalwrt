@@ -328,7 +328,8 @@ public partial class Wizard : Window
                 : new UiText("已手动设置 IP 并直连 LAN1", "Manual IP set · Direct LAN1 connection"));
         if (auto) ManualAddress.Visibility = Visibility.Collapsed;
         if (recheck && pending && error == null && !auto)
-            Caption(NetworkHint, new UiText("请核对下方 IP，退出后需手动恢复。", "Check the IP below. Restore DHCP manually after exit."));
+            Caption(NetworkHint, new UiText("核对电脑 IP 和掩码。一致即可继续，退出后手动恢复。",
+                "Check the PC's IP and mask. If they match, continue. Restore DHCP manually after exit."));
         if (Automatic && error == null)
             Caption(NetworkHint, new UiText("点「继续」授权临时设置 IP。", "Continue to authorize temporary IP setup."));
     }
@@ -356,13 +357,11 @@ public partial class Wizard : Window
 
     void SetupUnverified(Link link)
     {
-        // No session means no automatic restore. Don't retry on refresh or assume who set the IP.
+        // Recheck the same adapter without repeating the elevated command or claiming ownership.
         unverifiedSetup = manualChoice = link;
-        SetAuto(false, false);
-        NetworkResult(new UiText("自动设置未确认。请核对当前 IP 后刷新。", "Setup unverified. Check the current IP and refresh."));
-        ManualAddress.Visibility = Visibility.Collapsed;
-        Notify(new UiText("退出后请检查这张网卡，必要时手动恢复自动获取 IP。",
-            "After exit, check this adapter and restore DHCP manually if needed."));
+        Confirmed.IsChecked = false;
+        Notify("");
+        CheckNetwork(link, selectDefault: true);
     }
 
     async void ContinueSetup(object sender, RoutedEventArgs e)
@@ -376,11 +375,6 @@ public partial class Wizard : Window
             {
                 Notify(new UiText("正在设置 IP…", "Setting IP…"));
                 temporary = await AdapterLease.Open(link);
-                unverifiedSetup = null;
-                SetAuto(false, true);
-                Caption(RestoreTip, new UiText("确认重启后恢复自动获取 IP。", "The assistant will restore DHCP after reboot confirmation."));
-                Notify("");
-                if (!CheckNetwork(link)) return;
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
@@ -397,6 +391,11 @@ public partial class Wizard : Window
                 return;
             }
             finally { changingAddress = false; Connection.IsEnabled = true; }
+            unverifiedSetup = null;
+            SetAuto(false, true);
+            Caption(RestoreTip, new UiText("确认重启后恢复自动获取 IP。", "The assistant will restore DHCP after reboot confirmation."));
+            Notify("");
+            if (!CheckNetwork(link)) return;
         }
         Log(addressPending ? PowerOnCheck : IpVerified);
         ChooseDestination();

@@ -41,6 +41,8 @@ You need the original low-level bootloader, not the stock OS. The Assistant can'
 4. Run `SBE1V1K-Flash-Assistant.exe` and select the LAN1 adapter. If prompted, disconnect other networks. The Assistant checks again automatically. Click **Refresh** if the prompt remains.
 5. If **Set IP automatically** is checked, confirm the adapter uses DHCP with no alternate configuration. Confirm the direct connection, click **Continue** and approve the Windows prompt. Go to [Preparation](#scope). Only the selected adapter's IP is changed temporarily. DNS and firewall settings stay unchanged.
 
+If asked to check the PC's IP and mask after approval, compare them with the table below. If they match, leave them unchanged, select **IP checked · Direct LAN1 connection** and continue. In this case the Assistant cannot restore the IP automatically. Restore the original settings after exit.
+
 **Manual setup:** If automatic setup stays disabled, you use a static IP or you decline authorization, leave **Set IP automatically** unchecked. Note the original IP and DNS settings. Enter the values below. Click a number to copy it.
 
 | PC IPv4 | Subnet mask | Default gateway and DNS |
@@ -72,7 +74,7 @@ You need only the [Assistant ZIP](#files) and a Windows x64 PC. If Web U-Boot Re
 1. Extract the ZIP. Skip the `.bin`. For a cold start, [connect the device](#connect). If Web U-Boot Recovery Center is already running, disable other networks and start at [Run the Assistant](#network).
 2. Check **Backup Only**. In **Backup Preparation**, select the [backup scope and folder](#scope). Don't select firmware.
 3. With the router off, click **Boot & Back Up** and follow the [Reset prompts](#hold). If Web U-Boot Recovery Center is already running, click **Back Up Only (Already in Recovery)** instead.
-4. At **Backup Complete**, click **Open Backup Folder** to check the files. Click **Finish**. Automatic setup restores DHCP on exit. For manual setup, restore the original settings yourself. Stop here.
+4. At **Backup Complete**, click **Open Backup Folder** to check the files. Click **Finish**. Follow the prompt to restore the adapter settings automatically or manually. Stop here.
 
 </details>
 
@@ -104,7 +106,7 @@ One image supports Mainline (`mainline`, default) and Expanded (`expanded`).
 
 Use **Full Install** to migrate from stock or switch layouts in either direction. It also updates Web U-Boot Recovery Center and boot settings.
 
-If asked to [rebuild the partition table](#partitions), **all data from partition 27 onward will be lost**, even on Mainline. Back up user data separately first.
+If asked to [rebuild the partition table](#partitions), **the current system, settings and user data will be lost**, even on Mainline. Back up user data separately first.
 
 QWRT only: some images can erase CDT and prevent booting. [Check the risks before unlocking](#qwrt).
 
@@ -224,7 +226,8 @@ Expanded targets `0:HLOS` (P28), `rootfs` (P27) and `rootfs_data` (P29) by name.
 
 ### Partition changes
 
-- Full Install updates Web U-Boot Recovery Center on partition 40. If partition 26 is missing and must be added, the installer copies partition 25 to verified free space and verifies the copy by reading it back.
+- Full Install writes Web U-Boot to partition 40 in the target layout. To recreate partition 26, the installer first copies partition 25 to verified free space and checks the copy by reading it back.
+- On the `compact` stock layout, `rootfs` and `rsvd_2` are partitions 26 and 39, respectively. After rebuilding, they are partitions 27 and 40. Identify backups by the original partition names.
 - Switching to Expanded renames partition 25 to `stock_hlos`. Keeping its contents doesn't restore the stock OS. Switching to Mainline or QWRT overwrites it. Repartitioning isn't a secure erase.
 - Routine upgrades leave Expanded's `P42 · user_data` (about 4.70 GiB) alone. Check for important data before formatting and mounting it manually. Back it up separately before switching layouts.
 
