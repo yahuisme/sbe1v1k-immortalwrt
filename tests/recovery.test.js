@@ -808,6 +808,7 @@ async function checkLanguages() {
 
 async function checkQwrt() {
   const p = await page(lockedQwrt);
+  assert.ok(p.get('view-copy').hidden, 'show the unlock instruction instead of generic setup help');
   const flash = p.visible('upload-button');
   assert.match(p.visible('device-layout').textContent, /QWRT/);
   assert.equal(p.visible('target-value').textContent, '0:HLOS + rootfs');
@@ -1193,6 +1194,7 @@ async function main() {
   upload.upload.emit('progress', {lengthComputable: true, loaded: 2, total: 3});
   assert.equal(missed.get('state').textContent, '写入中', 'late progress must not replace device state');
   assert.equal(missed.get('upload-percent').textContent, '100%');
+  await missed.advance(20000);
   upload.emit('load');
   assert.equal(missed.get('state').textContent, '写入中');
   await flush();
@@ -1203,7 +1205,8 @@ async function main() {
   await missed.advance(10000);
   assert.match(missed.visible('status-message').textContent, /暂时/);
   missed.context.fetch = async () => { throw Error('offline'); };
-  for (let i = 0; i < 220 && missed.timers[500]; i++) {
+  // The late HTTP receipt above is not new device progress.
+  for (let i = 0; i < 120 && missed.timers[500]; i++) {
     missed.timers[500]();
     await missed.advance(500);
   }

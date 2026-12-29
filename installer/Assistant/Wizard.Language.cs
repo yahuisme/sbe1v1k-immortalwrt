@@ -40,6 +40,7 @@ public partial class Wizard
         Register(MaskLabel, "Subnet mask");
         Register(CopyHint, "Click to copy");
         Register(SetupHint, " · Manual IP, no gateway or DNS. Save and refresh.");
+        Register(AutoLabel, "Set IP automatically and restore on normal exit");
         Register(ConfirmLabel, "Manual IP set · Direct LAN1 connection");
         Register(Next, "Continue");
         Register(Back, "〈 Back");
@@ -67,7 +68,7 @@ public partial class Wizard
         Register(RebootHint, "Click Finish only after you see an automatic reboot. The assistant cannot detect it.");
         Register(LoginTitle, "First login");
         Register(RestoreTip, "After exit, manually set IP and DNS to automatic.");
-        Register(LoginTip, "See the firmware release notes for login details and address.");
+        Register(LoginTip, "See firmware release notes for address and login.");
         Register(PasswordTip, "Check model and version. Set admin and Wi-Fi passwords.");
         Register(FinishInstall, "Finish");
         SetLanguage(UseEnglish);

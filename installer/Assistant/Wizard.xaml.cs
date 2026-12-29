@@ -16,6 +16,9 @@ public partial class Wizard : Window
     Link? current;
     Recovery.Backup? backup;
     bool closeAfterStop;
+    AdapterLease? temporary;
+    bool changingAddress, addressPending;
+    readonly Func<Link, bool> canConfigure;
     bool retryBackup;
     bool resetPrompted;
     bool installing, attempted, writeRequestConfirmed, writeFailed, completed;
@@ -27,8 +30,9 @@ public partial class Wizard : Window
 
     public Wizard() : this(null) { }
 
-    internal Wizard(Func<Link, bool, (UiText? Error, bool Pending)>? check)
+    internal Wizard(Func<Link, bool, (UiText? Error, bool Pending)>? check, Func<Link, bool>? eligible = null)
     {
+        canConfigure = eligible ?? AdapterLease.CanConfigure;
         inspectNetwork = check ?? Inspect;
         InitializeComponent();
         InitializeLanguage();
@@ -125,7 +129,7 @@ public partial class Wizard : Window
         string version = System.Text.RegularExpressions.Regex.IsMatch(ToolVersion.Text, @"\A[0-9]{8}-r[1-9][0-9]*\z")
             ? ToolVersion.Text : "unknown";
         string network = Adapters.SelectedItem == null ? "none" : !Confirmed.IsEnabled ? "blocked" :
-            ManualAddress.Visibility == Visibility.Visible ? "pending" : "checked";
+            addressPending ? "pending" : "checked";
         return $"SBE1V1K {version} | stage={stage} | result={outcome} | preflight={network} | source={layout} | block={block} | reboot=unobserved";
     }
 
@@ -220,7 +224,17 @@ public partial class Wizard : Window
     {
         Confirmed.IsChecked = false;
         Notify("");
-        if (Adapters.SelectedItem is Link link) CheckNetwork(link);
+        AutoIp.Visibility = Visibility.Collapsed;
+        AutoIp.IsChecked = false;
+        if (Adapters.SelectedItem is Link link)
+        {
+            if (CheckNetwork(link) && temporary == null && !retryBackup &&
+                addressPending && canConfigure(link))
+            {
+                AutoIp.Visibility = Visibility.Visible;
+                AutoIp.IsChecked = true;
+            }
+        }
         else
         {
             ManualAddress.Visibility = NetworkHint.Visibility = Visibility.Collapsed;
@@ -237,28 +251,78 @@ public partial class Wizard : Window
     bool CheckNetwork(Link link)
     {
         var (error, pending) = inspectNetwork(link, !retryBackup);
+        if (temporary != null && !temporary.Adapter.SameAdapter(link))
+            error = new UiText("请选回本次自动设置的网卡。", "Select the adapter configured for this session.");
         NetworkResult(error, pending);
         return error == null;
     }
 
     void NetworkResult(UiText? error, bool pending = false)
     {
+        addressPending = pending;
         if (error != null) Confirmed.IsChecked = false;
         Confirmed.IsEnabled = error == null;
         ManualAddress.Visibility = error == null && !pending ? Visibility.Collapsed : Visibility.Visible;
         Caption(NetworkHint, error != null ? error :
-            pending ? new UiText("已检测到有线网卡，通电后检查 IP。", "Ethernet detected. IP check starts at power-on.") : new UiText("网卡配置正常", "Adapter settings verified"));
+            pending ? new UiText("已检测到有线网卡，通电后检查 IP。", "Ethernet detected. IP check at power-on.") : new UiText("网卡配置正常", "Adapter settings verified"));
         NetworkHint.Foreground = error != null ? Brushes.Firebrick : pending ? Brushes.DarkSlateGray : Brushes.DarkGreen;
         NetworkHint.Visibility = Visibility.Visible;
+        bool auto = Automatic || temporary != null;
+        Caption(ConfirmLabel, auto ? new UiText("已确认所选网卡直连 LAN1", "Selected adapter connects directly to LAN1")
+            : new UiText("已手动设置 IP 并直连 LAN1", "Manual IP set · Direct LAN1 connection"));
+        if (auto && error == null)
+        {
+            ManualAddress.Visibility = Visibility.Collapsed;
+            if (temporary == null)
+                Caption(NetworkHint, new UiText("点「继续」授权临时设置 IP。", "Continue to authorize a temporary IP."));
+            else if (pending)
+                Caption(NetworkHint, new UiText("已临时设置 IP，通电后检查。", "Temporary IP set. Check at power-on."));
+        }
+    }
+
+    bool Automatic => AutoIp.Visibility == Visibility.Visible && AutoIp.IsChecked == true;
+
+    void IpChoice(object sender, RoutedEventArgs e)
+    {
+        Confirmed.IsChecked = false;
+        if (AutoIp.Visibility == Visibility.Visible && Adapters.SelectedItem is Link link) CheckNetwork(link);
     }
 
     bool Connected => Adapters.SelectedItem is Link && Confirmed.IsEnabled && Confirmed.IsChecked == true;
 
     void UpdateNext(object sender, RoutedEventArgs e) => Next.IsEnabled = Connected;
 
-    void ContinueSetup(object sender, RoutedEventArgs e)
+    async void ContinueSetup(object sender, RoutedEventArgs e)
     {
-        if (active != null || !Connected || Adapters.SelectedItem is not Link link || !CheckNetwork(link)) return;
+        if (changingAddress || active != null || !Connected || Adapters.SelectedItem is not Link link || !CheckNetwork(link)) return;
+        if (Automatic && temporary == null)
+        {
+            changingAddress = true;
+            Connection.IsEnabled = false;
+            try
+            {
+                Notify(new UiText("正在设置 IP…", "Setting IP…"));
+                temporary = await AdapterLease.Open(link);
+                AutoIp.Visibility = Visibility.Collapsed;
+                Caption(RestoreTip, new UiText("确认重启后，助手将恢复自动获取 IP。", "The assistant will restore DHCP after reboot confirmation."));
+                Notify("");
+                if (!CheckNetwork(link)) return;
+            }
+            catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+            {
+                AutoIp.IsChecked = false;
+                Notify(new UiText("已取消授权。可手动设置或重试。", "Authorization canceled. Set IP manually or retry."));
+                return;
+            }
+            catch (Exception)
+            {
+                AutoIp.IsChecked = false;
+                NetworkResult(new UiText("未确认 IP 设置。请检查网卡，手动设置后刷新。", "IP setup not verified. Check settings, set IP manually and refresh."));
+                Notify(new UiText("若不继续，请核对该网卡是否已恢复自动获取 IP。", "If stopping, verify that this adapter is back on DHCP."));
+                return;
+            }
+            finally { changingAddress = false; Connection.IsEnabled = true; }
+        }
         ChooseDestination();
     }
 
@@ -402,6 +466,7 @@ public partial class Wizard : Window
     void PageReady(bool resume) => Dispatcher.Invoke(() =>
     {
         Caption(ProgressLabel, "");
+        addressPending = false;
         operation = Operation.Backup;
         Present(resume ? BackupIcon : Release, resume ? new UiText("正在备份", "Backing up") : new UiText("松开 Reset", "Release Reset"), new UiText("保持供电和连接。", "Keep power and Ethernet connected."));
         if (!resume)
@@ -506,6 +571,7 @@ public partial class Wizard : Window
                 _ => saved.Device.Paired ? new UiText("缺少已校验的固件。", "No verified firmware. ") : new UiText("恢复环境与助手不匹配。", "Recovery environment does not match the assistant. ")
             }) + new UiText("仅可备份，请勿刷写。", "Backup only. Do not flash.")
             : incompatible ? new UiText("固件与可用布局不符。请保留备份并更换固件。", "No compatible layout. Keep your backup and choose different firmware.")
+            : backupOnly && temporary != null ? new UiText("未刷入固件。点「完成」恢复自动获取 IP。", "No firmware written. Click Finish to restore DHCP.")
             : backupOnly ? new UiText("未刷入固件。退出后手动恢复网卡设置。", "No firmware written. Restore adapter settings after exit.")
             : layout + " · " + (saved.Device.Ready ? new UiText("已识别 Web U-Boot", "Web U-Boot detected") : new UiText("需安装 Web U-Boot", "Web U-Boot required"));
         if (blocked) Log(layout + new UiText("：", ": ") + hint);
@@ -663,7 +729,7 @@ public partial class Wizard : Window
             retry = !cts.IsCancellationRequested && atPage;
             message = cts.IsCancellationRequested
                 ? atPage ? new UiText("备份已停止。保持供电和连接。", "Backup stopped. Keep power and Ethernet connected.") : new UiText("已停止。", "Stopped.")
-                : atPage ? new UiText("恢复页或备份超时。保持供电，检查 LAN1 和备份磁盘。", "Recovery or backup timed out. Keep power connected. Check LAN1 and the backup drive.")
+                : atPage ? new UiText("恢复或备份超时。保持供电，检查 LAN1 和备份盘。", "Recovery or backup timed out. Keep power connected. Check LAN1 and the backup drive.")
                 : new UiText("超时，请检查 LAN1、设备和防火墙入站规则。", "Timed out. Check LAN1, the device and inbound firewall rules.");
         }
         catch (Exception ex)
@@ -694,7 +760,7 @@ public partial class Wizard : Window
             message = StopMessage(message);
             if (closeAfterStop)
             {
-                if (message.Zh.Length != 0) MessageBox.Show(this, message.Get(english) + T("\n确认未写入再恢复原网络设置。状态不明请保持连接，勿改网。", "\nRestore network settings only if nothing was written. If unsure, stay connected and leave settings unchanged."), T("结束助手", "Exit Assistant"));
+                if (message.Zh.Length != 0) MessageBox.Show(this, message.Get(english) + (temporary != null ? "" : T("\n确认未写入再恢复原网络设置。状态不明请保持连接，勿改网。", "\nRestore network settings only if nothing was written. If unsure, stay connected and leave settings unchanged.")), T("结束助手", "Exit Assistant"));
                 Close();
             }
             else ReturnToSetup(link, message, retry, atPage);
@@ -730,11 +796,31 @@ public partial class Wizard : Window
         if (done != null) Close();
         else RequestStop();
     }
-    void OnClosing(object? sender, CancelEventArgs e)
+    async void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (installing) { e.Cancel = true; return; }
-        if (active == null) return;
+        if (installing || changingAddress) { e.Cancel = true; return; }
+        if (active != null)
+        {
+            e.Cancel = true;
+            if (!closeAfterStop) closeAfterStop = RequestStop();
+            return;
+        }
+        if (temporary is not { } lease) return;
         e.Cancel = true;
-        closeAfterStop = RequestStop();
+        changingAddress = true;
+        IsEnabled = false;
+        bool restore = AdapterLease.RestoreAllowed(attempted, writeRequestConfirmed, completed, writeFailed);
+        await Task.Yield(); // Leave the first Closing event before closing again.
+        if (restore) Notify(new UiText("正在恢复自动获取 IP…", "Restoring DHCP…"));
+        try { await lease.Finish(restore); }
+        catch (Exception)
+        {
+            if (restore) MessageBox.Show(this, lease.Adapter.Label + T("\n未确认恢复。请检查该网卡的 IPv4，必要时手动改回自动获取。",
+                "\nRestore not verified. Check IPv4 settings and restore DHCP manually if needed."),
+                T("检查网卡", "Check Adapter"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        temporary = null;
+        changingAddress = false;
+        Close();
     }
 }

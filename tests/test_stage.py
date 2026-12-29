@@ -286,7 +286,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('LoginDetails', nodes)
         details = nodes['LoginDetails']
         self.assertEqual(details.get('IsExpanded'), 'False')
-        self.assertIn('管理地址和账号以固件发布说明为准', ''.join(details.itertext()))
+        self.assertIn('管理地址和账号见固件发布说明', ''.join(details.itertext()))
         self.assertNotIn(nodes['FinishInstall'], details.iter())
         visible = ''.join(''.join(child.itertext()) for child in page if child is not details)
         for cue in ('自动重启', '断电', '拔线', '点「完成」'):
@@ -790,11 +790,11 @@ class PublishTests(unittest.TestCase):
         page = Path('uboot/files/lib/lwip/httpd/htdocs/index.html').read_text()
         self.assertIn('const RESULT_TIMEOUT_MS=90000;', page)
         self.assertIn('resultTimer=setTimeout(function(){unconfirmed("")},RESULT_TIMEOUT_MS);', page)
-        self.assertIn('未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。', page)
+        self.assertIn('原厂布局未识别。请停止操作，勿切换布局或刷写。', page)
         self.assertIn('.file-name.selected{color:var(--ink);font-weight:640;white-space:normal;overflow-wrap:break-word;word-break:normal;', page)
         self.assertIn('@media(max-width:620px)', page)
         mobile = page.split('@media(max-width:620px)')[1].split('@media')[0]
-        self.assertIn('.workspace{padding:16px}', mobile)
+        self.assertIn('.workspace{padding:12px 16px}', mobile)
         self.assertIn('.upload-view,.backup-view{animation:none}', mobile)
         self.assertIn('.file-picker{grid-template-columns:minmax(0,1fr) auto}', mobile)
         self.assertIn('.file-size{grid-row:1;grid-column:2;', mobile)
@@ -830,6 +830,8 @@ class PublishTests(unittest.TestCase):
         wizard = (src / 'Wizard.xaml.cs').read_text()
         refresh = wizard.split('void Refresh(')[1].split('void AdapterChanged(')[0]
         self.assertIn('SameAdapter', refresh)
+        summary = wizard.split('string Summary()')[1].split('async void CopySummary')[0]
+        self.assertNotIn('ManualAddress.Visibility', summary, 'automatic setup hides even a pending address')
         self.assertIn('NetworkInterface.GetAllNetworkInterfaces()', refresh)
         self.assertIn('Confirmed.IsChecked = false;', refresh)
         address = (src / 'Link.cs').read_text().split('internal static bool CheckAddress(')[1]
@@ -855,15 +857,30 @@ class PublishTests(unittest.TestCase):
         self.assertIn('if (file == Images.Second) return;', boot.split('await Transfer(')[1])
         self.assertIn('Tftp.ReadRequest(packet) != nextFile', Path('installer/Assistant/Dhcp.cs').read_text())
 
-    def test_manual_adapter_only(self):
+    def test_temporary_ipv4(self):
         src = Path('installer/Assistant')
         _, nodes = self.wizard_nodes()
-        self.assertFalse('Configure' in nodes, 'automatic adapter button remains')
-        self.assertEqual([b.get('Click') for b in nodes['Connection'].iter() if b.tag.endswith('}Button')],
-                         ['Refresh', 'CopyNetworkValue', 'CopyNetworkValue', 'ContinueSetup'])
-        source = ''.join(p.read_text() for p in src.glob('*.cs'))
-        for retired in ('AdapterLease', '--adapter-lease', 'netsh', 'runas', 'FinishAddress', 'NamedPipe'):
-            self.assertNotIn(retired, source)
+        self.assertIn('AutoIp', nodes)
+        self.assertEqual(nodes['AutoIp'].get('Visibility'), 'Collapsed')
+        self.assertEqual(nodes['Next'].get('Click'), 'ContinueSetup')
+        lease = (src / 'AdapterLease.cs').read_text()
+        wizard = (src / 'Wizard.xaml.cs').read_text()
+        self.assertIn('await AdapterLease.Open(link)', wizard)
+        self.assertIn('await lease.Finish(', wizard)
+        self.assertIn('AdapterLease.Run(args)', (src / 'Program.cs').read_text())
+        self.assertIn('await LeaseChecks.Run(Check)', Path('installer/SelfTest/Program.cs').read_text())
+        self.assertIn('store=active', lease)
+        # A disconnected adapter may hide changes made by another app.
+        # Only setup may defer verification; restore and rollback need the exact address.
+        writer = lease.split('static async Task SetAddress(')[1]
+        self.assertIn('if (dhcp ? state != State.Temporary : state != State.Dhcp)', writer.split('Process.Start(')[0])
+        self.assertNotIn('State.Offline', writer.split('catch when (!dhcp)')[1])
+        self.assertIn('if (Inspect(link, false) == State.Temporary)', writer.split('catch when (!dhcp)')[1])
+        self.assertIn('PipeOptions.CurrentUserOnly', lease)
+        self.assertNotRegex(lease.lower(), r'store=persistent|dnsservers|advfirewall|powershell|cmd\.exe')
+        for f in src.glob('*.cs'):
+            if f.name != 'AdapterLease.cs':
+                self.assertNotRegex(f.read_text(), r'netsh\.exe|"runas"')
         self.assertNotIn('requireAdministrator', (src / 'Assistant.csproj').read_text())
         self.assertIn('if (args.Length != 0) return 1;', (src / 'Program.cs').read_text())
         self.assertIn('new Dhcp()', (src / 'Tftp.cs').read_text())
@@ -881,7 +898,7 @@ class PublishTests(unittest.TestCase):
     def test_manual_ip_guidance(self):
         _, nodes = self.wizard_nodes()
         guide = Path(GUIDE).read_text()
-        self.assertNotIn('临时配置', guide)
+        self.assertIn('自动设置 IP', guide)
         self.assertIn('手动设置', ''.join(nodes['ManualAddress'].itertext()))
         self.assertIn('LAN1', ''.join(nodes['Confirmed'].itertext()))
         # The address card already shows both values. Don't repeat them in the error.

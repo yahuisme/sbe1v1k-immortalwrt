@@ -39,13 +39,15 @@ You need the original low-level bootloader, not the stock OS. The Assistant can'
 <a id="network"></a>
 
 4. Run `SBE1V1K-Flash-Assistant.exe` and select the LAN1 adapter.
-5. Note the original IP and DNS settings. Enter these values manually. Click each number in the Assistant to copy it.
+5. If **Set IP automatically** is checked, confirm the adapter uses DHCP with no alternate configuration. Confirm the direct connection, click **Continue** and approve the Windows prompt. Go to [Preparation](#scope). Only the selected adapter's IP is changed temporarily. DNS and firewall settings stay unchanged.
+
+**Manual setup:** For a static IP, no automatic option or no administrator approval, uncheck automatic setup if shown. Note the original IP and DNS settings. Enter the values below. Click a number to copy it.
 
 | PC IPv4 | Subnet mask | Default gateway and DNS |
 | --- | --- | --- |
 | `172.16.252.252` | `255.255.0.0` | Leave blank |
 
-Click **Refresh**. Once the Assistant detects Ethernet or confirms the settings, check the cable and IP, tick the box and click **Continue**. The Assistant checks the IP at power-on.
+After manual setup, click **Refresh**. Once the Assistant detects Ethernet or confirms the settings, check the cable and IP, tick the box and click **Continue**. The Assistant checks the IP at power-on.
 
 <a id="scope"></a>
 
@@ -70,7 +72,7 @@ You need only the [Assistant ZIP](#files) and a Windows x64 PC. If Web U-Boot Re
 1. Extract the ZIP. Skip the `.bin`. For a cold start, [connect the device](#connect). If Web U-Boot Recovery Center is already running, disable other networks and start at [Run the Assistant](#network).
 2. Check **Backup Only**. In **Backup Preparation**, select the [backup scope and folder](#scope). Don't select firmware.
 3. With the router off, click **Boot & Back Up** and follow the [Reset prompts](#hold). If Web U-Boot Recovery Center is already running, click **Back Up Only (Already in Recovery)** instead.
-4. At **Backup Complete**, click **Open Backup Folder** to check the files. Click **Finish** and restore the adapter settings manually. Stop here.
+4. At **Backup Complete**, click **Open Backup Folder** to check the files. Click **Finish**. Automatic setup restores DHCP on exit. For manual setup, restore the original settings yourself. Stop here.
 
 </details>
 
@@ -116,7 +118,7 @@ At **Firmware written**, keep power and Ethernet connected. The Assistant can't 
 
 #### First login (this firmware)
 
-1. Set Ethernet to obtain IP and DNS automatically.
+1. Automatic setup restores DHCP on confirmed exit. If restoration fails or the Assistant closes unexpectedly, check the adapter only after verifying no write started or the router rebooted successfully. Restore DHCP manually if needed. For manual setup, set Ethernet to obtain IP and DNS automatically before signing in.
 2. Once the PC has a new address, open [192.168.8.1](http://192.168.8.1/). Log in as `root` with a blank password. Check the model and version, set an administrator password and change the Wi-Fi password.
 3. Reboot the router to confirm it starts without the Assistant. Reconnect to the internet and restore the PC's original settings.
 
@@ -184,7 +186,7 @@ Keeps the partition table, boot settings, system and configuration. **Power loss
 
 <a id="write-error"></a>
 
-**Write errors or unknown status:** Keep power and Ethernet connected. Leave the window and error message open. Don't exit, change network settings, refresh, reboot or resubmit. Rebooting cannot undo a layout change.
+**Write errors or unknown status:** The Assistant will not restore DHCP automatically. Keep power and Ethernet connected. Leave the window and error message open. Don't exit, change network settings, refresh, reboot or resubmit. Rebooting cannot undo a layout change.
 
 - **Device reports a write failure:** Check **Activity Log** to see whether the partition table, bootloader or firmware write failed. The device won't reboot automatically. Keep the backup. Click **Copy Diagnostic Summary** and send the summary to the maintainer. Do not share partition backups.
 - **Write result unconfirmed:** Exit and [check the version](#login) only if the Assistant confirms the final write request, tells you to wait for an automatic reboot and you see it happen. Exiting doesn't mean success. If the final write request is unconfirmed, keep the window open and leave the adapter settings unchanged.

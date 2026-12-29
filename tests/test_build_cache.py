@@ -74,7 +74,11 @@ class BuildCache(unittest.TestCase):
         docker_exec() {
             if [ "$4" = ccache ]; then
                 read -r < sync
+                if [ "$FAIL" != check ]; then read -r < packing; fi
                 [ "$FAIL" != ccache ] || return 17
+            elif [ "$4" = dl ]; then
+                echo packing > packing
+                [ "$FAIL" != dl ] || return 18
             fi
             touch "$4"
         }
@@ -86,17 +90,18 @@ class BuildCache(unittest.TestCase):
         }
         python3() { touch admitted; }
         """
-        for fail in ('', 'check', 'ccache'):
+        for fail in ('check', '', 'ccache', 'dl'):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 os.mkfifo(root / 'sync')
+                os.mkfifo(root / 'packing')
                 output = root / 'output'
                 result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=root,
                                         env=dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output)),
                                         capture_output=True, text=True, timeout=5)
-                self.assertEqual(result.returncode, 17 if fail == 'ccache' else 0, result.stderr)
-                self.assertEqual((root / 'admitted').exists(), fail != 'ccache')
-                if fail != 'ccache':
+                self.assertEqual(result.returncode, {'ccache': 17, 'dl': 18}.get(fail, 0), result.stderr)
+                self.assertEqual((root / 'admitted').exists(), not result.returncode)
+                if not result.returncode:
                     self.assertEqual((root / 'dl').exists(), not fail)
                     self.assertEqual(output.read_text(), f'dl_save={str(not fail).lower()}\n')
 

@@ -23,20 +23,22 @@ runs:
           esac || return
           echo "::warning::${kind} cache archive unavailable; skipping its save."
         }
-        # Independent trees: overlap the download scan with compiler compression.
+        # Overlap the download scan and repack with the independent compiler cache.
         pack_cache ccache /compiler ccarchive unused &
         cc_pid=$!
         if ! change=$(sudo python3 scripts/dlcache.py check dlcache "$RUNNER_TEMP/dlcache-before.json" --restored "${MATCHED_DL_KEY:-}"); then
           echo '::warning::Download cache comparison failed; skipping its save.'
           change=save=false
         fi
-        wait "$cc_pid"
+        status=0
+        if [ "$change" = save=true ]; then
+          pack_cache dl /dlcache dlarchive unused || status=$?
+        fi
+        wait "$cc_pid" || status=$?
+        [ "$status" = 0 ] || exit "$status"
         echo "dl_$change" >> "$GITHUB_OUTPUT"
         if [ '${{ env.TC_HIT }}' != true ] && [ '${{ env.TC_POISONED }}' != true ]; then
           pack_cache toolchain "$DK_OPENWRT" tcarchive '${{ env.TC_KEY }}'
-        fi
-        if [ "$change" = save=true ]; then
-          pack_cache dl /dlcache dlarchive unused
         fi
         sudo chown -R "$(id -u):$(id -g)" tcarchive ccarchive dlarchive
         # Retire confirmed rolling compiler generations before admitting toolchain.

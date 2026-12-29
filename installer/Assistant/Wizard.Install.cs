@@ -240,7 +240,9 @@ public partial class Wizard
         return MessageBox.Show(this,
             (completed ? T("请确认看到设备已自动重启。", "Confirm that you saw the router reboot automatically.") :
                 T("写入结果未确认，退出不代表成功。\n最终写入请求确认后，是否亲眼看到设备自动重启？", "Write unconfirmed. Exiting does not mean success.\nDid you see the router reboot automatically after it accepted the final write request?")) +
-            T("\n退出后，手动将有线网卡设为自动获取 IP 和 DNS。", "\nAfter exit, set Ethernet IP and DNS to automatic."),
+            (!completed ? T("\n写入状态不明，助手不会更改网卡设置。", "\nWrite status unknown. Network settings will not be changed.") :
+                temporary != null ? T("\n确认后将恢复自动获取 IP。", "\nDHCP will be restored after confirmation.") :
+                T("\n退出后，手动将有线网卡设为自动获取 IP 和 DNS。", "\nAfter exit, set Ethernet IP and DNS to automatic.")),
             T("确认自动重启", "Confirm Automatic Reboot"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 }

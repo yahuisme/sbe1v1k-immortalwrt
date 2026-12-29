@@ -284,12 +284,10 @@ button{touch-action:manipulation}
   .state{min-width:0;max-width:40%;text-align:center;overflow-wrap:anywhere}
   .surface-head>div{min-width:0;overflow-wrap:anywhere}
   .surface-head h1{font-size:23px}
-  .facts{grid-template-columns:1fr}
-  .fact{display:flex;justify-content:space-between;gap:12px;padding:6px 16px;border-top:1px solid var(--line)}
-  .fact-label{flex:none;margin:0}
-  .fact-value{text-align:right;min-width:0;overflow-wrap:anywhere}
-  .fact:first-child{border-top:0}
-  .workspace{padding:16px}
+  .facts{grid-template-columns:1fr 1fr}
+  .fact{padding:8px 12px}
+  .fact:last-child{text-align:right}
+  .workspace{padding:12px 16px}
   .main{padding-inline:0}
   .topbar,.surface-head,.facts,.progress-section,.status-message{margin-inline:16px}
   #upload-view{padding-bottom:0}
@@ -298,16 +296,25 @@ button{touch-action:manipulation}
   .file-size:empty{display:none}
   .file-size{grid-row:1;grid-column:2;padding:0 8px}
   .file-name{grid-column:1/-1;padding:8px 8px 0}
-  .file-name.selected{padding-block:8px 0}
+  .file-name.selected{font-size:13px;line-height:1.35;font-weight:600;padding-block:8px 0}
   .file-label,.topbar-label,.method{display:none}
   .warning{margin-top:8px;padding-top:8px}
   .actions{align-items:stretch;flex-direction:column;gap:8px;margin-top:8px}
   .primary-button{width:100%}
   .progress-section{padding:16px 0}
 }
+@media(max-width:620px) and (max-height:720px){
+  .app{grid-template-rows:auto auto 1fr auto}
+  .sidebar{display:contents}
+  .brand{margin:12px 16px 0}
+  #recovery-nav{margin:0 16px}
+  .footer{grid-row:4;margin:8px 16px 12px}
+  .warning p{line-height:1.4}
+}
 @media(max-width:390px){
   .brand-name{font-size:16px}
   .brand-model{white-space:nowrap}
+  :lang(en) .brand-model{display:none}
   .surface-head h1{font-size:20px}
   .primary-button{padding-inline:12px}
   .nav-button{padding:0 3px;text-wrap:balance}
@@ -334,7 +341,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261228-r6</span>
+      <span id="tool-version">20261229-r2</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -487,7 +494,7 @@ var selectedFileFormat="",firmwareInfo=null;
 var fileInspection=0;
 var firmwareMax=0;
 var firmwareLocked=true,backupOnly=false;
-var lockReason=["正在核对设备布局和写入锁。","Checking layout and write lock."];
+var lockReason=["核对布局和写入锁…","Checking layout and write lock…"];
 var MiB=1024*1024;
 var busy=false;
 var pollTimer=null;
@@ -513,7 +520,7 @@ var profiles={
     copy:["保留分区布局、系统和配置。","Keeps the layout, system and settings."],
     target:["待核对","Pending"],methodLabel:["方式","Method"],method:["原位更新","In-place update"],limitLabel:["文件上限","File limit"],limit:"4 MiB",
     help:["选择发布页的 SBE1V1K-Web-U-Boot.itb。","Choose SBE1V1K-Web-U-Boot.itb from the project release."],
-    warning:["请先备份。断电可能导致无法启动。","Back up first. Power loss may prevent booting."],
+    warning:["先备份。断电可能导致无法启动。","Back up first. Power loss may prevent booting."],
     action:["更新 Web U-Boot","Update Web U-Boot"]
   },
   backup:{
@@ -790,7 +797,7 @@ function configureActiveLayout(data){
   lockReason=!data?["无法读取设备信息，请停止操作。","Cannot read device info. Stop here."]:
     block?combine(reason,["仅可备份，请勿刷写。"," Backup only. Do not flash."]):
     data.layout==="factory"&&["tail","gap","compact"].includes(data.factory_source)?["原厂布局禁止网页写入，请用刷机助手完整安装。","Web writes are blocked on the factory layout. Use the Flash Assistant for a full install."]:
-    !valid?(data.layout==="factory"||data.layout==="unknown"?["未识别到受支持的原厂分区布局，请停止操作；不要切换布局或刷写。","No supported factory layout detected. Stop. Do not change layouts or flash."]:["设备布局不受支持，请停止操作。","Unsupported layout. Stop here."]):
+    !valid?(data.layout==="factory"||data.layout==="unknown"?["原厂布局未识别。请停止操作，勿切换布局或刷写。","No supported factory layout detected. Stop. Do not change layouts or flash."]:["设备布局不受支持，请停止操作。","Unsupported layout. Stop here."]):
     !sessionLocked&&(data.firmware_locked!==0||qwrt&&data.qwrt_unlocked!==1)?["设备写入锁未解除，请停止操作。","Writes are locked. Stop here."]:
     (!partitionsLoaded||partitionMismatch)?["无法核实设备分区表，请停止操作。","Cannot verify the partition table. Stop here."]:"";
   var layout=lockReason?"":data.layout;
@@ -1009,7 +1016,7 @@ function validateFile(){
   uploadButton.disabled=busy||!canUpload();
   if(confirmUpdate.open&&uploadButton.disabled)confirmUpdate.close();
   if(busy||activeView==="backup")return;
-  viewCopy.hidden=!updateMode&&!uploadButton.disabled;
+  viewCopy.hidden=!!locked||(!updateMode&&!uploadButton.disabled);
   if(backupActive)setState(["备份中","Backing up"],"working",["下载完成后再继续。","Wait for the download to finish."]);
   else if(locked)setState(["已锁定","Locked"],"idle");
   else if(error)setState(["未通过","Invalid"],"error");
@@ -1127,7 +1134,7 @@ function invalidatePartitions(){
   show(failed,["无法读取分区表","Cannot read partition table"]);
   partitionSelect.appendChild(failed);
   partitionSelect.disabled=backupButton.disabled=true;
-  show(backupHelp,["未读到分区，正在重试。请检查网线。","Cannot read the partition table. Check the cable. Retrying automatically."]);
+  show(backupHelp,["未读到分区，重试中。请检查网线。","Cannot read the partition table. Check the cable. Retrying automatically."]);
   updateBackupSelection();
 }
 
@@ -1313,15 +1320,15 @@ async function pollStatus(epoch){
       pollOutcome=-2;
       freezeProgress();
       show("view-title",["校验未通过，未写入","Verification Failed — Nothing Written"]);
-      show(viewCopy,["请核对设备和文件后刷新。","Check the device and file before refreshing."]);
-      setState(["已停止","Stopped"],"error",["设备已拒绝更新，未擦除。","Device rejected the update. Nothing erased."]);
+      show(viewCopy,["核对设备和文件后刷新。","Check the device and file before refreshing."]);
+      setState(["已停止","Stopped"],"error",["未擦除分区。","No partitions erased."]);
       return;
     }
     var idle=data.in_progress===0&&data.error===0;
     if(data.phase===-2){
       unconfirmed(["设备状态不一致。","Inconsistent device status. "]);
     }else if(data.error){
-      show("view-title",["设备报告写入失败","Device Reported a Write Failure"]);
+      show("view-title",["写入失败","Write Failed"]);
       failOperation(["失败","Failed"],["设备报告写入失败。","Device reported a write failure."]);
     }else if(data.in_progress){
       // A stale upload or earlier write sample must not rewind eMMC progress.
@@ -1342,11 +1349,11 @@ async function pollStatus(epoch){
       setProgress("write",100,"complete");
       finishWrite();
     }else if(data.ok){
-      setState(["等待设备","Waiting"],"working",["等待设备确认，勿断电、刷新或重复提交。","Waiting for device confirmation. Do not power off, refresh or resubmit."]);
+      setState(["等待设备","Waiting"],"working",["待设备确认，勿断电、刷新或重复提交。","Awaiting confirmation. Do not power off, refresh or resubmit."]);
     }
   }catch(error){
     if(epoch===pollEpoch&&pollOutcome===0)
-      setState(["等待设备","Waiting"],"working",combine((uploadStarted?"":["固件未上传。","Firmware not uploaded. "]),["暂时无法读取进度，勿断电、刷新或重复提交。","Progress temporarily unavailable. Do not power off, refresh or resubmit."]));
+      setState(["等待设备","Waiting"],"working",combine((uploadStarted?"":["固件未上传。","Firmware not uploaded. "]),["暂时读不到进度，勿断电、刷新或重复提交。","Progress unavailable. Do not power off, refresh or resubmit."]));
   }finally{
     readingStatus=false;
   }
@@ -1378,14 +1385,13 @@ function sendUpload(){
   xhr.addEventListener("load",function(){
     if(pollOutcome!==0)return;
     if(missingAck(xhr)){
-      unconfirmed(["未收到有效的上传确认。","No valid upload receipt. "]);
+      unconfirmed(["上传未确认。","No valid upload receipt. "]);
       return;
     }
     sent=selectedFile.size;
     setProgress("upload",100,"complete");
     document.getElementById("progress-detail").textContent="";
-    waitForResult();
-    if(!writeSeen)receiving();
+    if(!writeSeen){waitForResult();receiving();}
     pollStatus(pollEpoch);
   });
   xhr.addEventListener("error",function(){

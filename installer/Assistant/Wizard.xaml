@@ -174,7 +174,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261228-r6" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261229-r2" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -293,6 +293,9 @@
      </Grid>
      <TextBlock x:Name="NetworkHint" Style="{StaticResource Note}" TextAlignment="Left" FontSize="14"
                 Margin="2,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+     <CheckBox x:Name="AutoIp" Visibility="Collapsed" Margin="2,10,0,0" Checked="IpChoice" Unchecked="IpChoice">
+      <TextBlock x:Name="AutoLabel" Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">自动设置 IP，正常退出时恢复</TextBlock>
+     </CheckBox>
      <Border x:Name="ManualAddress" Visibility="Collapsed" Background="{StaticResource Soft}" CornerRadius="16" Padding="16,12" Margin="0,8,0,0">
       <StackPanel>
        <Grid>
@@ -396,14 +399,14 @@
             StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M26,48 L42,64 71,33"/>
      </Grid>
      <TextBlock x:Name="CompleteTitle" Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive">刷机完成</TextBlock>
-     <TextBlock Style="{StaticResource Note}" FontSize="16"><Run x:Name="CompleteHint">固件写入完成，勿断电、拔线。</Run><LineBreak/><Run x:Name="RebootHint">看到自动重启后再点「完成」。助手无法检测重启。</Run></TextBlock>
+     <TextBlock Style="{StaticResource Note}" FontSize="16"><Run x:Name="CompleteHint">固件写入完成，勿断电、拔线。</Run><LineBreak/><Run x:Name="RebootHint">看到自动重启再点「完成」。助手无法检测重启。</Run></TextBlock>
      <Expander x:Name="LoginDetails" IsExpanded="False" Margin="0,16,0,0" HorizontalAlignment="Center">
       <Expander.Header>
        <TextBlock x:Name="LoginTitle" Foreground="{StaticResource Muted}">首次登录</TextBlock>
       </Expander.Header>
       <StackPanel Margin="0,8,0,0">
        <TextBlock x:Name="RestoreTip" TextWrapping="Wrap">退出后手动设为自动获取 IP 和 DNS。</TextBlock>
-       <TextBlock x:Name="LoginTip" TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号以固件发布说明为准。</TextBlock>
+       <TextBlock x:Name="LoginTip" TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号见固件发布说明。</TextBlock>
        <TextBlock x:Name="PasswordTip" TextWrapping="Wrap" Margin="0,4,0,0">核对型号与版本，设置管理和 Wi-Fi 密码。</TextBlock>
       </StackPanel>
      </Expander>

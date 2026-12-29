@@ -87,6 +87,17 @@ public partial class Wizard
             ManualAddress.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Unknown adapter accepted");
         var pending = valid with { Id = "other", Index = 3, Mac = "001122334457" };
+        ListAdapters([invalid, pending with { Label = "Auto" }]);
+        Adapters.SelectedIndex = 1;
+        LayoutPage();
+        if (!Automatic || ManualAddress.Visibility != Visibility.Collapsed || Next.IsEnabled ||
+            !Summary().Contains("preflight=pending") || !NetworkHint.Text.Contains("授权") || !ConfirmLabel.Text.Contains("LAN1") || ConfirmLabel.Text.Contains("手动"))
+            throw new InvalidOperationException("Missing DHCP shortcut or stale confirmation");
+        Confirmed.IsChecked = true;
+        AutoIp.IsChecked = false;
+        if (Next.IsEnabled || ManualAddress.Visibility != Visibility.Visible || !ConfirmLabel.Text.Contains("手动"))
+            throw new InvalidOperationException("Switch to manual IP kept automatic consent");
+        Adapters.SelectedIndex = 0;
         ListAdapters([invalid, pending]);
         if (Adapters.SelectedIndex != 0 || Next.IsEnabled || Confirmed.IsEnabled)
             throw new InvalidOperationException("Disconnected adapter replaced the selection");

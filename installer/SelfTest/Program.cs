@@ -17,6 +17,7 @@ void Reject(Action work, string name)
 }
 
 LinkChecks.Run(Check);
+await LeaseChecks.Run(Check);
 try
 {
     await Tftp.BootAsync(new Link("cancelled", 0, "", ""), [], [],
