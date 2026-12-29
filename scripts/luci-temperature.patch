@@ -1,6 +1,6 @@
 --- a/modules/luci-base/root/usr/share/rpcd/ucode/luci
 +++ b/modules/luci-base/root/usr/share/rpcd/ucode/luci
-@@ -736,20 +736,25 @@
+@@ -736,20 +736,29 @@
  
  	getTempInfo: {
  		call: function() {
@@ -21,7 +21,7 @@
 +			function hottest(pattern, label, sensor, input) {
 +				let peak = null;
 +				for (let path in glob('/sys/class/' + pattern)) {
-+					if (!match(trim(readfile(path + label) ?? ''), sensor))
++					if (label && !match(trim(readfile(path + label) ?? ''), sensor))
 +						continue;
 +
 +					let raw = trim(readfile(path + input) ?? '');
@@ -31,23 +31,89 @@
 +					if (value >= -40000 && value <= 150000 && (peak == null || value > peak))
 +						peak = value;
 +				}
-+				return peak == null ? '—' : sprintf('%.1f°C', peak / 1000.0);
++				return peak;
 +			}
 +
 +			const cpu = hottest('thermal/thermal_zone*', '/type', /^cpu[0-3]-thermal$/, '/temp');
 +			const wifi = hottest('hwmon/hwmon*', '/name', /^ath12k_hwmon$/, '/temp1_input');
-+			return { tempinfo: `CPU: ${cpu}, WiFi: ${wifi}` };
++			const wan = hottest('net/wan/phydev/hwmon/hwmon*', null, null, '/temp1_input');
++			function format(value) {
++				return value == null ? '—' : sprintf('%.1f°C', value / 1000.0);
++			}
++			return { cpu, wifi, wan, tempinfo: `CPU: ${format(cpu)}, WiFi: ${format(wifi)}` };
  		}
  	},
  
 --- a/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
 +++ b/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
-@@ -9,7 +9,7 @@
+@@ -9,7 +9,8 @@
  				"/www/luci-static/resources/view/status/include": [ "list" ]
  			},
  			"ubus": {
 -				"luci": [ "getVersion", "getUnixtime", "getOdhcp6cStats", "getBuiltinEthernetPorts" ],
 +				"luci": [ "getVersion", "getUnixtime", "getTempInfo", "getOdhcp6cStats", "getBuiltinEthernetPorts" ],
++				"luci.sbe1v1kfan": [ "status" ],
  				"file": [ "list", "read" ],
  				"system": [ "board", "info" ]
  			}
+--- a/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
++++ b/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
+@@ -40,11 +40,6 @@
+ 	method: 'getCPUUsage'
+ });
+ 
+-var callTempInfo = rpc.declare({
+-	object: 'luci',
+-	method: 'getTempInfo'
+-});
+-
+ return baseclass.extend({
+ 	title: _('System'),
+ 
+@@ -55,7 +50,6 @@
+ 			L.resolveDefault(callCPUBench(), {}),
+ 			L.resolveDefault(callCPUInfo(), {}),
+ 			L.resolveDefault(callCPUUsage(), {}),
+-			L.resolveDefault(callTempInfo(), {}),
+ 			L.resolveDefault(callLuciVersion(), { revision: _('unknown version'), branch: 'LuCI' }),
+ 			L.resolveDefault(callGetUnixtime(), 0),
+ 			uci.load('system')
+@@ -68,9 +62,8 @@
+ 		    cpubench    = data[2],
+ 		    cpuinfo     = data[3],
+ 		    cpuusage    = data[4],
+-		    tempinfo    = data[5],
+-		    luciversion = data[6],
+-		    unixtime    = data[7];
++		    luciversion = data[5],
++		    unixtime    = data[6];
+ 
+ 		luciversion = luciversion.branch + ' ' + luciversion.revision;
+ 
+@@ -107,11 +100,6 @@
+ 			_('CPU usage (%)'),    cpuusage.cpuusage
+ 		];
+ 
+-		if (tempinfo.tempinfo) {
+-			fields.splice(6, 0, _('Temperature'));
+-			fields.splice(7, 0, tempinfo.tempinfo);
+-		}
+-
+ 		var table = E('table', { 'class': 'table' });
+ 
+ 		for (var i = 0; i < fields.length; i += 2) {
+--- a/modules/luci-base/po/zh_Hans/base.po
++++ b/modules/luci-base/po/zh_Hans/base.po
+@@ -16600,3 +16600,12 @@
+ 
+ msgid "Temperature"
+ msgstr "温度"
++
++msgid "Temperature & Fan"
++msgstr "温度与风扇"
++
++msgid "Fan speed"
++msgstr "风扇转速"
++
++msgid "PWM output"
++msgstr "PWM 输出"

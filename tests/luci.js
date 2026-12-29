@@ -130,14 +130,55 @@ powerTests().catch(e => { console.error(e); process.exitCode = 1; });
 async function temperatureTests() {
     const system = source('mod-status' + views + 'status/include/10_system.js');
     const acl = JSON.parse(source('mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json'));
-    assert.ok(acl['luci-mod-status-index'].read.ubus.luci.includes('getTempInfo'));
-    const tempinfo = 'CPU: 51.5°C, WiFi: 46.0°C';
-    const rpc = { declare: ({method}) => async () => method === 'getTempInfo' ? {tempinfo} : method === 'getUnixtime' ? 0 : {} };
-    const view = Function('baseclass','rpc','L','E','_','uci',system)(baseclass,rpc,L,E,s => s,{load: async () => {}});
-    const rows = view.render(await view.load()).rows;
-    assert.deepEqual(Array.from(rows, r => r.cells[0].textContent).slice(2,5), ['Architecture','Temperature','Target Platform']);
-    assert.equal(rows[3].cells[1].textContent, tempinfo);
-    console.log('OK: overview temperature row and read access');
+    const access = acl['luci-mod-status-index'].read.ubus;
+    const calls = [];
+    let temps = {cpu: 51150, wan: 56500, wifi: 46000}, fan = {temp: 65001, rpm: 1230, pwm: 128};
+    const rpc = { declare: ({object, method}) => async () => {
+        calls.push(`${object}.${method}`);
+        if (method === 'getVersion') return {branch:'LuCI', revision:'test'};
+        if (method === 'getUnixtime') return 0;
+        if (method === 'getTempInfo' || method === 'status') {
+            const data = method === 'status' ? fan : temps;
+            if (!data) throw Error('read denied');
+            return data;
+        }
+        return {};
+    } };
+    const build = js => Function('baseclass','rpc','L','E','_','uci',js)(baseclass,rpc,L,E,s => s,{load: async () => {}});
+    const view = build(system), rows = view.render(await view.load()).rows;
+    assert(!calls.includes('luci.getTempInfo'), 'the system panel must not sample temperatures');
+    assert.deepEqual(Array.from(rows, r => r.cells[0].textContent).slice(2,4), ['Architecture','Target Platform']);
+    assert.equal(rows[4].cells[1].textContent, 'LuCI test');
+    assert.ok(access.luci.includes('getTempInfo'));
+    assert.deepEqual(access['luci.sbe1v1kfan'], ['status']);
+    const widget = build(fs.readFileSync(`${__dirname}/../user/default/files/www/luci-static/resources/view/status/include/15_temperature.js`, 'utf8'));
+    assert.equal(widget.title, 'Temperature & Fan');
+    async function sample(values) {
+        calls.length = 0;
+        const panel = widget.render(await widget.load());
+        const grid = panel.querySelector('.sbe-sensors');
+        assert.deepEqual(Array.from(grid.children, c => c.firstElementChild.textContent),
+            ['CPU','SoC','10G WAN','WiFi','Fan speed','PWM output']);
+        assert.deepEqual(calls.sort(), ['luci.getTempInfo','luci.sbe1v1kfan.status']);
+        assert.deepEqual(Array.from(grid.children, c => c.lastElementChild.textContent), values);
+        return Array.from(grid.children, c => c.lastElementChild.getAttribute('style'));
+    }
+    const colors = await sample(['51.2 °C','65 °C','56.5 °C','46 °C','1230 RPM','50%']);
+    assert.match(colors[0], /#eab308/);
+    assert.match(colors[1], /#f97316/);
+    assert.match(colors[3], /--success/);
+    temps = null; fan = {temp: 75001, rpm: 0, pwm: 0};
+    assert.match((await sample(['--','75 °C','--','--','0 RPM','0%']))[1], /--danger/);
+    temps = {cpu: 0, wan: 0, wifi: -1200}; fan = null;
+    await sample(['0 °C','--','0 °C','-1.2 °C','--','--']);
+    temps = {cpu:false, wan:150001, wifi:150001}; fan = {temp:'', rpm:-1, pwm:256};
+    await sample(['--','--','--','--','--','--']);
+    temps = {cpu:50000, wifi:75000}; fan = {temp:65000, rpm:null, pwm:255};
+    const recovered = await sample(['50 °C','65 °C','--','75 °C','--','100%']);
+    assert.match(recovered[0], /#eab308/);
+    assert.match(recovered[1], /#eab308/);
+    assert.match(recovered[3], /#f97316/);
+    console.log('OK: independent temperature and fan readings, failures, boundaries and recovery');
 }
 async function storageTests() {
     const calls = [];
