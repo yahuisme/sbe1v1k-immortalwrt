@@ -246,6 +246,7 @@ public partial class Wizard
             (!completed ? T("\n写入状态不明，助手不会更改网卡设置。", "\nWrite status unknown. Network settings will not be changed.") :
                 temporary != null ? T("\n确认后恢复自动获取 IP 并退出。", "\nConfirm to restore DHCP and exit.") :
                 T("\n退出后，手动将有线网卡设为自动获取 IP 和 DNS。", "\nAfter exit, set Ethernet IP and DNS to automatic.")),
-            T("确认自动重启", "Confirm Automatic Reboot"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+            T("确认自动重启", "Confirm Automatic Reboot"), MessageBoxButton.YesNo,
+            completed ? MessageBoxImage.Question : MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 }

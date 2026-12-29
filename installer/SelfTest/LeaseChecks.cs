@@ -40,27 +40,22 @@ internal static class LeaseChecks
         {
             foreach (Link.IPv4[] snapshot in new Link.IPv4[][] { [], [cached], [stale] })
             {
-                check(AdapterLease.AfterChange(true, flag, snapshot, true, true) == AdapterLease.State.Offline,
-                    "successful offline setup defers stale addresses until power-on");
                 check(AdapterLease.AfterChange(true, flag, snapshot, true, false) == AdapterLease.State.Offline,
-                    "offline snapshot neither authorizes restore nor confirms DHCP");
-                check(AdapterLease.AfterChange(false, flag, snapshot, true, true) != AdapterLease.State.Offline,
-                    "online setup cannot defer verification");
+                    "a cached DHCP flag never authorizes restore");
+                check((AdapterLease.AfterChange(true, flag, snapshot, true, true) == AdapterLease.State.Dhcp) == flag,
+                    "after restore require DHCP but not a lease or link");
             }
         }
-        foreach (var old in new[] { cached, local })
-        {
-            check(AdapterLease.AfterChange(true, false, [old], false, true) == AdapterLease.State.Offline &&
-                AdapterLease.AfterChange(true, true, [old], false, false) == AdapterLease.State.Other &&
-                AdapterLease.AfterChange(false, false, [old], false, true) == AdapterLease.State.Other,
-                "stale APIPA after automatic addressing stops is pending only during offline setup");
-        }
+        check(AdapterLease.AfterChange(true, true, [], false, true) == AdapterLease.State.Dhcp &&
+            AdapterLease.AfterChange(true, true, [manual], false, true) != AdapterLease.State.Dhcp &&
+            AdapterLease.AfterChange(true, true, [cached], false, true) != AdapterLease.State.Dhcp,
+            "verify the temporary address is gone and reject unconfirmed APIPA");
         foreach (Link.IPv4[] invalid in new Link.IPv4[][] { [manual, cached], [manual with { PrefixLength = 24 }],
             [manual with { Address = local.Address }], [cached with { PrefixLength = 24 }],
             [manual with { Address = Link.Peer }], [stale with { Address = Link.Boot }] })
-            check(AdapterLease.AfterChange(true, false, invalid, false, true) == AdapterLease.State.Other,
-                "never defer conflicting setup");
-        check(AdapterLease.AfterChange(true, false, [manual], false, true) == AdapterLease.State.Temporary &&
+            check(AdapterLease.AfterChange(true, true, invalid, false, true) == AdapterLease.State.Other,
+                "conflicting address cannot confirm restoration");
+        check(AdapterLease.AfterChange(true, false, [manual], false, false) == AdapterLease.State.Temporary &&
             AdapterLease.AfterChange(false, true, [], false, false) == AdapterLease.State.Dhcp &&
             AdapterLease.AfterChange(false, true, [stale], false, false) == AdapterLease.State.Dhcp &&
             AdapterLease.AfterChange(false, false, [stale], false, false) != AdapterLease.State.Dhcp,

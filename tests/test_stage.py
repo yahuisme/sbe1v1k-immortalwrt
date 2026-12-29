@@ -885,6 +885,9 @@ class PublishTests(unittest.TestCase):
         self.assertIn('NetworkChange.NetworkAddressChanged -= OnNetworkChange', wizard)
         self.assertIn('manualChoice?.SameAdapter(link)', wizard)
         self.assertIn('await AdapterLease.Open(link)', wizard)
+        cancel = wizard.split('ex.NativeErrorCode == 1223)')[1].split('catch (Exception)')[0]
+        self.assertIn('if (CheckNetwork(link) && autoAvailable)', cancel)
+        self.assertNotIn('Notify(', cancel)
         self.assertIn('await lease.Finish(', wizard)
         closing = wizard.split('async void OnClosing(')[1]
         self.assertIn('AdapterLease.RestoreAllowed(', closing)
@@ -903,11 +906,10 @@ class PublishTests(unittest.TestCase):
             self.assertIn(origin, checks)
             self.assertIn(origin, eligibility)
         self.assertIn('store=active', lease)
-        # Only a successful setup command can defer stale disconnected data.
-        self.assertIn('AdapterLease.AfterChange(', checks)
-        self.assertIn('AfterChange(down, ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive, setupSucceeded)', lease)
-        self.assertEqual(lease.count('setupSucceeded: !dhcp'), 1)
-        self.assertIn('setupSucceeded: !dhcp', lease.split('if (process.ExitCode == 0)')[1].split('catch when (!dhcp)')[0])
+        # The helper acknowledges a successful command, not an offline IP snapshot.
+        success = lease.split('if (process.ExitCode == 0)')[1].split('catch when (!dhcp)')[0]
+        self.assertRegex(success, r'^\s*\{\s*(?://[^\n]*\s*)?if \(!dhcp\) return;')
+        self.assertLess(lease.index('await apply(false);'), lease.index('await channel.WriteAsync(new byte[] { Ready }'))
         self.assertNotIn('手动设置后刷新。', wizard.split('async void ContinueSetup(')[1].split('void ChooseDestination(')[0])
         # A disconnected adapter may hide changes made by another app.
         # Only setup may defer verification; restore and rollback need the exact address.
@@ -928,25 +930,25 @@ class PublishTests(unittest.TestCase):
     def test_restore_after_reboot(self):
         src = Path('installer/Assistant')
         lease = (src / 'AdapterLease.cs').read_text()
-        after = lease.split('static State AfterChange(')[1].split('internal static readonly UiText')[0]
-        self.assertIn('if (down && AutomaticSnapshot(addresses, allowLinkLocal: setupSucceeded || autoPrivate)) return State.Offline;', after)
-        self.assertLess(after.index('if (down && AutomaticSnapshot('), after.index('return SimpleDhcp('))
+        self.assertIn('AfterChange(down, ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive, restoreSucceeded)', lease)
         writer = lease.split('static async Task SetAddress(')[1]
-        self.assertIn('dhcp ? state == State.Dhcp : state is State.Temporary or State.Offline', writer)
+        self.assertEqual(lease.count('restoreSucceeded: true'), 1)
+        post = writer.split('if (process.ExitCode == 0)')[1].split('catch when (!dhcp)')[0]
+        self.assertIn('if (Inspect(link, false, restoreSucceeded: true) == State.Dhcp) return;', post)
+        self.assertLess(post.index('Inspect('), post.index('Task.Delay('))
         self.assertIn('if (temporary is not { } lease) return;', (src / 'Wizard.xaml.cs').read_text())
-        self.assertIn('AfterChange(true, true, [stale], false, false)', Path('installer/SelfTest/LeaseChecks.cs').read_text())
+        self.assertIn('AfterChange(true, true, [], false, true)', Path('installer/SelfTest/LeaseChecks.cs').read_text())
 
     def test_automatic_ip_at_power_on(self):
         src = Path('installer/Assistant')
-        lease = (src / 'AdapterLease.cs').read_text()
-        self.assertIn('AfterChange(true, false, [old], false, true)', Path('installer/SelfTest/LeaseChecks.cs').read_text())
-        self.assertIn('allowLinkLocal: setupSucceeded || autoPrivate', lease)
         boot = (src / 'Tftp.cs').read_text().split('Task BootAsync(')[1]
         self.assertIn('await link.WaitReady(token)', boot.split('session.Reply(')[1].split('dhcp.SendToAsync(')[0])
         self.assertIn('link.Check();', boot.split('session.Request(')[1].split('link.Udp(0)')[0])
         wizard = (src / 'Wizard.xaml.cs').read_text()
         setup = wizard.split('async void ContinueSetup(')[1].split('void ChooseDestination(')[0]
-        self.assertIn('Log(addressPending ? PowerOnCheck : IpVerified);', setup.split('finally { changingAddress')[1])
+        ready = setup.split('finally { changingAddress')[1]
+        self.assertNotIn('CheckNetwork(', ready)
+        self.assertIn('Log(addressPending ? PowerOnCheck : IpVerified);', ready)
         self.assertIn('pending ? PowerOnCheck', wizard)
         self.assertIn('SetupUnverified(link);', setup)
         fallback = wizard.split('void SetupUnverified(')[1].split('async void ContinueSetup(')[0]

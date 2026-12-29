@@ -170,7 +170,7 @@ internal sealed class AdapterLease
 
     internal enum State { Other, Dhcp, Temporary, Offline, Static, Multiple, UnknownOrigin }
 
-    static State Inspect(Link link, bool initial, NetworkInterface[]? snapshot = null, bool setupSucceeded = false)
+    static State Inspect(Link link, bool initial, NetworkInterface[]? snapshot = null, bool restoreSucceeded = false)
     {
         var all = snapshot ?? NetworkInterface.GetAllNetworkInterfaces();
         if (!Guid.TryParse(link.Id, out var id) || link.Index <= 0 || !Link.List(all).Any(link.SameAdapter))
@@ -197,19 +197,18 @@ internal sealed class AdapterLease
                 return link.HasDefaultRoute() ? State.Other : State.Dhcp;
             return addresses.Length > 1 ? State.Multiple : ip.IsDhcpEnabled ? State.UnknownOrigin : State.Other;
         }
-        var result = AfterChange(down, ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive, setupSucceeded);
-        if (!setupSucceeded && result == State.Dhcp) return State.Dhcp;
-        return link.HasDefaultRoute() ? State.Other : result;
+        var result = AfterChange(down, ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive, restoreSucceeded);
+        return result != State.Dhcp && link.HasDefaultRoute() ? State.Other : result;
     }
 
-    internal static State AfterChange(bool down, bool dhcp, Link.IPv4[] addresses, bool autoPrivate, bool setupSucceeded)
+    internal static State AfterChange(bool down, bool dhcp, Link.IPv4[] addresses, bool autoPrivate, bool restoreSucceeded)
     {
         if (Owned(addresses)) return State.Temporary;
-        // With no carrier, a cached DHCP flag is not evidence of restoration.
-        // APIPA may stop before its address disappears after static setup.
-        // Only successful setup accepts Offline; restore waits for evidence.
-        if (down && AutomaticSnapshot(addresses, allowLinkLocal: setupSucceeded || autoPrivate)) return State.Offline;
-        return SimpleDhcp(dhcp, addresses, autoPrivate) ? State.Dhcp : State.Other;
+        // A disconnected snapshot alone cannot authorize restoration. After a successful
+        // restore, verify DHCP and removal of the static address without waiting for a lease.
+        if (!AutomaticSnapshot(addresses, autoPrivate)) return State.Other;
+        if (down && !restoreSucceeded) return State.Offline;
+        return dhcp ? State.Dhcp : State.Other;
     }
 
     internal static readonly UiText Unverified = new("未确认 DHCP，请刷新或手动设置。",
@@ -271,11 +270,12 @@ internal sealed class AdapterLease
             }
             if (process.ExitCode == 0)
             {
+                // The live address is checked before the first transfer, not while LAN1 is down.
+                if (!dhcp) return;
                 for (int i = 0; i < 12; i++)
                 {
-                    await Task.Delay(250);
-                    state = Inspect(link, false, setupSucceeded: !dhcp);
-                    if (dhcp ? state == State.Dhcp : state is State.Temporary or State.Offline) return;
+                    if (Inspect(link, false, restoreSucceeded: true) == State.Dhcp) return;
+                    if (i < 11) await Task.Delay(250);
                 }
             }
             throw new IOException("Unverified IPv4 change");
