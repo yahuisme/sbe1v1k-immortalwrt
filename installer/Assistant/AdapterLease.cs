@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -49,7 +48,7 @@ internal sealed class AdapterLease
 
     public static async Task<AdapterLease> Open(Link link)
     {
-        if (AutoBlock(link) != null || !Guid.TryParse(link.Id, out var id) || Environment.ProcessPath is not string exe)
+        if (!Guid.TryParse(link.Id, out var id) || Environment.ProcessPath is not string exe)
             throw new IOException("请重新选择专用网卡。");
         string nonce = Guid.NewGuid().ToString("N");
         var server = Listen("SBE1V1K-" + nonce);
@@ -167,35 +166,28 @@ internal sealed class AdapterLease
     internal static bool RestoreAllowed(bool attempted, bool confirmed, bool completed, bool failed) =>
         !failed && (!attempted || confirmed && completed);
 
-    internal enum State { Other, Dhcp, Temporary, Offline, Static, Multiple, UnknownOrigin }
+    internal enum State { Other, Dhcp, Temporary, Offline }
 
-    static State Inspect(Link link, bool initial, NetworkInterface[]? snapshot = null, bool restoreSucceeded = false)
+    static int? StoredDhcp(Link link)
     {
-        var all = snapshot ?? NetworkInterface.GetAllNetworkInterfaces();
-        if (!Guid.TryParse(link.Id, out var id) || link.Index <= 0 || !Link.List(all).Any(link.SameAdapter))
-            return State.Other;
-        var nic = all.Single(n => n.Id == link.Id);
-        bool down = nic.OperationalStatus == OperationalStatus.Down;
-        if (initial && (!down || all.Any(n => n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
-            n.OperationalStatus == OperationalStatus.Up))) return State.Other;
-        if (!down && nic.OperationalStatus != OperationalStatus.Up) return State.Other;
+        if (link.Index <= 0 || !Guid.TryParse(link.Id, out var id)) return null;
         using var key = Registry.LocalMachine.OpenSubKey(
             $@"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{id:B}");
-        var persisted = key?.GetValue("EnableDHCP");
-        if (persisted is not (0 or 1)) return State.Other;
+        return key?.GetValue("EnableDHCP") as int?;
+    }
+
+    // Restoration may run after the LAN port comes back, with a new DHCP route.
+    static State InspectRestore(Link link, bool restoreSucceeded = false)
+    {
+        var all = NetworkInterface.GetAllNetworkInterfaces();
+        if (!Link.List(all).Any(link.SameAdapter) || StoredDhcp(link) != 1) return State.Other;
+        var nic = all.Single(n => n.Id == link.Id);
+        bool down = nic.OperationalStatus == OperationalStatus.Down;
+        if (!down && nic.OperationalStatus != OperationalStatus.Up) return State.Other;
         var props = nic.GetIPProperties();
         var ip = props.GetIPv4Properties();
-        var addresses = props.UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
-            .Select(a => new Link.IPv4(a.Address, a.PrefixLength, a.DuplicateAddressDetectionState,
-                a.PrefixOrigin, a.SuffixOrigin)).ToArray();
         if (ip.IsForwardingEnabled || ip.Index != link.Index) return State.Other;
-        if (persisted is 0) return initial && !ip.IsDhcpEnabled ? State.Static : State.Other;
-        if (initial)
-        {
-            if (SimpleDhcp(ip.IsDhcpEnabled, addresses))
-                return link.HasDefaultRoute() ? State.Other : State.Dhcp;
-            return addresses.Length > 1 ? State.Multiple : ip.IsDhcpEnabled ? State.UnknownOrigin : State.Other;
-        }
+        var addresses = Link.Addresses(props);
         var result = AfterChange(down, ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive, restoreSucceeded);
         return result != State.Dhcp && link.HasDefaultRoute() ? State.Other : result;
     }
@@ -213,20 +205,19 @@ internal sealed class AdapterLease
     internal static readonly UiText Unverified = new("未确认 DHCP，请刷新或手动设置。",
         "DHCP unverified. Refresh or set IP manually.");
 
-    internal static UiText? AutoBlock(Link link, NetworkInterface[]? snapshot = null)
+    internal static UiText? AutoBlock(Link link, bool dhcp, Link.IPv4[] addresses)
     {
-        try
-        {
-            return Inspect(link, true, snapshot) switch
-            {
-                State.Dhcp => null,
-                State.Static => new UiText("当前为固定 IP，请手动设置。", "Static IP. Set IP manually."),
-                State.Multiple => new UiText("有多个 IPv4 地址，请手动设置。", "Multiple IPv4 addresses. Set IP manually."),
-                State.UnknownOrigin => new UiText("无法确认地址来源，请刷新或手动设置。", "Address source unclear. Refresh or set IP manually."),
-                _ => Unverified
-            };
-        }
+        try { return SetupReason(StoredDhcp(link), dhcp, addresses); }
         catch { return Unverified; }
+    }
+
+    internal static UiText? SetupReason(int? stored, bool dhcp, Link.IPv4[] addresses)
+    {
+        if (stored == 0 && !dhcp) return new UiText("当前为固定 IP，请手动设置。", "Static IP. Set IP manually.");
+        if (stored != 1) return Unverified;
+        if (SimpleDhcp(dhcp, addresses)) return null;
+        if (addresses.Length > 1) return new UiText("有多个 IPv4 地址，请手动设置。", "Multiple IPv4 addresses. Set IP manually.");
+        return dhcp ? new UiText("无法确认地址来源，请刷新或手动设置。", "Address source unclear. Refresh or set IP manually.") : Unverified;
     }
 
     // Allow a rebooting LAN port to return. Only observe, never retry a write.
@@ -242,16 +233,20 @@ internal sealed class AdapterLease
 
     static async Task SetAddress(Link link, bool dhcp)
     {
-        var state = Inspect(link, !dhcp);
-        // At reboot Windows may briefly hide the IP. Wait for positive evidence,
-        // never clear an unseen address or a replacement configuration.
         if (dhcp)
         {
-            state = await WaitForRestore(state, () => Inspect(link, false), () => Task.Delay(250));
+            // Never clear an unseen or replacement configuration during reboot.
+            var state = await WaitForRestore(InspectRestore(link), () => InspectRestore(link), () => Task.Delay(250));
             if (state == State.Dhcp) return;
+            if (state != State.Temporary) throw new IOException("Adapter settings changed");
         }
-        if (dhcp ? state != State.Temporary : state != State.Dhcp)
-            throw new IOException("Adapter settings changed");
+        else
+        {
+            // Recheck after elevation, using the same rules as the wizard.
+            var (pending, enabled, addresses) = link.Check(allowDown: true);
+            if (!pending || AutoBlock(link, enabled, addresses) != null)
+                throw new IOException("Adapter settings changed");
+        }
         string mode = dhcp ? "source=dhcp" : $"source=static address={Link.Boot} mask=255.255.0.0 gateway=none";
         var command = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netsh.exe"),
             $"interface ipv4 set address name={link.Index} {mode} store=active")
@@ -273,7 +268,7 @@ internal sealed class AdapterLease
                 if (!dhcp) return;
                 for (int i = 0; i < 12; i++)
                 {
-                    if (Inspect(link, false, restoreSucceeded: true) == State.Dhcp) return;
+                    if (InspectRestore(link, restoreSucceeded: true) == State.Dhcp) return;
                     if (i < 11) await Task.Delay(250);
                 }
             }
@@ -282,7 +277,7 @@ internal sealed class AdapterLease
         catch when (!dhcp)
         {
             // Setup hasn't reported readiness, so no flash can have started.
-            if (Inspect(link, false) == State.Temporary) await SetAddress(link, true);
+            if (InspectRestore(link) == State.Temporary) await SetAddress(link, true);
             throw;
         }
     }

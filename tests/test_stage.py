@@ -822,7 +822,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn('OperationalStatus.Down', link)
         self.assertIn('DuplicateAddressDetectionState.Preferred', link)
         # Test the snapshot wiring too: a veto here bypasses every CheckAddress fixture.
-        snapshot = link.split('public bool Check(')[1].split('internal static bool CheckAddress(')[0]
+        snapshot = link.split('IPv4[] Addresses) Check(')[1].split('internal static bool CheckAddress(')[0]
         self.assertNotRegex(snapshot, r'if\s*\(ip\.IsDhcpEnabled\)')
         self.assertIn('x.PrefixOrigin', snapshot)
         self.assertIn('x.SuffixOrigin', snapshot)
@@ -869,6 +869,24 @@ class PublishTests(unittest.TestCase):
         self.assertIn('if (file == Images.Second) return;', boot.split('await Transfer(')[1])
         self.assertIn('Tftp.ReadRequest(packet) != nextFile', Path('installer/Assistant/Dhcp.cs').read_text())
 
+    def test_one_preflight_per_decision(self):
+        src = Path('installer/Assistant')
+        wizard = (src / 'Wizard.xaml.cs').read_text()
+        lease = (src / 'AdapterLease.cs').read_text()
+        opening = lease.split('Task<AdapterLease> Open(')[1].split('Process.Start(')[0]
+        self.assertNotRegex(opening, r'AutoBlock|Inspect\(|GetAllNetworkInterfaces')
+        setup = wizard.split('async void ContinueSetup(')[1].split('catch (Win32Exception')[0]
+        self.assertLess(setup.index('!CheckNetwork(link)'), setup.index('await AdapterLease.Open(link)'))
+        inspect = wizard.split(' Inspect(Link link, bool allowDown)')[1].split('void SetAuto(')[0]
+        self.assertEqual(inspect.count('link.Check('), 1)
+        self.assertIn('AdapterLease.AutoBlock(link, dhcp, addresses)', inspect)
+        block = lease.split('UiText? AutoBlock(')[1].split('WaitForRestore(')[0]
+        self.assertNotRegex(block, r'Inspect\(|GetAllNetworkInterfaces|HasDefaultRoute')
+        # Elevation can take time: never reuse the UI snapshot for the actual change.
+        worker = lease.split('static async Task SetAddress(')[1].split('Process.Start(')[0]
+        self.assertIn('link.Check(allowDown: true)', worker)
+        self.assertIn('!pending || AutoBlock(link, enabled, addresses) != null', worker)
+
     def test_temporary_ipv4(self):
         src = Path('installer/Assistant')
         _, nodes = self.wizard_nodes()
@@ -899,9 +917,9 @@ class PublishTests(unittest.TestCase):
         self.assertIn('AdapterLease.Run(args)', (src / 'Program.cs').read_text())
         self.assertIn('await LeaseChecks.Run(Check)', Path('installer/SelfTest/Program.cs').read_text())
         # With LAN1 down, Windows may retain the automatic address but clear its active flag.
-        initial = lease.split('if (initial)')[1].split('var result = AfterChange')[0]
+        initial = lease.split('UiText? AutoBlock(')[1].split('WaitForRestore(')[0]
         self.assertNotIn('IsAutomaticPrivateAddressingActive', initial)
-        self.assertIn('SimpleDhcp(ip.IsDhcpEnabled, addresses)', initial)
+        self.assertIn('SimpleDhcp(dhcp, addresses)', initial)
         self.assertIn('dhcp && AutomaticSnapshot(addresses, allowLinkLocal: true)', lease)
         eligibility = lease.split('bool SimpleDhcp(')[1].split('bool Owned(')[0]
         checks = Path('installer/SelfTest/LeaseChecks.cs').read_text()
@@ -917,9 +935,9 @@ class PublishTests(unittest.TestCase):
         # A disconnected adapter may hide changes made by another app.
         # Only setup may defer verification; restore and rollback need the exact address.
         writer = lease.split('static async Task SetAddress(')[1]
-        self.assertIn('if (dhcp ? state != State.Temporary : state != State.Dhcp)', writer.split('Process.Start(')[0])
+        self.assertIn('if (state != State.Temporary) throw', writer.split('Process.Start(')[0])
         self.assertNotIn('State.Offline', writer.split('catch when (!dhcp)')[1])
-        self.assertIn('if (Inspect(link, false) == State.Temporary)', writer.split('catch when (!dhcp)')[1])
+        self.assertIn('if (InspectRestore(link) == State.Temporary)', writer.split('catch when (!dhcp)')[1])
         self.assertIn('PipeOptions.CurrentUserOnly', lease)
         self.assertNotRegex(lease.lower(), r'store=persistent|dnsservers|advfirewall|powershell|cmd\.exe')
         for f in src.glob('*.cs'):
@@ -937,8 +955,8 @@ class PublishTests(unittest.TestCase):
         writer = lease.split('static async Task SetAddress(')[1]
         self.assertEqual(lease.count('restoreSucceeded: true'), 1)
         post = writer.split('if (process.ExitCode == 0)')[1].split('catch when (!dhcp)')[0]
-        self.assertIn('if (Inspect(link, false, restoreSucceeded: true) == State.Dhcp) return;', post)
-        self.assertLess(post.index('Inspect('), post.index('Task.Delay('))
+        self.assertIn('if (InspectRestore(link, restoreSucceeded: true) == State.Dhcp) return;', post)
+        self.assertLess(post.index('InspectRestore('), post.index('Task.Delay('))
         self.assertIn('if (temporary is not { } lease) return;', (src / 'Wizard.xaml.cs').read_text())
         self.assertIn('AfterChange(true, true, [], false, true)', Path('installer/SelfTest/LeaseChecks.cs').read_text())
 

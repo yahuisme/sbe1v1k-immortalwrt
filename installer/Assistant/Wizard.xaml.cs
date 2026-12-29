@@ -18,7 +18,6 @@ public partial class Wizard : Window
     bool closeAfterStop;
     AdapterLease? temporary;
     bool changingAddress, addressPending;
-    readonly Func<Link, UiText?> autoBlock;
     bool updatingIp, autoAvailable, waitingForIsolation;
     Link? manualChoice, unverifiedSetup;
     bool retryBackup;
@@ -27,14 +26,13 @@ public partial class Wizard : Window
     Images.Package? firmware;
     string imageName = "";
 
-    readonly Func<Link, bool, (UiText? Error, bool Pending)> inspectNetwork;
+    readonly Func<Link, bool, (UiText? Error, bool Pending, UiText? Block)> inspectNetwork;
     NetworkInterface[]? refreshing;
 
     public Wizard() : this(null) { }
 
-    internal Wizard(Func<Link, bool, (UiText? Error, bool Pending)>? check, Func<Link, UiText?>? block = null)
+    internal Wizard(Func<Link, bool, (UiText? Error, bool Pending, UiText? Block)>? check)
     {
-        autoBlock = block ?? (link => AdapterLease.AutoBlock(link, refreshing));
         inspectNetwork = check ?? Inspect;
         InitializeComponent();
         InitializeLanguage();
@@ -250,7 +248,7 @@ public partial class Wizard : Window
             return;
         }
         if (links.Length == 1) { Adapters.SelectedIndex = 0; return; }
-        var eligible = links.Where(link => inspectNetwork(link, !retryBackup) is (null, false)).Take(2).ToArray();
+        var eligible = links.Where(link => inspectNetwork(link, !retryBackup) is (null, false, _)).Take(2).ToArray();
         if (eligible.Length == 1) Adapters.SelectedItem = eligible[0];
     }
 
@@ -269,10 +267,15 @@ public partial class Wizard : Window
         }
     }
 
-    (UiText? Error, bool Pending) Inspect(Link link, bool allowDown)
+    (UiText? Error, bool Pending, UiText? Block) Inspect(Link link, bool allowDown)
     {
-        try { return (null, link.Check(allowDown, refreshing)); }
-        catch (Exception ex) { return (UiText.Error(ex), false); }
+        try
+        {
+            var (pending, dhcp, addresses) = link.Check(allowDown, refreshing);
+            var block = pending && temporary == null ? AdapterLease.AutoBlock(link, dhcp, addresses) : null;
+            return (null, pending, block);
+        }
+        catch (Exception ex) { return (UiText.Error(ex), false, null); }
     }
 
     void SetAuto(bool enabled, bool selected)
@@ -289,11 +292,11 @@ public partial class Wizard : Window
 
     bool CheckNetwork(Link link, bool selectDefault = false)
     {
-        var (error, pending) = inspectNetwork(link, !retryBackup);
+        var (error, pending, block) = inspectNetwork(link, !retryBackup);
         if (temporary != null && !temporary.Adapter.SameAdapter(link))
             error = new UiText("请选回本次自动设置的网卡。", "Select the adapter configured for this session.");
         bool candidate = error == null && temporary == null && !retryBackup && pending;
-        var reason = candidate ? autoBlock(link) : null;
+        var reason = candidate ? block : null;
         bool enabled = candidate && reason == null;
         bool previous = Automatic;
         bool useAuto = enabled && (selectDefault ? manualChoice?.SameAdapter(link) != true : previous);

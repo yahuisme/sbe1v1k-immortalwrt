@@ -8,13 +8,10 @@ public partial class Wizard
     static readonly Link.IPv4 CachedApipa = new(System.Net.IPAddress.Parse("169.254.31.42"), 16,
         DuplicateAddressDetectionState.Tentative, PrefixOrigin.WellKnown, SuffixOrigin.LinkLayerAddress);
 
-    internal static UiText? CheckAutoSetup(Link link) =>
-        link.Label == "Auto" && AdapterLease.SimpleDhcp(true, [CachedApipa]) ? null : AdapterLease.Unverified;
-
     // Simulate the Windows snapshot, not the result of address validation.
-    internal static (UiText? Error, bool Pending) CheckSnapshot(Link link, bool allowDown)
+    internal static (UiText? Error, bool Pending, UiText? Block) CheckSnapshot(Link link, bool allowDown)
     {
-        if (link.Label == "Other network") return (Link.OtherNetwork, false);
+        if (link.Label == "Other network") return (Link.OtherNetwork, false, null);
         var address = new Link.IPv4(Link.Boot, 16, DuplicateAddressDetectionState.Preferred,
             PrefixOrigin.Manual, SuffixOrigin.Manual);
         if (link.Label == "Auto") address = CachedApipa;
@@ -22,10 +19,12 @@ public partial class Wizard
             address = address with { Prefix = PrefixOrigin.Dhcp, Suffix = SuffixOrigin.OriginDhcp };
         try
         {
-            return (null, Link.CheckAddress(link.Index == 3 ? OperationalStatus.Down : OperationalStatus.Up,
-                allowDown, true, [address]));
+            bool pending = Link.CheckAddress(link.Index == 3 ? OperationalStatus.Down : OperationalStatus.Up,
+                allowDown, true, [address]);
+            int? stored = link.Label == "Auto" ? 1 : null;
+            return (null, pending, pending ? AdapterLease.SetupReason(stored, true, [address]) : null);
         }
-        catch (System.IO.IOException ex) { return (UiText.Error(ex), false); }
+        catch (System.IO.IOException ex) { return (UiText.Error(ex), false, null); }
     }
 
     // Exercise the published window without opening a socket or a folder picker.

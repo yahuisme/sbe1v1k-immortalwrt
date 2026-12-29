@@ -27,7 +27,7 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
         "Disconnect other networks, including Wi-Fi and VPNs.");
 
     // Physical cabling cannot be inferred. Require explicit confirmation in addition to isolation.
-    public bool Check(bool allowDown = false, NetworkInterface[]? snapshot = null)
+    public (bool Pending, bool Dhcp, IPv4[] Addresses) Check(bool allowDown = false, NetworkInterface[]? snapshot = null)
     {
         var all = snapshot ?? NetworkInterface.GetAllNetworkInterfaces();
         var nic = all.SingleOrDefault(n => n.Id == Id && Ethernet(n));
@@ -40,9 +40,7 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
             throw OtherNetwork.Io();
         var props = nic.GetIPProperties();
         var ip = props.GetIPv4Properties();
-        var addresses = props.UnicastAddresses.Where(x => x.Address.AddressFamily == AddressFamily.InterNetwork)
-            .Select(x => new IPv4(x.Address, x.PrefixLength, x.DuplicateAddressDetectionState,
-                x.PrefixOrigin, x.SuffixOrigin)).ToArray();
+        var addresses = Addresses(props);
         if (ip.Index != Index || nic.GetPhysicalAddress().ToString() != Mac) throw new UiText("网卡已变化。",
             "The adapter has changed.").Io();
         if (ip.IsForwardingEnabled) throw new UiText("请关闭网络共享和转发。",
@@ -50,8 +48,13 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
         if (HasDefaultRoute())
             throw new UiText($"「{nic.Name}」仍有 IPv4 默认路由，请检查默认网关。",
                 $"{nic.Name} still has a default IPv4 route. Check the default gateway.").Io();
-        return CheckAddress(nic.OperationalStatus, allowDown, ip.IsDhcpEnabled, addresses);
+        return (CheckAddress(nic.OperationalStatus, allowDown, ip.IsDhcpEnabled, addresses), ip.IsDhcpEnabled, addresses);
     }
+
+    internal static IPv4[] Addresses(IPInterfaceProperties props) =>
+        props.UnicastAddresses.Where(x => x.Address.AddressFamily == AddressFamily.InterNetwork)
+            .Select(x => new IPv4(x.Address, x.PrefixLength, x.DuplicateAddressDetectionState,
+                x.PrefixOrigin, x.SuffixOrigin)).ToArray();
 
     internal readonly record struct IPv4(IPAddress Address, int PrefixLength,
         DuplicateAddressDetectionState State, PrefixOrigin Prefix, SuffixOrigin Suffix);

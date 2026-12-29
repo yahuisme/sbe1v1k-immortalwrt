@@ -20,7 +20,7 @@ internal static class Program
                 {
                     try
                     {
-                        var window = new Wizard(Wizard.CheckSnapshot, Wizard.CheckAutoSetup);
+                        var window = new Wizard(Wizard.CheckSnapshot);
                         await window.CheckPresentation();
                         window.Close();
                         app.Shutdown(0);

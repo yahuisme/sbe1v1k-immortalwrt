@@ -15,6 +15,14 @@ internal static class LeaseChecks
             System.Net.NetworkInformation.PrefixOrigin.Manual, System.Net.NetworkInformation.SuffixOrigin.Manual);
         check(AdapterLease.SimpleDhcp(true, []) && !AdapterLease.SimpleDhcp(false, []) &&
             !AdapterLease.SimpleDhcp(true, [manual]), "never replace static IPv4");
+        check(AdapterLease.SetupReason(1, true, []) == null &&
+            AdapterLease.SetupReason(null, true, []) == AdapterLease.Unverified &&
+            AdapterLease.SetupReason(0, true, []) == AdapterLease.Unverified &&
+            AdapterLease.SetupReason(1, false, []) == AdapterLease.Unverified &&
+            AdapterLease.SetupReason(0, false, [manual])?.Zh.Contains("固定 IP") == true &&
+            AdapterLease.SetupReason(1, true, [manual])?.Zh.Contains("来源") == true &&
+            AdapterLease.SetupReason(1, true, [manual, manual])?.Zh.Contains("多个") == true,
+            "require matching stored and runtime DHCP, preserve manual and multiple addresses");
         var local = manual with { Address = System.Net.IPAddress.Parse("169.254.31.42"),
             Prefix = System.Net.NetworkInformation.PrefixOrigin.WellKnown,
             Suffix = System.Net.NetworkInformation.SuffixOrigin.Random };
