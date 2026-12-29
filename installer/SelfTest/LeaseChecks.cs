@@ -34,6 +34,37 @@ internal static class LeaseChecks
             !AdapterLease.SimpleDhcp(true, [cached with { PrefixLength = 24 }], true) &&
             !AdapterLease.SimpleDhcp(true, [cached with { Address = Link.Peer }], true),
             "recognize confirmed Windows Link APIPA only");
+        var stale = cached with { Prefix = PrefixOrigin.Dhcp, Suffix = SuffixOrigin.OriginDhcp,
+            Address = Link.Peer };
+        foreach (bool flag in new[] { false, true })
+        {
+            foreach (Link.IPv4[] snapshot in new Link.IPv4[][] { [], [cached], [stale] })
+            {
+                check(AdapterLease.AfterChange(true, flag, snapshot, true, true) == AdapterLease.State.Offline,
+                    "successful offline setup defers stale addresses until power-on");
+                check(AdapterLease.AfterChange(true, flag, snapshot, true, false) == AdapterLease.State.Offline,
+                    "offline snapshot neither authorizes restore nor confirms DHCP");
+                check(AdapterLease.AfterChange(false, flag, snapshot, true, true) != AdapterLease.State.Offline,
+                    "online setup cannot defer verification");
+            }
+        }
+        foreach (var old in new[] { cached, local })
+        {
+            check(AdapterLease.AfterChange(true, false, [old], false, true) == AdapterLease.State.Offline &&
+                AdapterLease.AfterChange(true, true, [old], false, false) == AdapterLease.State.Other &&
+                AdapterLease.AfterChange(false, false, [old], false, true) == AdapterLease.State.Other,
+                "stale APIPA after automatic addressing stops is pending only during offline setup");
+        }
+        foreach (Link.IPv4[] invalid in new Link.IPv4[][] { [manual, cached], [manual with { PrefixLength = 24 }],
+            [manual with { Address = local.Address }], [cached with { PrefixLength = 24 }],
+            [manual with { Address = Link.Peer }], [stale with { Address = Link.Boot }] })
+            check(AdapterLease.AfterChange(true, false, invalid, false, true) == AdapterLease.State.Other,
+                "never defer conflicting setup");
+        check(AdapterLease.AfterChange(true, false, [manual], false, true) == AdapterLease.State.Temporary &&
+            AdapterLease.AfterChange(false, true, [], false, false) == AdapterLease.State.Dhcp &&
+            AdapterLease.AfterChange(false, true, [stale], false, false) == AdapterLease.State.Dhcp &&
+            AdapterLease.AfterChange(false, false, [stale], false, false) != AdapterLease.State.Dhcp,
+            "exact ownership and restored DHCP remain distinct");
         check(AdapterLease.Owned([manual]) && !AdapterLease.Owned([]) && !AdapterLease.Owned([manual, manual]) &&
             !AdapterLease.Owned([manual with { PrefixLength = 24 }]) &&
             !AdapterLease.Owned([manual with { Address = Link.Peer }]), "restore only the temporary address");
@@ -45,7 +76,7 @@ internal static class LeaseChecks
         foreach (var final in new[] { AdapterLease.State.Dhcp, AdapterLease.State.Temporary, AdapterLease.State.Other })
         {
             int reads = 0;
-            var result = await AdapterLease.WaitForRestore(AdapterLease.State.Offline,
+            var result = await AdapterLease.WaitForRestore(AdapterLease.AfterChange(true, true, [stale], false, false),
                 () => ++reads < 24 ? AdapterLease.State.Offline : final, () => Task.CompletedTask);
             check(reads == 24 && result == final, "link reappears after reboot");
             result = await AdapterLease.WaitForRestore(final, () => throw new InvalidOperationException(),

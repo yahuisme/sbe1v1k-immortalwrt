@@ -131,7 +131,8 @@ public partial class Wizard
         if (Adapters.SelectedIndex != 1 || Confirmed.IsEnabled || !NetworkHint.Text.Contains("DHCP"))
             throw new InvalidOperationException("Live lease accepted");
         ListAdapters([invalid, valid]);
-        if (Adapters.SelectedIndex != 1 || !Confirmed.IsEnabled || Next.IsEnabled || ManualAddress.Visibility != Visibility.Collapsed)
+        if (Adapters.SelectedIndex != 1 || !Confirmed.IsEnabled || Next.IsEnabled || ManualAddress.Visibility != Visibility.Collapsed ||
+            ConfirmLabel.Text != DirectConnection.Zh)
             throw new InvalidOperationException("Refresh after manual IP retained the old error");
         Adapters.SelectedIndex = 0;
         if (Confirmed.IsEnabled || Next.IsEnabled || !NetworkHint.Text.Contains("DHCP") || NetworkHint.Visibility != Visibility.Visible ||
@@ -150,6 +151,15 @@ public partial class Wizard
             !Summary().Contains("preflight=pending") || !NetworkHint.Text.Contains("授权") || !ConfirmLabel.Text.Contains("LAN1") || ConfirmLabel.Text.Contains("手动"))
             throw new InvalidOperationException("Missing DHCP shortcut or stale confirmation");
         CheckViewport(Next, "automatic");
+        Confirmed.IsChecked = true;
+        SetupUnverified(pending);
+        if (Confirmed.IsEnabled || Next.IsEnabled || Automatic || ConfirmLabel.Text.Contains("手动") || ManualAddress.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("Unverified setup retained consent or assumed manual setup");
+        ListAdapters([invalid, pending with { Label = "Auto" }]);
+        if (Automatic || Next.IsEnabled || !Confirmed.IsEnabled || ConfirmLabel.Text != "已核对 IP 并直连 LAN1")
+            throw new InvalidOperationException("Refresh changed IP source or retried setup");
+        AutoIp.IsChecked = true;
+        if (!Automatic || Next.IsEnabled) throw new InvalidOperationException("Explicit retry unavailable");
         Confirmed.IsChecked = true;
         AutoIp.IsChecked = false;
         if (Next.IsEnabled || ManualAddress.Visibility != Visibility.Visible || !ConfirmLabel.Text.Contains("手动"))
@@ -328,12 +338,17 @@ public partial class Wizard
         }
         active = null;
         StartSession(false);
+        addressPending = true;
         System.Windows.Media.Transform? held = null;
         foreach (var (cue, expected) in new[] { (Tftp.Cue.Ready, "按住 Reset，接通电源"),
                      (Tftp.Cue.FirstImage, "保持按住 Reset"), (Tftp.Cue.SecondImage, "保持按住 Reset") })
         {
             Prompt(cue);
             LayoutPage();
+            if (cue == Tftp.Cue.Ready && (!addressPending || ProgressLabel.Text.Contains("IP 已核对")))
+                throw new InvalidOperationException("IP confirmed before power-on");
+            if (cue == Tftp.Cue.FirstImage && (addressPending || !ProgressLabel.Text.Contains("IP 已核对")))
+                throw new InvalidOperationException("Missing live IP confirmation before transfer");
             held ??= Symbol.RenderTransform;
             if (held != Symbol.RenderTransform || held.Value.OffsetY <= 0 ||
                 cue != Tftp.Cue.Ready && !ProgressLabel.Text.Contains(cue == Tftp.Cue.FirstImage ? "1 / 2" : "2 / 2"))

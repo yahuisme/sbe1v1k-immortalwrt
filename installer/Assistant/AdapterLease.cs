@@ -145,14 +145,18 @@ internal sealed class AdapterLease
     // Never infer DHCP just from an empty address list on a disconnected interface.
     internal static bool SimpleDhcp(bool dhcp, Link.IPv4[] addresses, bool autoPrivate = false)
     {
-        if (!dhcp) return false;
+        return dhcp && AutomaticSnapshot(addresses, autoPrivate);
+    }
+
+    static bool AutomaticSnapshot(Link.IPv4[] addresses, bool allowLinkLocal)
+    {
         if (addresses.Length == 0) return true;
         if (addresses.Length != 1) return false;
         var a = addresses[0];
         if (a.Address.Equals(Link.Boot)) return false;
         if (a.Prefix == PrefixOrigin.Dhcp && a.Suffix == SuffixOrigin.OriginDhcp) return true;
-        // A cached APIPA address is safe only if Windows confirms it is automatic.
-        return autoPrivate && a.Prefix == PrefixOrigin.WellKnown &&
+        // Eligibility and DHCP restoration require the active APIPA flag.
+        return allowLinkLocal && a.Prefix == PrefixOrigin.WellKnown &&
             a.Suffix is (SuffixOrigin.LinkLayerAddress or SuffixOrigin.Random) &&
             a.PrefixLength == 16 && a.Address.GetAddressBytes() is [169, 254, > 0 and < 255, _];
     }
@@ -166,7 +170,7 @@ internal sealed class AdapterLease
 
     internal enum State { Other, Dhcp, Temporary, Offline, Static, Multiple, UnknownOrigin }
 
-    static State Inspect(Link link, bool initial, NetworkInterface[]? snapshot = null)
+    static State Inspect(Link link, bool initial, NetworkInterface[]? snapshot = null, bool setupSucceeded = false)
     {
         var all = snapshot ?? NetworkInterface.GetAllNetworkInterfaces();
         if (!Guid.TryParse(link.Id, out var id) || link.Index <= 0 || !Link.List(all).Any(link.SameAdapter))
@@ -187,13 +191,25 @@ internal sealed class AdapterLease
                 a.PrefixOrigin, a.SuffixOrigin)).ToArray();
         if (ip.IsForwardingEnabled || ip.Index != link.Index) return State.Other;
         if (persisted is 0) return initial && !ip.IsDhcpEnabled ? State.Static : State.Other;
-        if (SimpleDhcp(ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive))
-            return initial && link.HasDefaultRoute() ? State.Other : State.Dhcp;
-        if (initial) return addresses.Length > 1 ? State.Multiple : ip.IsDhcpEnabled ? State.UnknownOrigin : State.Other;
-        if (link.HasDefaultRoute()) return State.Other;
+        if (initial)
+        {
+            if (SimpleDhcp(ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive))
+                return link.HasDefaultRoute() ? State.Other : State.Dhcp;
+            return addresses.Length > 1 ? State.Multiple : ip.IsDhcpEnabled ? State.UnknownOrigin : State.Other;
+        }
+        var result = AfterChange(down, ip.IsDhcpEnabled, addresses, ip.IsAutomaticPrivateAddressingActive, setupSucceeded);
+        if (!setupSucceeded && result == State.Dhcp) return State.Dhcp;
+        return link.HasDefaultRoute() ? State.Other : result;
+    }
+
+    internal static State AfterChange(bool down, bool dhcp, Link.IPv4[] addresses, bool autoPrivate, bool setupSucceeded)
+    {
         if (Owned(addresses)) return State.Temporary;
-        // Media disconnected can hide the address. Never authorize packets on this evidence.
-        return down && !ip.IsDhcpEnabled && addresses.Length == 0 ? State.Offline : State.Other;
+        // With no carrier, a cached DHCP flag is not evidence of restoration.
+        // APIPA may stop before its address disappears after static setup.
+        // Only successful setup accepts Offline; restore waits for evidence.
+        if (down && AutomaticSnapshot(addresses, allowLinkLocal: setupSucceeded || autoPrivate)) return State.Offline;
+        return SimpleDhcp(dhcp, addresses, autoPrivate) ? State.Dhcp : State.Other;
     }
 
     internal static readonly UiText Unverified = new("未确认 DHCP，请刷新或手动设置。",
@@ -258,7 +274,7 @@ internal sealed class AdapterLease
                 for (int i = 0; i < 12; i++)
                 {
                     await Task.Delay(250);
-                    state = Inspect(link, false);
+                    state = Inspect(link, false, setupSucceeded: !dhcp);
                     if (dhcp ? state == State.Dhcp : state is State.Temporary or State.Offline) return;
                 }
             }
