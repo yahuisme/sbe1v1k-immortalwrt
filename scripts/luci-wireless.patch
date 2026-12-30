@@ -18,16 +18,18 @@
 +	callScan: rpc.declare({
 +		object: 'iwinfo',
 +		method: 'scan',
-+		params: [ 'device' ],
++		params: [ 'device', 'strict' ],
 +		nobatch: true,
 +		reject: true,
  		expect: { results: [] }
  	}),
  
-@@ -57,59 +66,63 @@
+@@ -55,61 +64,68 @@
+ 		const offset_tbl = chan_analysis.offset_tbl;
+ 		const height = chan_analysis.graph.offsetHeight - 2;
  		const step = chan_analysis.col_width;
- 		const height_diff = (height-(height-(res.signal*-4)));
- 
+-		const height_diff = (height-(height-(res.signal*-4)));
+-
 -		if (scanCache[res.bssid].color == null)
 -			scanCache[res.bssid].color = random.derive_color(res.bssid);
 -
@@ -38,7 +40,12 @@
 -			const color = scanCache[res.bssid].color;
 -
 -			line.setAttribute('style', 'fill:'+color+'4f'+';stroke:'+color+';stroke-width:0.5');
++		const height_diff = res.local ? 40 : -4 * res.signal;
++
 +		const entry = scanCache[res.bssid];
++		entry.data = res;
++		entry.channels = channels;
++		entry.width = channel_width;
 +		const ns = 'http://www.w3.org/2000/svg';
 +		if (entry.color == null)
 +			entry.color = random.derive_color(res.bssid);
@@ -133,11 +140,11 @@
 +			graph.text.textContent = label;
 +		graph.text.setAttribute('x', offset_tbl[res.channel]-step);
 +		graph.text.setAttribute('y', height_diff - 2);
-+		graph.group.style.zIndex = res.signal*-1;
++		graph.group.style.zIndex = height_diff / 4;
  	},
  
  	create_channel_graph(chan_analysis, freq_tbl, band) {
-@@ -162,7 +175,8 @@
+@@ -162,7 +178,8 @@
  				/* Check if we are transitioning to another 5/6Ghz band range */
  				if ((next_channel - channel) == 4) {
  					for (let j=1; j < 4; j++) {
@@ -147,7 +154,7 @@
  						if (j == 2)
  							createGraphHLine(G,curr_offset+step, 0.1, 0);
  						else
-@@ -185,78 +198,64 @@
+@@ -185,79 +202,69 @@
  			}
  		}
  		createGraphHLine(G,curr_offset+step, 0.1, 1);
@@ -167,12 +174,13 @@
 +		if (!radio || radio.pending)
 +			return radio?.pending;
 +
-+		if (!radio.graph.col_width)
-+			this.create_channel_graph(radio.graph, radio.channels, radio.band);
++		radio.layout();
 +
 +		for (const entry of Object.values(radio.scanCache))
 +			entry.graph?.group.remove();
 +		const scanCache = radio.scanCache = {};
++		radio.notice.textContent = '';
++		radio.notice.hidden = true;
 +		cbi_update_table(radio.table, [], E('em', { class: 'spinning' }, _('Starting wireless scan...')));
  		let q;
  
@@ -180,7 +188,7 @@
 -			radio.dev.getScanList(),
 -			this.callInfo(radio.dev.getName())
 +		return radio.pending = Promise.all([
-+			this.callScan(radio.dev.getName()),
++			this.callScan(radio.dev.getName(), true).catch(() => null),
 +			this.callInfo(radio.dev.getName()).catch(() => null)
  		]).then(L.bind(function([results, local_wifi]) {
  			const table = radio.table;
@@ -236,6 +244,7 @@
 -			for (let k in scanCache)
 -				if (scanCache[k].data.stale)
 -					results.push(scanCache[k].data);
+-
 +			let localBssid;
 +			if (local_wifi?.bssid && local_wifi.center_chan1 && local_wifi.frequency > 0 &&
 +			    /^(?:HT|VHT|HE|EHT)\d+/.test(local_wifi.htmode) &&
@@ -251,16 +260,14 @@
 +					center_channels.push(local_wifi.center_chan2);
 +				}
 +
-+				local_wifi.signal = -10;
-+				local_wifi.ssid = 'Local Interface';
-+				q = Math.min((local_wifi.signal + 110) / 70 * 100, 100);
++				const marker = { bssid: local_wifi.bssid, channel: local_wifi.channel, ssid: 'Local Interface', local: true };
 +
-+				this.add_wifi_to_graph(chan_analysis, local_wifi, scanCache, center_channels, chan_width);
++				this.add_wifi_to_graph(chan_analysis, marker, scanCache, center_channels, chan_width);
 +				rows.push([
-+					this.render_signal_badge(q, local_wifi.signal),
++					'—',
 +					[
 +						E('span', { 'style': 'color:'+scanCache[local_wifi.bssid].color }, '⬤ '),
-+						local_wifi.ssid
++						marker.ssid
 +					],
 +					'%d'.format(local_wifi.channel),
 +					'%h MHz'.format(chan_width_text),
@@ -268,10 +275,16 @@
 +					'%h'.format(local_wifi.bssid)
 +				]);
 +			}
- 
++
++			const limited = localBssid && band == 5 && /^(?:VHT|HE|EHT)160$/.test(local_wifi.htmode);
++			const failed = results === null;
++			if (failed && !limited)
++				throw new Error(_('Scan failed.'));
++			results ??= [];
  			results.sort(function(a, b) {
  				if (a.channel !== b.channel)
-@@ -284,11 +283,12 @@
+ 					return a.channel - b.channel;
+@@ -284,11 +291,12 @@
  				let chan_width = 2;
  
  				/* Skip WiFi not supported by the current band */
@@ -285,7 +298,7 @@
  				res.channel_width = "20 MHz";
  				if (res.ht_operation != null) {
  					/* Detect 40 MHz operation by looking for the presence of
-@@ -326,8 +326,8 @@
+@@ -326,8 +334,8 @@
  							if (diff == 8) {
  								chan_width = 16;
  								res.channel_width = "160 MHz";
@@ -296,7 +309,7 @@
  								chan_width = 8;
  								res.channel_width = "80+80 MHz";
  								center_channels.push(res.vht_operation.center_freq_2);
-@@ -336,7 +336,9 @@
+@@ -336,7 +344,9 @@
  					} else if (res.vht_operation.channel_width == 8080) {
  						res.channel_width = "80+80 MHz";
  						chan_width = 8;
@@ -307,7 +320,7 @@
  					} else if (res.vht_operation.channel_width == 160) {
  						res.channel_width = "160 MHz";
  						chan_width = 16;
-@@ -344,6 +346,7 @@
+@@ -344,6 +354,7 @@
  				}
  
  				if (res.he_operation?.channel_width > 20) {
@@ -315,7 +328,7 @@
  					center_channels[0] = res.he_operation.center_freq_1;
  					chan_width = res.he_operation.channel_width / 10;
  					switch (res.he_operation.channel_width) {
-@@ -353,17 +356,28 @@
+@@ -353,17 +364,28 @@
  						case 80:
  							res.channel_width = "80 MHz";
  							break;
@@ -347,22 +360,29 @@
  				}
  
  				this.add_wifi_to_graph(chan_analysis, res, scanCache, center_channels, chan_width);
-@@ -379,17 +393,18 @@
+@@ -379,17 +401,22 @@
  					E('span', { 'style': s }, '%h'.format(res.mode)),
  					E('span', { 'style': s }, '%h'.format(res.bssid))
  				]);
 -
 -				scanCache[res.bssid].data.stale = true;
- 			}
- 
+-			}
+-
++			}
++
++			if (limited && rows.length === 1) {
++				const hint = _('At 160 MHz on 5 GHz, scanning is limited and may show only the local interface.');
++				radio.notice.textContent = failed ? _('Scan failed.') + ' ' + hint : hint;
++				radio.notice.hidden = false;
++			}
  			cbi_update_table(table, rows);
- 
+-
 -			if (!radio.loadedOnce) {
 -				radio.loadedOnce = true;
 -				poll.stop();
 -			}
 -		}, this))
-+			radio.loadedOnce = true;
++			radio.loadedOnce = !failed;
 +		}, this)).catch(() => {
 +			radio.loadedOnce = false;
 +			for (const entry of Object.values(radio.scanCache))
@@ -373,7 +393,7 @@
  	},
  
  	radios: {},
-@@ -415,7 +430,7 @@
+@@ -415,7 +442,7 @@
  				for (let d of data) {
  					ret[d.getName()] = { dev : d };
  
@@ -382,7 +402,7 @@
  					.then(L.bind(function(radio, data) {
  						ret[radio.getName()].freq = data;
  					}, this, d)));
-@@ -445,9 +460,10 @@
+@@ -445,9 +472,10 @@
  				[6] : { title: '6GHz', channels: [] },
  			};
  
@@ -395,7 +415,15 @@
  					bands[freq.band].channels.push(freq.channel);
  			});
  
-@@ -472,10 +488,11 @@
+@@ -466,36 +494,65 @@
+ 						E('th', { 'class': 'th col-3 middle left hide-xs' }, _('BSSID'))
+ 					])
+ 				]),
++				notice = E('p', { 'class': 'cbi-section-descr', 'role': 'status', 'hidden': '' }),
+ 				tab = E('div', { 'data-tab': ifname+band, 'data-tab-title': ifname+' ('+bands[band].title+')' },
+-						[E('br'),csvg,E('br'),table,E('br')]),
++						[E('br'),csvg,E('br'),notice,table,E('br')]),
+ 				graph_data = {
  					graph: csvg,
  					offset_tbl: {},
  					col_width: 0,
@@ -409,7 +437,9 @@
  					dev: wifiDevs[ifname].dev,
  					band: band,
  					graph: graph_data,
-@@ -484,18 +501,21 @@
+ 					table: table,
++					notice: notice,
+ 					scanCache: {},
  					loadedOnce: false,
  				};
  
@@ -418,12 +448,35 @@
 -				tabs.firstElementChild.appendChild(tab)
 -
 -				requestAnimationFrame(L.bind(this.create_channel_graph, this, graph_data, bands[band].channels, band));
++				radio.layout = () => {
++					const width = csvg.offsetWidth;
++					if (width === graph_data.width || (!width && graph_data.col_width))
++						return;
++					if (graph_data.col_width)
++						csvg.replaceChildren(svg.firstElementChild.cloneNode(true));
++					graph_data.width = width;
++					this.create_channel_graph(graph_data, radio.channels, band);
++					for (const entry of Object.values(radio.scanCache)) {
++						if (!entry.graph)
++							continue;
++						delete entry.graph;
++						this.add_wifi_to_graph(graph_data, entry.data, radio.scanCache, entry.channels, entry.width);
++					}
++				};
++				if (typeof ResizeObserver !== 'undefined')
++					new ResizeObserver(() => {
++						if (graph_data.col_width && csvg.offsetWidth)
++							radio.layout();
++					}).observe(csvg);
++
 +				tab.addEventListener('cbi-tab-active', () => {
 +					// Ignore the deferred initial event if the user already switched tabs.
 +					if (tab.dataset.tabActive !== 'true')
 +						return;
 +					this.active_tab = ifname+band;
-+					if (!radio.loadedOnce)
++					if (radio.loadedOnce)
++						radio.layout();
++					else
 +						this.handleScanRefresh();
 +				});
 +				tabs.firstElementChild.appendChild(tab);
@@ -654,3 +707,18 @@
  
  		dom.append(widget, E('span', [
  			' - ', _('Current power'), ': ',
+--- a/modules/luci-base/po/zh_Hans/base.po
++++ b/modules/luci-base/po/zh_Hans/base.po
+@@ -11935,6 +11935,12 @@
+ msgid "Scan"
+ msgstr "扫描"
+ 
++msgid "Scan failed."
++msgstr "扫描失败。"
++
++msgid "At 160 MHz on 5 GHz, scanning is limited and may show only the local interface."
++msgstr "5 GHz 在 160 MHz 频宽下扫描受限，可能仅显示本机接口。"
++
+ #: modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js:1655
+ msgid "Scan this QR code with the client device."
+ msgstr "用客户端设备扫描此二维码。"

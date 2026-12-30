@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ROOT / 'user/sbe1v1k-patches'
 UCI = Path('package/system/uci')
+RPCD = Path('package/system/rpcd')
 IW = Path('package/network/utils/iwinfo')
 MAC = Path('package/kernel/mac80211')
 WIFI = MAC / 'patches/ath12k'
@@ -168,7 +169,7 @@ ubus() { echo "$*"; }
         from scripts.drivers import install
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            for path in [UCI, IW, MAC, ETH, Path('package/network/config/wifi-scripts'),
+            for path in [UCI, RPCD, IW, MAC, ETH, Path('package/network/config/wifi-scripts'),
                          Path('target/linux/generic'), Path('target/linux/qualcommbe/dts')]:
                 shutil.copytree(Path(os.environ['SBE_SOURCE']) / path, tree / path)
             k = tree / ETH
@@ -232,6 +233,13 @@ ubus() { echo "$*"; }
             self.assertEqual(list(series.parent.iterdir()), [series])
             series.unlink()
             series.parent.rmdir()
+            rpcd = tree / RPCD / 'patches'
+            rpcd.mkdir()
+            (rpcd / 'series').touch()
+            with self.assertRaisesRegex(ValueError, 'rpcd'):
+                install(tree, PAYLOAD)
+            (rpcd / 'series').unlink()
+            rpcd.rmdir()
             iw = tree / IW / 'patches'
             extra = iw / 'series'
             extra.touch()
@@ -298,7 +306,8 @@ for (let dev, iface in [{}, {radio:{radio:-1}}, {radio:{radio:'-1'}},
             all_bands = [2484, 5180, 5935]
             self.assertEqual(list(map(json.loads, results)), [all_bands] * 3 + [[5180]] * 2 + [all_bands])
             self.assertEqual(native_state(), before)
-            for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent), ('iwinfo', iw)]:
+            for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent),
+                                  ('rpcd', tree / RPCD / 'patches'), ('iwinfo', iw)]:
                 for p in (PAYLOAD / group).glob('*.patch'):
                     self.assertEqual(p.read_bytes(), (target / p.name).read_bytes())
             (d / '972-sbe1v1k-tx-failed.patch').unlink()

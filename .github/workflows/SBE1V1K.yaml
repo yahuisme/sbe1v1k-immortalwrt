@@ -46,6 +46,18 @@ jobs:
     - name: Load cache namespaces
       run: python3 scripts/build_profile.py >> "$GITHUB_ENV"
 
+    - name: Start container build
+      run: |
+        # Only docker/ is in the context. Hold the lock across step shells until status is written.
+        exec 9>"$RUNNER_TEMP/builder.lock"
+        flock 9
+        : > "$RUNNER_TEMP/builder.status"
+        (
+          status=0
+          docker build --platform linux/arm64 -t "$BUILDER_IMAGE" docker || status=$?
+          echo "$status" > "$RUNNER_TEMP/builder.status"
+        ) </dev/null > "$RUNNER_TEMP/builder.log" 2>&1 &
+
     # Rolling caches contain no staging or build stamps.
     - name: Restore compiler cache
       id: gh
@@ -60,12 +72,9 @@ jobs:
         path: dlarchive
         key: '${{ env.DL_PREFIX }}${{ github.run_id }}.${{ github.run_attempt }}'
         restore-keys: "${{ !inputs.cold_downloads && env.DL_PREFIX || '' }}"
-    - name: Check firmware contracts, build container and extract rolling caches
+    - name: Check firmware contracts, rolling caches and builder
       id: dl_restore
       run: |
-        # The Docker context contains neither cache. Join all workers before mounting either tree.
-        docker build --platform linux/arm64 -t "$BUILDER_IMAGE" docker &
-        image_pid=$!
         PYTHONPATH=tests python3 -m unittest test_image test_layout test_go_host test_apps test_release_inventory &
         checks_pid=$!
         python3 scripts/cache_recovery.py restore ccache compiler ccarchive unused --restored '${{ steps.gh.outputs.cache-matched-key }}' --outcome '${{ steps.gh.outcome }}' &
@@ -74,7 +83,10 @@ jobs:
         python3 scripts/cache_recovery.py restore dl dlcache dlarchive unused --restored '${{ steps.dl.outputs.cache-matched-key }}' --outcome '${{ steps.dl.outcome }}' >> "$GITHUB_OUTPUT" || status=$?
         wait "$checks_pid" || status=$?
         wait "$cc_pid" || status=$?
-        wait "$image_pid" || status=$?
+        flock -w 600 "$RUNNER_TEMP/builder.lock" true || status=1
+        cat "$RUNNER_TEMP/builder.log"
+        read -r image_status < "$RUNNER_TEMP/builder.status" || { echo '::error::Builder did not finish'; exit 1; }
+        if [ "$image_status" != 0 ]; then exit "$image_status"; fi
         exit "$status"
     - name: Prepare build environment
       id: environment
@@ -139,14 +151,19 @@ jobs:
           for feed in packages luci routing telephony; do
             test -s "feeds/$feed.index" || { echo "::error::Missing or empty feeds/$feed.index" >&2; exit 1; }
           done
-          for feed in feeds/*; do
-            [ -e "$feed/.git" ] || continue
+          # Use the configured Git feeds, not a glob that silently drops missing checkouts.
+          while read -r kind name url _ || [[ -n "$kind" ]]; do
+            [[ "$kind" = src-git || "$kind" = src-git-full ]] || continue
+            feed="feeds/$name"
+            [ -e "$feed/.git" ] || { echo "::error::Invalid feed checkout: $feed"; exit 1; }
             feed_root=$(git -C "$feed" rev-parse --show-toplevel)
             feed_path=$(realpath -- "$feed")
             [[ "$feed_root" = "$feed_path" ]] || { echo "::error::Invalid feed checkout: $feed"; exit 1; }
+            origin=$(git -C "$feed" remote get-url origin)
+            [[ -n "$origin" && "$origin" = "${url%%[;^]*}" ]] || { echo "::error::Unexpected feed origin: $feed"; exit 1; }
             revision=$(git -C "$feed" rev-parse --verify HEAD)
-            printf "Feed %s: %s\n" "${feed##*/}" "$revision"
-          done
+            printf "Feed %s: %s\n" "$name" "$revision"
+          done < feeds.conf
           ./scripts/feeds list -sf > /build-record/feeds.conf
           ./scripts/feeds install -a >/dev/null || { echo "::error::feeds install failed"; exit 1; }
           printf "Build timing: feeds=%ss\n" "$((SECONDS - started))"

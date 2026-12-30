@@ -6,6 +6,7 @@ import sys
 
 
 # Lock reviewed source inputs, not the rolling ImmortalWrt commit.
+RPCD_RECIPE = '3476caa3d841a864fbcc07ea5ef984a7b1c5f67fd304dc66068da3a25ccd7463'
 UCI_RECIPE = '1d28d69f59566ca521bf7ab5f23c5ab6ec8b338172452a4b403bbff186dfd960'
 IW_RECIPE = '294749f54bd7a6e876335b26448d025b5f377051471a3a37cdd6e24391e1b12c'
 IW_MULTI = '75be508c242fa2e0d1b16388f245414e092b5fe0f26864055a55eccd388ee932'
@@ -30,6 +31,8 @@ PAYLOAD = {
         '102c27c7f074dad4f1874973cab950d2ddd11734995aa76b4ccc4e9246cc7523',
     'iwinfo/999-fix-txpower-list.patch':
         '70fb565a2bd4ab12566dfa42b5f7663c9b96fcc270bd156631b4c1588a1d5f96',
+    'rpcd/100-iwinfo-scan.patch':
+        '95b95cf230bb87e9ab7fca339365c968d3e075836c099be121a55b0cf6cec73d',
     'uci/100-check-commit-writes.patch':
         'cc0c2b3ca140726c565a4cad83e447940e52d8a083efe7303ea2a90dc6ce77de',
     'ath12k/950-sbe1v1k-wmi-phy-count.patch':
@@ -100,17 +103,20 @@ def install(root, source):
     makefile = recipe / 'Makefile'
     wireless = recipe / 'patches/ath12k'
     target = root / 'target/linux/qualcommbe/patches-6.18'
-    uci = root / 'package/system/uci'
-    if (sha256((uci / 'Makefile').read_bytes()).hexdigest() != UCI_RECIPE
-            or any('uci/' + p.name not in PAYLOAD for p in (uci / 'patches').glob('*'))):
-        raise ValueError('Review UCI recipe and write error handling')
+    paths = {'ath12k': wireless, 'qualcommbe': target}
+    for name, digest in [('uci', UCI_RECIPE), ('rpcd', RPCD_RECIPE)]:
+        package = root / 'package/system' / name
+        paths[name] = package / 'patches'
+        if (sha256((package / 'Makefile').read_bytes()).hexdigest() != digest
+                or any(f'{name}/{p.name}' not in PAYLOAD for p in paths[name].glob('*'))):
+            raise ValueError(f"Review {'UCI' if name == 'uci' else name} recipe and patches")
     iw = root / 'package/network/utils/iwinfo'
     iw_patches = iw / 'patches'
     if (sha256((iw / 'Makefile').read_bytes()).hexdigest() != IW_RECIPE
             or {p.name: sha256(p.read_bytes()).hexdigest() for p in iw_patches.iterdir()
                 if 'iwinfo/' + p.name not in PAYLOAD} != {'100-multi_radio.patch': IW_MULTI}):
         raise ValueError('Review iwinfo recipe and multi-radio support')
-    paths = {'ath12k': wireless, 'qualcommbe': target, 'uci': uci / 'patches', 'iwinfo': iw_patches}
+    paths['iwinfo'] = iw_patches
     pending = []
     for relative, expected in PAYLOAD.items():
         patch = source / relative
@@ -169,7 +175,8 @@ def install(root, source):
     subprocess.run(['git', 'apply', *args, scripts / 'ath12k-recovery.patch',
                     scripts / 'iwinfo-scan.patch'], cwd=root, check=True)
 
-    paths['uci'].mkdir(exist_ok=True)
+    for name in ('uci', 'rpcd'):
+        paths[name].mkdir(exist_ok=True)
     for path, data in pending:
         with path.open('xb') as out:
             out.write(data)

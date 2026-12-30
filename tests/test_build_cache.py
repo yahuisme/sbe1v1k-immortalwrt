@@ -25,15 +25,18 @@ class BuildCache(unittest.TestCase):
         self.steps = {s['name']: s.get('run', '') for s in job['steps']}
 
     def test_parallel_preparation_joins_all_workers_and_only_exports_download(self):
-        block = self.steps['Check firmware contracts, build container and extract rolling caches']
-        self.assertIn('docker build', block)
-        # Docker and both extractors must overlap. No wall-clock assumptions.
+        start = self.steps['Start container build']
+        block = self.steps['Check firmware contracts, rolling caches and builder']
+        self.assertLess(list(self.steps).index('Start container build'), list(self.steps).index('Restore compiler cache'))
+        # Run in separate shells and force the builder to overlap both cache restores.
         stub = """
         docker() {
             [ "$*" = 'build --platform linux/arm64 -t sbe1v1k-builder:local docker' ] || return 99
             read -r < builder
             read -r < contracts
             touch image
+            echo build-log
+            if [ "$FAIL" = lost ]; then exit 23; fi
             [ "$FAIL" != image ] || return 17
         }
         python3() {
@@ -50,18 +53,21 @@ class BuildCache(unittest.TestCase):
             [ "$FAIL" != "$3" ] || return 17
         }
         """
-        for fail in ('', 'ccache', 'dl', 'image', 'contracts'):
+        for fail in ('', 'ccache', 'dl', 'image', 'contracts', 'lost'):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 os.mkfifo(base / 'sync')
                 os.mkfifo(base / 'builder')
                 os.mkfifo(base / 'contracts')
                 output = base / 'output'
-                result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=base,
-                                        env=dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output),
-                                                 BUILDER_IMAGE=self.builder),
+                env = dict(os.environ, FAIL=fail, GITHUB_OUTPUT=str(output), RUNNER_TEMP=tmp,
+                           BUILDER_IMAGE=self.builder)
+                subprocess.run(['bash', '-e', '-c', stub + start], cwd=base, env=env,
+                               capture_output=True, text=True, timeout=5, check=True)
+                result = subprocess.run(['bash', '-e', '-c', stub + block], cwd=base, env=env,
                                         capture_output=True, text=True, timeout=5)
-                self.assertEqual(result.returncode, 17 if fail else 0, result.stderr)
+                self.assertEqual(result.returncode, 1 if fail == 'lost' else 17 if fail else 0, result.stderr)
+                self.assertIn('build-log', result.stdout)
                 self.assertTrue(all((base / kind).exists() for kind in ('ccache', 'dl', 'image')))
                 if not fail:
                     self.assertEqual(output.read_text(), 'matched-key=dl\n')
@@ -270,6 +276,34 @@ class BuildCache(unittest.TestCase):
                         toolchain_archive.validate_archive(path, self.root)
                 else:
                     toolchain_archive.validate_archive(path, self.root)
+
+    def test_feed_checkouts_match_configured_sources(self):
+        source = self.steps['Prepare source and cache key']
+        block = source[source.index('for feed in packages'):source.index('./scripts/feeds list')]
+        feeds = self.root / 'feeds'
+        feeds.mkdir()
+        for name in ('packages', 'luci', 'routing', 'telephony'):
+            (feeds / (name + '.index')).write_text('indexed')
+        (self.root / 'feeds.conf').write_text('src-git-full luci https://example.org/luci.git;main')
+        repo = feeds / 'luci'
+        repo.mkdir()
+
+        def check():
+            return subprocess.run(['bash', '-e', '-c', block], cwd=self.root, capture_output=True, text=True)
+
+        self.assertNotEqual(check().returncode, 0)
+
+        def git(*args):
+            subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True)
+
+        git('init', '-q')
+        git('remote', 'add', 'origin', 'https://example.org/other.git')
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '--allow-empty', '-m', 'fixture')
+        self.assertNotEqual(check().returncode, 0)
+        git('remote', 'set-url', 'origin', 'https://example.org/luci.git')
+        result = check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r'Feed luci: [0-9a-f]{40}')
 
     def test_parallel_sources(self):
         source = self.steps['Prepare source and cache key']

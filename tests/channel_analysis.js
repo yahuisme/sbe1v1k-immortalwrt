@@ -21,9 +21,11 @@ async function page(configs, frequencies = freqs, board = {}) {
     const { getRadioBand } = Function('baseclass', '_state', `let WifiDevice; ${device} return WifiDevice;`)({extend: v => v}, board);
     const devices = configs.map((cfg, i) => ({ getName: () => `radio${i}`, get: k => cfg[k], isDisabled: () => cfg.disabled === '1', getRadioBand, getScanList: cfg.scan }));
     const env = {
-        view: { extend: v => v }, rpc: { declare: ({ method, reject, nobatch }) => async name => {
+        view: { extend: v => v }, rpc: { declare: ({ method, params, reject, nobatch }) => async (name, strict) => {
             if (method === 'scan') {
                 assert(reject && nobatch);
+                assert.deepEqual(params, ['device', 'strict']);
+                assert.equal(strict, true);
                 return devices.find(d => d.getName() === name).getScanList();
             }
             if (method === 'info') return { bssid: '00:11:22:33:44:55', channel: 36, center_chan1: 36 };
@@ -33,7 +35,7 @@ async function page(configs, frequencies = freqs, board = {}) {
         ui: { createHandlerFn: (v, k) => v[k].bind(v), tabs: { initTabGroup() {} } }, poll: { add() {} },
         L: { bind: (fn, self, ...args) => fn.bind(self, ...args), resource: s => s },
         document, E, _: s => s, random: { derive_color: () => '#123456' },
-        cbi_update_table(table, rows, placeholder) { table.width = rows[0]?.[3]?.textContent; table.textContent = rows.length || placeholder || 'empty'; },
+        cbi_update_table(table, rows, placeholder) { table.entries = rows; table.width = rows[0]?.[3]?.textContent; table.textContent = rows.length || placeholder || 'empty'; },
         requestAnimationFrame() {}
     };
     const view = Function(...Object.keys(env), fs.readFileSync(process.argv[2], 'utf8'))(...Object.values(env));
@@ -71,6 +73,32 @@ async function render(...args) {
     await single.handleScanRefresh();
     assert.equal(table.textContent, 'Error');
     assert.equal(graph.graph.querySelector('g'), null);
+    const wide = { ...ap, htmode: 'EHT160', center_chan1: 50, signal: -61 };
+    const channels = Array.from({ length: 8 }, (_, i) => ({ band: 5, channel: 36 + 4 * i, mhz: 5180 + 20 * i }));
+    const { view: wideView } = await page([{ band: '5g', radio: '1', scan: async () => [] }], channels);
+    wideView.active_tab = 'radio05';
+    const wideRadio = wideView.radios.radio05;
+    const notice = () => wideRadio.notice.textContent;
+    wideView.callInfo = async () => wide;
+    await wideView.handleScanRefresh();
+    assert.match(notice(), /160 MHz/);
+    assert.equal(wideRadio.table.entries[0][0], '—');
+    assert.equal(wide.signal, -61);
+    wideView.callScan = async () => { throw new Error('offline'); };
+    await wideView.handleScanRefresh();
+    assert.match(notice(), /160 MHz/);
+    assert.match(notice(), /failed/i);
+    assert.equal(wideRadio.loadedOnce, false);
+    wideView.callScan = async () => [{ ...ap, band: 5, bssid: 'aa:bb:cc:dd:ee:ff', ssid: 'Neighbor', signal: -65 }];
+    await wideView.handleScanRefresh();
+    assert.equal(notice(), '');
+    assert.equal(wideRadio.table.entries.length, 2);
+    wideView.callScan = async () => [];
+    for (const htmode of ['HE160', 'VHT160', 'HE80', 'EHT80+80', 'HE20']) {
+        wideView.callInfo = async () => ({ ...wide, htmode });
+        await wideView.handleScanRefresh();
+        assert.equal(notice().includes('160 MHz'), htmode.endsWith('160'));
+    }
     const calls = [];
     let fail = false;
     const configs = [1, 0].map((radio, i) => ({
