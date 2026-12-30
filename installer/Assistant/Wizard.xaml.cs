@@ -228,7 +228,7 @@ public partial class Wizard : Window
         {
             refreshing = NetworkInterface.GetAllNetworkInterfaces();
             ListAdapters(Link.List(refreshing).ToArray());
-            if (PinnedAdapter == null && Adapters.Items.Count == 0) Notify(new UiText("未找到有线网卡，请接入后刷新。", "Connect an Ethernet adapter, then click Refresh."));
+            if (PinnedAdapter == null && Adapters.Items.Count == 0) Notify(new UiText("未找到有线网卡，请接入后刷新", "Connect an Ethernet adapter, then click Refresh."));
         }
         catch (Exception ex)
         {
@@ -342,12 +342,19 @@ public partial class Wizard : Window
                 ? new UiText("已核对 IP 并直连 LAN1", "IP checked · Direct LAN1 connection")
                 : new UiText("已手动设置 IP 并直连 LAN1", "Manual IP set · Direct LAN1 connection"));
         if (recheck && pending && error == null && !auto)
-            Caption(NetworkHint, new UiText("请核对 IP 和掩码，退出后手动恢复原设置。",
+            Caption(NetworkHint, new UiText("请核对 IP 和掩码，退出后手动恢复原设置",
                 "Check the IP and mask below. Restore your original settings after exit."));
         if (temporary != null && error == null)
             Caption(NetworkHint, (pending ? PowerOnCheck : IpVerified) + new UiText("更换网卡前请先退出助手。", " Exit before switching adapters."));
-        if (Automatic && error == null)
-            Caption(NetworkHint, new UiText("点击「继续」，授权助手临时设置 IP。", "Continue to authorize temporary IP setup."));
+        UpdateAutomaticHint();
+    }
+
+    void UpdateAutomaticHint()
+    {
+        if (!Automatic || !Confirmed.IsEnabled || changingAddress) return;
+        Caption(NetworkHint, Connected
+            ? new UiText("点击「继续」，授权助手临时设置 IP", "Click Continue to allow temporary IP setup.")
+            : new UiText("网线已直连 LAN1？请勾选下方确认框", "Connected directly to LAN1? Tick the box below."));
     }
 
     bool Automatic => autoAvailable && AutoIp.IsChecked == true;
@@ -367,6 +374,7 @@ public partial class Wizard : Window
     void UpdateNext(object sender, RoutedEventArgs e)
     {
         Next.IsEnabled = Connected;
+        UpdateAutomaticHint();
         if (Next.IsEnabled && Connection.Visibility == Visibility.Visible && Viewport.ScrollableHeight > 0)
         {
             double bottom = Next.TranslatePoint(new Point(0, Next.ActualHeight), Viewport).Y;
@@ -403,7 +411,7 @@ public partial class Wizard : Window
                 manualChoice = link;
                 Confirmed.IsChecked = false;
                 if (CheckNetwork(link) && autoAvailable)
-                    Caption(NetworkHint, new UiText("已取消授权。可重新勾选「自动设置 IP」。", "Authorization canceled. Select “Set IP automatically” to retry."));
+                    Caption(NetworkHint, new UiText("授权已取消，可重新勾选「自动设置 IP」", "Authorization canceled. Select “Set IP automatically” to retry."));
                 return;
             }
             catch (Exception)
@@ -459,10 +467,10 @@ public partial class Wizard : Window
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
         UpdateResume();
         Caption(BootHint, retryBackup ? new UiText("保持供电和连接。", "Keep power and Ethernet connected.")
-            : BackupMode && addressPending ? new UiText("未连接 LAN1。已在恢复页请返回检查连接，否则选「引导并备份」。",
-                "LAN1 offline. If already in recovery, go back and check the link. Otherwise select Boot & Back Up.")
-            : BackupMode ? new UiText("已在恢复页：保持供电，选「仅备份（已在恢复页）」。否则选「引导并备份」。", "In recovery, keep power on and select Back Up Only (Already in Recovery). Otherwise select Boot & Back Up.")
-            : new UiText("请等助手提示后再给路由器通电。", "Leave the router off until prompted."));
+            : BackupMode && addressPending ? new UiText("LAN1 未连接，已在恢复页请返回检查连接\n否则选「引导并备份」",
+                "LAN1 offline. In recovery, go back and check the cable.\nOtherwise, select Boot & Back Up.")
+            : BackupMode ? new UiText("已在恢复页：保持供电，选「仅备份（已在恢复页）」\n否则选「引导并备份」", "In recovery, keep power on and select Back Up Only (Already in Recovery).\nOtherwise, select Boot & Back Up.")
+            : new UiText("请等助手提示后再给路由器通电", "Leave the router off until prompted."));
         if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
     }
 
@@ -556,7 +564,7 @@ public partial class Wizard : Window
         if (!resetPrompted)
         {
             resetPrompted = true;
-            Present("M48,23 V56 M34,42 L48,56 62,42 M32,65 H64", new UiText("按住 Reset，接通电源", "Hold Reset and power on"), new UiText("助手显示绿色松手提示后再松开按键。", "Keep holding until the Assistant shows the green release prompt."));
+            Present("M48,23 V56 M34,42 L48,56 62,42 M32,65 H64", new UiText("按住 Reset，接通电源", "Hold Reset and power on"), new UiText("助手显示绿色松手提示后再松开按键", "Keep holding until the Assistant shows the green release prompt."));
             Gesture(true);
         }
         if (step != Tftp.Cue.Ready) Caption(Status, new UiText("保持按住 Reset", "Keep holding Reset"));
@@ -653,15 +661,15 @@ public partial class Wizard : Window
     {
         Navigate(Session, verifying: true);
         ShowActivity();
-        Present(Power, new UiText("正在校验固件", "Verifying firmware"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
+        Present(Power, new UiText("正在校验固件", "Verifying firmware"), new UiText("路由器暂勿通电", "Keep the router off for now."));
     }
 
     void BeginSession(bool resume)
     {
         Navigate(Session);
         ShowActivity();
-        if (resume) Present(BackupIcon, new UiText("正在准备备份", "Preparing backup"), new UiText("保持网线连接。", "Keep Ethernet connected."));
-        else Present(Power, new UiText("正在准备引导", "Preparing to boot"), new UiText("路由器暂勿通电。", "Keep the router off for now."));
+        if (resume) Present(BackupIcon, new UiText("正在准备备份", "Preparing backup"), new UiText("保持网线连接", "Keep Ethernet connected."));
+        else Present(Power, new UiText("正在准备引导", "Preparing to boot"), new UiText("路由器暂勿通电", "Keep the router off for now."));
     }
 
     void Verified(Recovery.Backup saved, bool backupOnly)
@@ -768,7 +776,7 @@ public partial class Wizard : Window
         if (resume && addressPending) return;
         if (Adapters.SelectedItem is not Link link || !Connected || Output.Text.Length == 0)
         {
-            Notify(new UiText("请检查接线、网卡和备份目录。", "Check the cable, adapter and backup folder."));
+            Notify(new UiText("请检查接线、网卡和备份目录", "Check the cable, adapter and backup folder."));
             return;
         }
         string target = Output.Text;

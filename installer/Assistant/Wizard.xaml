@@ -176,7 +176,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261230-r6" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261230-r8" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -231,7 +231,7 @@
    <StackPanel x:Name="WriteBar" DockPanel.Dock="Bottom" Margin="16,8,16,16" MaxWidth="640"
                Visibility="{Binding Visibility, ElementName=InstallOptions}">
     <TextBlock x:Name="InstallHint" TextWrapping="Wrap" TextAlignment="Center" Foreground="#944600"
-               FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite">将清空系统和配置。</TextBlock>
+               FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite">将清空系统和配置</TextBlock>
     <Button x:Name="Write" Click="InstallNow" Margin="0,8,0,0" Style="{StaticResource Primary}">完整安装</Button>
    </StackPanel>
   <ScrollViewer x:Name="Viewport" SizeChanged="FitSetup" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
@@ -253,7 +253,7 @@
       <Rectangle Canvas.Left="200" Canvas.Top="71" Width="6" Height="10" RadiusX="3" RadiusY="3" Fill="#0071E3"/>
      </Canvas>
      <TextBlock x:Name="ConnectTitle" Style="{StaticResource TitleText}">直连 LAN1</TextBlock>
-     <TextBlock x:Name="DisconnectTip" Style="{StaticResource Note}">断开其他网络，关闭共享、网桥和转发。</TextBlock>
+     <TextBlock x:Name="DisconnectTip" Style="{StaticResource Note}">断开其他网络，关闭共享、网桥和转发</TextBlock>
      <Grid x:Name="AdapterRow" Margin="0,16,0,0">
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <ComboBox x:Name="Adapters" Tag="选择有线网卡" SelectionChanged="AdapterChanged" AutomationProperties.Name="专用有线网卡"
@@ -325,12 +325,12 @@
         </StackPanel>
        </Grid>
        <TextBlock Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap"
-                  AutomationProperties.LiveSetting="Polite"><Run x:Name="CopyHint" Text="点击数字复制"/><Run x:Name="SetupHint"> · 手动设置时请留空网关和 DNS，保存后点击「刷新」。</Run></TextBlock>
+                  AutomationProperties.LiveSetting="Polite"><Run x:Name="CopyHint" Text="点击数字复制"/><Run x:Name="SetupHint"> · 手动设置时留空网关和 DNS，保存后点击「刷新」</Run></TextBlock>
       </StackPanel>
      </Border>
      <CheckBox x:Name="Confirmed" Margin="2,16,0,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
                IsEnabled="False" Checked="UpdateNext" Unchecked="UpdateNext">
-      <TextBlock x:Name="ConfirmLabel" Margin="4,0,0,0" FontSize="14" TextWrapping="Wrap">已确认所选网卡直连 LAN1</TextBlock>
+      <TextBlock x:Name="ConfirmLabel" Margin="4,0,0,0" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap">已确认所选网卡直连 LAN1</TextBlock>
      </CheckBox>
      <Button x:Name="Next" Style="{StaticResource Primary}" Click="ContinueSetup" IsEnabled="False">继续</Button>
     </StackPanel>
@@ -358,9 +358,9 @@
        </Grid>
       </DockPanel>
      </Border>
-     <TextBlock x:Name="FolderNote" Style="{StaticResource Note}">备份含设备密钥，请保存在本机，勿同步或分享。</TextBlock>
+     <TextBlock x:Name="FolderNote" Style="{StaticResource Note}" FontSize="13">备份含设备密钥，请保存在本机，勿同步或分享</TextBlock>
      <CheckBox x:Name="BackupOnly" Margin="0,16,0,0" HorizontalAlignment="Center">仅备份，不刷入固件</CheckBox>
-     <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Margin="0,16,0,0"/>
+     <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Foreground="#1D1D1F" Margin="0,16,0,0"/>
      <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
      <Button x:Name="ChooseImage" Visibility="Collapsed" Style="{StaticResource Plain}" Click="Run" IsEnabled="False">选择其他固件…</Button>
      <Button x:Name="Resume" Padding="6,8" Click="Run" Style="{StaticResource Plain}" Visibility="Collapsed" IsEnabled="False">仅备份（已在恢复页）</Button>
@@ -400,7 +400,7 @@
       <Border Background="{StaticResource Soft}" CornerRadius="8" Padding="12,8" Margin="0,8,0,0">
        <StackPanel>
         <TextBlock x:Name="Impact" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" LineHeight="22"/>
-        <TextBlock x:Name="FirmwareHint" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#944600" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock x:Name="FirmwareHint" Visibility="Collapsed" TextWrapping="Wrap" LineHeight="22" Foreground="#944600" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
         <Expander x:Name="PartitionDetails" IsExpanded="False" Margin="0,8,0,0" FontSize="14" Foreground="{StaticResource Muted}">
          <Expander.Header><TextBlock x:Name="PartitionTitle">分区详情</TextBlock></Expander.Header>
          <TextBlock x:Name="PartitionInfo" Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="21"/>
@@ -418,17 +418,18 @@
             StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M26,48 L42,64 71,33"/>
      </Grid>
      <TextBlock x:Name="CompleteTitle" Style="{StaticResource TitleText}" AutomationProperties.LiveSetting="Assertive">刷机完成</TextBlock>
-     <TextBlock Style="{StaticResource Note}" FontSize="16"><Run x:Name="CompleteHint">固件写入完成。请勿断电或拔线。</Run><LineBreak/><Run x:Name="RebootHint">请等待设备自动重启后再点击「完成」。</Run></TextBlock>
+     <TextBlock x:Name="CompleteHint" Style="{StaticResource Note}" Foreground="#944600" FontWeight="SemiBold">请勿断电或拔线</TextBlock>
+     <TextBlock x:Name="RebootHint" Style="{StaticResource Note}" FontSize="16" Foreground="#1D1D1F" Margin="0,4,0,0">请等待设备自动重启后再点击「完成」</TextBlock>
      <Expander x:Name="LoginDetails" IsExpanded="False" Margin="0,16,0,0" HorizontalAlignment="Center">
       <Expander.Header>
        <TextBlock x:Name="LoginTitle" Foreground="{StaticResource Muted}">首次登录</TextBlock>
       </Expander.Header>
       <StackPanel Margin="0,8,0,0">
-       <TextBlock x:Name="LoginTip" TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号见固件发布说明。</TextBlock>
-       <TextBlock x:Name="PasswordTip" TextWrapping="Wrap" Margin="0,4,0,0">核对型号与版本，设置管理和 Wi-Fi 密码。</TextBlock>
+       <TextBlock x:Name="LoginTip" TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号见固件发布说明</TextBlock>
+       <TextBlock x:Name="PasswordTip" TextWrapping="Wrap" Margin="0,4,0,0">核对型号与版本，设置管理和 Wi-Fi 密码</TextBlock>
       </StackPanel>
      </Expander>
-     <TextBlock x:Name="RestoreTip" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0">退出后请手动恢复网卡原设置（包括 DNS）。</TextBlock>
+     <TextBlock x:Name="RestoreTip" Style="{StaticResource Note}" FontSize="13" Margin="0,8,0,0">退出后请手动恢复网卡原设置（包括 DNS）</TextBlock>
      <Button x:Name="FinishInstall" Click="Finish" Style="{StaticResource Primary}">完成</Button>
     </StackPanel>
     <TextBlock x:Name="Notice" Style="{StaticResource Note}" Margin="0,12,0,0" Foreground="#B42318"

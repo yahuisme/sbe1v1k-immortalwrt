@@ -189,9 +189,23 @@ public partial class Wizard
         ListAdapters([invalid, pending with { Label = "Auto" }]);
         LayoutPage();
         if (waitingForIsolation || !AutoIp.IsEnabled || !Automatic || ManualAddress.Visibility != Visibility.Collapsed || Next.IsEnabled ||
-            !Summary().Contains("preflight=pending") || !NetworkHint.Text.Contains("授权") || !ConfirmLabel.Text.Contains("LAN1") || ConfirmLabel.Text.Contains("手动"))
+            !Summary().Contains("preflight=pending") || !NetworkHint.Text.Contains("勾选") || !NetworkHint.Text.Contains("LAN1") ||
+            NetworkHint.Text.Contains("继续") || !ConfirmLabel.Text.Contains("LAN1") || ConfirmLabel.Text.Contains("手动"))
             throw new InvalidOperationException("Missing DHCP shortcut or stale confirmation");
         CheckViewport(Next, "automatic");
+        SetLanguage(true);
+        if (Next.IsEnabled || !NetworkHint.Text.Contains("LAN1") || NetworkHint.Text.Contains("Continue"))
+            throw new InvalidOperationException("Continue suggested before LAN1 confirmation");
+        Confirmed.IsChecked = true;
+        if (!Next.IsEnabled || !NetworkHint.Text.Contains("Continue") || !NetworkHint.Text.Contains("temporary"))
+            throw new InvalidOperationException("Missing automatic setup instruction");
+        SetLanguage(false);
+        if (!Next.IsEnabled || !NetworkHint.Text.Contains("继续") || !NetworkHint.Text.Contains("授权"))
+            throw new InvalidOperationException("Language switch lost IP setup instruction");
+        CheckViewport(Next, "automatic-confirmed");
+        Confirmed.IsChecked = false;
+        if (Next.IsEnabled || !NetworkHint.Text.Contains("勾选") || NetworkHint.Text.Contains("继续"))
+            throw new InvalidOperationException("Stale automatic setup instruction");
         Confirmed.IsChecked = true;
         SetupUnverified(pending with { Label = "Auto" });
         if (Confirmed.IsChecked == true || !Confirmed.IsEnabled || Next.IsEnabled || Automatic ||

@@ -45,7 +45,7 @@ public partial class Wizard
 
     static UiText Compatibility(Images.Contents info, string profile)
     {
-        if (!info.Accepts(profile)) return new UiText("布局或大小不匹配，请更换固件。", "Wrong layout or size. Choose different firmware.");
+        if (!info.Accepts(profile)) return new UiText("布局或大小不匹配，请更换固件", "Wrong layout or size. Choose different firmware.");
         if (profile == "qwrt") return new UiText(
             "QWRT 可能擦除 CDT，导致无法启动。\n解锁方法：10 秒内短按 Reset 5 次。",
             "QWRT may erase CDT and prevent booting.\nSession unlock: press Reset 5 times within 10 seconds.");
@@ -65,8 +65,8 @@ public partial class Wizard
     }
 
     static UiText EraseWarning(bool rebuild) => rebuild
-        ? new UiText("原系统、配置和用户数据将丢失。请先备份。", "The system, settings and user data will be lost. Back up first.")
-        : new UiText("将清空系统和配置。", "Erases the system and settings.");
+        ? new UiText("原系统、配置和用户数据将丢失，请先备份", "Back up first. The system, settings and user data will be lost.")
+        : new UiText("将清空系统和配置", "Erases the system and settings.");
 
     void UpdateImpact()
     {
@@ -99,9 +99,9 @@ public partial class Wizard
                 "\nLimits: kernel 32 MiB · rootfs 512 MiB · image 545 MiB\np29: 1 GiB overlay · Mount p42 user_data (4.70 GiB) manually.");
         }
         else if (device.Profile == "expanded")
-            impact += new UiText("覆盖第 25 分区 stock_hlos。", " Overwrites partition 25 (stock_hlos).");
+            impact += new UiText("\n覆盖第 25 分区 stock_hlos", "\nOverwrites partition 25 (stock_hlos).");
         else if (!keep && (device.Large || device.Factory != ""))
-            impact += new UiText("覆盖第 25 分区的旧内核，不恢复原厂系统和数据。", " Overwrites the old kernel on partition 25. Does not restore stock firmware or data.");
+            impact += new UiText("\n覆盖第 25 分区的旧内核，不恢复原厂系统和数据", "\nOverwrites the old kernel on partition 25. Does not restore stock firmware or data.");
         Caption(Impact, impact);
         Caption(InstallHint, EraseWarning(rebuild));
         PartitionDetails.IsExpanded = false;
@@ -146,7 +146,7 @@ public partial class Wizard
             Recovery.Phase.Reconcile or Recovery.Phase.AwaitWrite => new UiText("正在确认写入结果", "Checking write result"),
             _ => throw new InvalidOperationException()
         };
-        Present(Press, text, new UiText("勿断电、拔线、重启或退出助手。", "Do not disconnect power or Ethernet, reboot or exit."));
+        Present(Press, text, new UiText("勿断电、拔线、重启或退出助手", "Do not disconnect power or Ethernet, reboot or exit."));
         Log(text);
     }
 
@@ -168,7 +168,7 @@ public partial class Wizard
         if (package.Pin == null)
             effect += T("\n来源未验证，请确认可信且兼容。", "\nSource unverified. Use only trusted, compatible firmware.");
         var erase = EraseWarning(rebuild);
-        return effect + "\n" + erase.Get(english) + T("备份不保证还原。", " Recovery is not guaranteed.");
+        return effect + "\n" + erase.Get(english) + T("\n备份不保证还原", "\nRecovery is not guaranteed.");
     }
 
     async void InstallNow(object sender, RoutedEventArgs e)
@@ -252,7 +252,7 @@ public partial class Wizard
         outcome = Outcome.Written;
         Records.IsExpanded = false;
         if (temporary != null)
-            Caption(RestoreTip, new UiText("点击「完成」将恢复自动获取 IP（DHCP）。", "Click Finish to restore automatic IP assignment (DHCP)."));
+            Caption(RestoreTip, new UiText("点击「完成」将恢复自动获取 IP（DHCP）", "Click Finish to restore automatic IP assignment (DHCP)."));
         Navigate(Success);
         Log(new UiText("固件写入完成。等待设备自动重启，登录后核对系统版本。", "Firmware written. Wait for an automatic reboot, then sign in and verify the system version."));
     }

@@ -34,12 +34,12 @@ public partial class Wizard
         Register(Brand, "Flash Assistant");
         Register(ProjectLink, "GitHub ↗");
         Register(ConnectTitle, "Connect to LAN1");
-        Register(DisconnectTip, "Disconnect other networks. Disable sharing, bridging and forwarding.");
+        Register(DisconnectTip, "Disconnect other networks and disable sharing, bridging and forwarding.");
         Register(RefreshButton, "Refresh");
         Register(IpLabel, "PC IPv4");
         Register(MaskLabel, "Subnet mask");
         Register(CopyHint, "Click to copy");
-        Register(SetupHint, " · For manual setup, leave gateway and DNS blank. Save, then click Refresh.");
+        Register(SetupHint, " · Leave gateway and DNS blank for manual setup. Save, then click Refresh.");
         Register(AutoLabel, "Set IP automatically");
         Register(ConfirmLabel, "Connected directly to LAN1");
         Register(Next, "Continue");
@@ -49,7 +49,7 @@ public partial class Wizard
         Register(FullBackup, "All partitions (slower)");
         Register(Pick, "Choose Folder");
         Register(EmptyPath, "Backup folder");
-        Register(FolderNote, "Backups contain device keys. Save locally. Do not sync or share.");
+        Register(FolderNote, "Backups contain device keys. Save them locally without syncing or sharing.");
         Register(BackupOnly, "Backup Only");
         Register(Start, "Boot & Back Up");
         Register(ChooseImage, "Choose Other Firmware…");
@@ -64,12 +64,12 @@ public partial class Wizard
         Register(Stop, "Stop");
         Register(CopyDiagnostics, "Copy Diagnostic Summary");
         Register(CompleteTitle, "Complete");
-        Register(CompleteHint, "Firmware written. Keep power and Ethernet connected.");
+        Register(CompleteHint, "Keep power and Ethernet connected.");
         Register(RebootHint, "Wait for the router to reboot automatically, then click Finish.");
         Register(LoginTitle, "First login");
         Register(RestoreTip, "After exiting, restore the original adapter settings, including DNS.");
         Register(LoginTip, "See firmware release notes for address and login.");
-        Register(PasswordTip, "Check model and version. Set admin and Wi-Fi passwords.");
+        Register(PasswordTip, "Check the model and version, then set admin and Wi-Fi passwords.");
         Register(FinishInstall, "Finish");
         SetLanguage(UseEnglish);
     }

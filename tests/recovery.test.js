@@ -612,8 +612,10 @@ async function checkUpdate() {
     assert.equal(p.context.updateDigest, digest);
     assert.ok(!p.get('confirm-update').open && !p.posts.length);
     const expectedSize = state.layout === 'large' ? /4 MiB/ : /32 MiB/;
-    assert.match(p.visible('warning-copy').textContent, expectedSize);
-    assert.match(p.visible('warning-copy').textContent, /备份.*断电.*无法启动/);
+    assert.match(p.visible('boot-note').textContent, expectedSize);
+    assert.ok(p.get('source-note').hidden && p.get('power-note').hidden);
+    assert.match(p.visible('warning-copy').textContent, /断电.*无法启动/);
+    assert.match(p.visible('boot-note').textContent, /备份.*下载/);
     save.emit('click'); save.emit('click');
     doc.createElement = create;
     assert.deepEqual(urls, [`/backup/partition-${state.layout === 'large' ? 27 : 40}.bin`]);
@@ -639,7 +641,7 @@ async function checkUpdate() {
     assert.ok(p.get('confirm-update').open);
     p.visible('dialog-en').emit('click');
     assert.match(p.visible('confirm-risk').textContent, /backup.*rollback/i);
-    assert.match(p.visible('warning-copy').textContent, expectedSize);
+    assert.match(p.visible('boot-note').textContent, expectedSize);
     assert.match(p.visible('file-help').textContent, /origin|source/i);
     assert.doesNotMatch(p.get('confirm-risk').textContent, /CDT/);
     assert.match(p.get('confirm-target').textContent, /P(27|40).*system/);
@@ -861,6 +863,12 @@ async function checkLanguages() {
   ]) {
     const p = await page({}, partitions(), '#firmware', navigator);
     assert.equal(p.context.document.documentElement.lang, expected);
+    assert.match(p.visible('warning-copy').textContent, expected === 'en' ? /rootfs_data.*undone/ : /rootfs_data.*不可回滚/);
+    assert.match(p.visible('power-note').textContent, expected === 'en' ? /power.*Ethernet.*reboot/ : /断电.*拔线.*重启/);
+    assert.match(p.visible('source-note').textContent, expected === 'en' ? /trusted.*CRC32.*origin/ : /可信.*CRC32.*来源/);
+    assert.equal(p.get('source-note').parent, p.get('file-help').parent);
+    assert.ok(p.get('boot-note').hidden);
+    assert.equal(p.get('power-note').parent, p.get('upload-button').parent);
     assert.equal(p.visible('view-title').textContent, expected === 'en' ? 'Flash Firmware' : '刷入固件');
   }
   assert.ok(html.includes('<meta name="sbe-recovery" content="SBE1V1K">'));
@@ -869,7 +877,7 @@ async function checkLanguages() {
   assert.equal(context.document.title, 'SBE1V1K Recovery Center');
   assert.equal(get('lang-en').getAttribute('aria-pressed'), 'true');
   assert.match(get('device-layout').textContent, /Mainline/);
-  assert.match(get('warning-copy').textContent, /rootfs_data.*CRC32.*origin/);
+  assert.match(get('source-note').textContent, /CRC32.*origin/);
   assert.doesNotMatch(html, /update-digest|SHA256SUMS|粘贴|Paste hash/);
   for (const el of nodes) {
     if (!el['data-lang']) assert.doesNotMatch(el.textContent + (el['aria-label'] || ''), /\p{Script=Han}/u, el.id);
@@ -1475,8 +1483,9 @@ async function main() {
   assert.ok(p.get('view-copy').hidden, 'hide setup guidance after choosing firmware');
   assert.equal(p.get('state').getAttribute('data-tone'), 'success');
   assert.equal(p.get('status-message').hidden, true, 'do not repeat file checks');
-  assert.match(p.visible('warning-copy').textContent, /rootfs_data.*回滚.*断电.*重启/);
-  assert.match(p.visible('warning-copy').textContent, /CRC32.*不验证来源.*可信固件/);
+  assert.match(p.visible('warning-copy').textContent, /rootfs_data.*回滚/);
+  assert.match(p.visible('power-note').textContent, /断电.*重启/);
+  assert.match(p.visible('source-note').textContent, /可信.*固件.*CRC32.*无法验证来源/);
   assert.ok(html.indexOf('id="warning-copy"') < html.indexOf('id="upload-button"'));
   assert.equal(p.posts.length, 0);
   flashFirmware(p);
@@ -1630,7 +1639,7 @@ async function main() {
     const device = partitions();
     const r = await page({}, device);
     await r.select(image());
-    assert.match(r.visible('warning-copy').textContent, /CRC32.*不验证来源.*可信固件/);
+    assert.match(r.visible('source-note').textContent, /可信.*固件.*CRC32.*无法验证来源/);
     const flash = r.get('upload-button');
     assert.equal(flash.disabled, false);
     const online = r.context.fetch;

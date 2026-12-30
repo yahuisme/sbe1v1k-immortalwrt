@@ -306,7 +306,7 @@ class PublishTests(unittest.TestCase):
         visible = ''.join(''.join(child.itertext()) for child in page if child is not details)
         for cue in ('自动重启', '断电', '拔线', '再点击「完成」'):
             self.assertIn(cue, visible)
-        for cue in ('刷机完成', '固件写入完成', '自动重启', '恢复网卡原设置', '固件发布说明', '核对'):
+        for cue in ('刷机完成', '请勿断电或拔线', '自动重启', '恢复网卡原设置', '固件发布说明', '核对'):
             self.assertIn(cue, ''.join(page.itertext()))
         self.assertEqual([(b.text, b.get('Click')) for b in page.iter() if b.tag.endswith('}Button')],
                          [('完成', 'Finish')])
@@ -358,6 +358,13 @@ class PublishTests(unittest.TestCase):
         _, nodes = self.wizard_nodes()
         self.assertIn('NetworkHint', list(nodes))
         self.assertIn(nodes['NetworkHint'], nodes['Connection'].iter())
+        wizard = (assistant / 'Wizard.xaml.cs').read_text()
+        for event in ('Checked', 'Unchecked'):
+            self.assertEqual(nodes['Confirmed'].get(event), 'UpdateNext')
+        update = wizard.split('void UpdateNext(')[1].split('void SetupUnverified(')[0]
+        self.assertIn('Next.IsEnabled = Connected;', update)
+        self.assertIn('UpdateAutomaticHint();', update)
+        self.assertIn('UpdateAutomaticHint();', wizard.split('void NetworkResult(')[1].split('void UpdateAutomaticHint(')[0])
         self.assertIn('ManualAddress', nodes)
         self.assertEqual(nodes['ManualAddress'].get('Visibility'), 'Collapsed')
         self.assertIn('172.16.252.252', ''.join(nodes['ManualAddress'].itertext()))
@@ -815,7 +822,7 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn('SBE1V1K_REPARTITION', guide)
         _, nodes = self.wizard_nodes()
         hint = ''.join(nodes['InstallHint'].itertext()).strip()
-        self.assertEqual(hint, '将清空系统和配置。')
+        self.assertEqual(hint, '将清空系统和配置')
         options = list(nodes['InstallOptions'].iter()) + list(nodes['WriteBar'].iter())
         order = [options.index(nodes[k]) for k in ('CheckedFile', 'Expanded', 'Impact', 'InstallHint', 'Write')]
         self.assertEqual(order, sorted(order))
@@ -1081,6 +1088,7 @@ class PublishTests(unittest.TestCase):
     def test_plan_and_finish_copy(self):
         _, nodes = self.wizard_nodes()
         self.assertIn('请等待设备自动重启后再点击「完成」', ''.join(nodes['RebootHint'].itertext()))
+        self.assertNotIn('固件写入完成', ''.join(nodes['Success'].itertext()))
         self.assertNotIn('看到', ''.join(nodes['Success'].itertext()))
         details = nodes['PartitionDetails']
         self.assertEqual(details.get('IsExpanded'), 'False')
