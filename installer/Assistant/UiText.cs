@@ -6,6 +6,7 @@ namespace Assistant;
 // translate names, paths, system errors or device responses as UI strings.
 internal sealed record UiText(string Zh, string En)
 {
+    public bool ShowAddress { get; init; }
     public string Get(bool english) => english ? En : Zh;
     public static implicit operator UiText(string literal) => new(literal, literal);
     public static UiText operator +(UiText a, UiText b) => new(a.Zh + b.Zh, a.En + b.En);

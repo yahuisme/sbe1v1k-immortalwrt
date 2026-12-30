@@ -358,7 +358,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261230-r4</span>
+      <span id="tool-version">20261230-r5</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -514,6 +514,7 @@ var pollTimer=null;
 var pollEpoch=0;
 var pollOutcome=0;
 var uploadStarted=false;
+var prepareStopped=false;
 
 var profiles={
   firmware:{
@@ -835,12 +836,14 @@ function restoreNavigation(){
   if(!backupOnly)return false;
   clearSelection();
   uploadButton.disabled=true;
+  if(location.hash!=="#backup")location.replace("#backup");
   if(activeView==="backup")return false;
   setView("backup");
   return true;
 }
 
 function clearSelection(){
+  prepareStopped=false;
   fileInspection++;
   fileInput.value="";
   updateDigest="";
@@ -1032,6 +1035,8 @@ function validateFile(){
   else if(locked)setState(["已锁定","Locked"],"idle");
   else if(error)setState(["未通过","Invalid"],"error");
   else if(selectedFileFormat==="pending")setState(["检查中","Checking"],"idle");
+  else if(!uploadButton.disabled&&prepareStopped)
+    setState(["已停止","Stopped"],"idle",combine(noUpload,["核对文件后可重试。","Check the file before you retry."]));
   else if(!uploadButton.disabled&&review)setState(["核对兼容性","Check compatibility"],"review",
     firmwareInfo.layout==="unknown"?["未声明布局，请核对启动和升级支持。","No layout specified. Check boot and upgrade support."]:"");
   else if(!uploadButton.disabled)setState(["待确认","Review"],"success");
@@ -1294,9 +1299,9 @@ async function pollPreparation(data,epoch){
   pollOutcome=-2;
   busy=false;
   document.getElementById("project-info").inert=false;
+  prepareStopped=true;
   if(restoreNavigation())return;
   setView("firmware");
-  if(canUpload())setState(["已停止","Stopped"],"idle",combine(noUpload,["核对文件后可重试。","Check the file before you retry."]));
 }
 
 var readingStatus=false;
@@ -1446,6 +1451,7 @@ function startWrite(){
   possibleWrite=false;
   writeSeen=false;
   checkingPrepare=false;
+  prepareStopped=false;
   // Bind even a lost receipt to this write, not a previous upload of the same size.
   updateId=Array.from(window.crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,"0")).join("");
   if(updateMode){
@@ -1539,7 +1545,8 @@ window.addEventListener("beforeunload",function(event){
 });
 window.addEventListener("hashchange",function(){
   var view=location.hash.substring(1)||"firmware";
-  if(view!==activeView)setView(view);
+  if(backupOnly&&view!=="backup")location.replace("#backup");
+  else if(view!==activeView)setView(view);
 });
 
 var readingAbout=null;

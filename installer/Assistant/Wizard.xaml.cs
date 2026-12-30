@@ -323,17 +323,20 @@ public partial class Wizard : Window
         if (error != null) Confirmed.IsChecked = false;
         Confirmed.IsEnabled = error == null;
         waitingForIsolation = error == Link.OtherNetwork;
-        ManualAddress.Visibility = !waitingForIsolation && (error != null || pending) ? Visibility.Visible : Visibility.Collapsed;
+        bool auto = Automatic || temporary != null;
+        bool addressError = error?.ShowAddress == true;
+        bool showAddress = addressError || (!auto && !waitingForIsolation && (error != null || pending));
+        ManualAddress.Visibility = showAddress ? Visibility.Visible : Visibility.Collapsed;
+        if (temporary != null && addressError)
+            error = error! + new UiText("请先退出助手再手动调整。", " Exit the assistant before changing settings.");
         Caption(NetworkHint, error ?? reason ?? (pending ? PowerOnCheck : IpVerified));
         NetworkHint.Foreground = error != null ? Brushes.Firebrick : pending ? Brushes.DarkSlateGray : Brushes.DarkGreen;
         NetworkHint.Visibility = Visibility.Visible;
-        bool auto = Automatic || temporary != null;
         bool recheck = Adapters.SelectedItem is Link selected && unverifiedSetup?.SameAdapter(selected) == true;
         Caption(ConfirmLabel, auto || error != null || !pending ? DirectConnection
             : recheck
                 ? new UiText("已核对 IP 并直连 LAN1", "IP checked · Direct LAN1 connection")
                 : new UiText("已手动设置 IP 并直连 LAN1", "Manual IP set · Direct LAN1 connection"));
-        if (auto) ManualAddress.Visibility = Visibility.Collapsed;
         if (recheck && pending && error == null && !auto)
             Caption(NetworkHint, new UiText("请核对 IP 和掩码，退出后手动恢复原设置。",
                 "Check the IP and mask below. Restore your original settings after exit."));

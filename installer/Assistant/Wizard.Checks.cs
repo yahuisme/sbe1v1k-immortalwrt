@@ -20,7 +20,7 @@ public partial class Wizard
         try
         {
             bool pending = Link.CheckAddress(link.Index == 3 ? OperationalStatus.Down : OperationalStatus.Up,
-                allowDown, true, [address]);
+                allowDown, true, link.Label == "Multiple" ? [address, CachedApipa] : [address]);
             int? stored = link.Label == "Auto" ? 1 : null;
             return (null, pending, pending ? AdapterLease.SetupReason(stored, true, [address]) : null);
         }
@@ -751,6 +751,7 @@ public partial class Wizard
             CheckSteps(4);
             if (ProgressLabel.Text != "" || Activity.Visibility != Visibility.Collapsed ||
                 Summary().Contains("result=Unconfirmed") != unknown || attempted != unknown || writeRequestConfirmed != (!refused && last == Recovery.Phase.AwaitWrite) ||
+                Cue.Text.Contains("手动恢复网卡原设置") != !unknown ||
                 Cue.Text.Contains("退出核对版本") != writeRequestConfirmed ||
                 Cue.Text.Contains("未确认最终写入请求") != (unknown && !writeRequestConfirmed) ||
                 !Equals(Stop.Content, unknown ? "退出说明" : "退出助手"))
@@ -774,6 +775,7 @@ public partial class Wizard
         CheckViewport(Stop, "failed-exit");
         if (!attempted || !writeRequestConfirmed || !writeFailed || completed || installing ||
             Status.Text != "设备报告写入失败" || Cue.Text.Contains("自动重启") || !Cue.Text.Contains("保持供电") ||
+            Cue.Text.Contains("恢复网卡") ||
             !Equals(Stop.Content, "退出说明") || InstallOptions.Visibility != Visibility.Collapsed)
             throw new InvalidOperationException("Device failure must not await reboot or allow retry");
         done = null;
@@ -862,6 +864,13 @@ public partial class Wizard
         exit.ListAdapters([invalid, valid]);
         if (exit.Adapters.IsEnabled || !ReferenceEquals(exit.Adapters.SelectedItem, valid) || !exit.NetworkHint.Text.Contains("退出"))
             throw new InvalidOperationException("Adapter not pinned to temporary lease");
+        exit.ListAdapters([valid with { Label = "Multiple" }]);
+        if (exit.Confirmed.IsEnabled || exit.ManualAddress.Visibility != Visibility.Visible ||
+            !exit.NetworkHint.Text.Contains("IPv4") || !exit.NetworkHint.Text.Contains("退出"))
+            throw new InvalidOperationException("Missing address guidance for a temporary adapter");
+        exit.ListAdapters([valid with { Label = "Other network" }]);
+        if (exit.ManualAddress.Visibility != Visibility.Collapsed || !exit.NetworkHint.Text.Contains("VPN"))
+            throw new InvalidOperationException("Isolation failure prompted manual IP changes");
         exit.ListAdapters([invalid]);
         if (exit.Adapters.SelectedItem != null || exit.Next.IsEnabled || !exit.Notice.Text.Contains("退出"))
             throw new InvalidOperationException("Switched away from missing temporary adapter");

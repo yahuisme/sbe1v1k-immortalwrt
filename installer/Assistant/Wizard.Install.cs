@@ -231,7 +231,7 @@ public partial class Wizard
                            : new UiText("可安全退出。请根据「运行记录」排查原因。", "You can exit safely. Check the Activity Log for details.")) +
                 (writeRequestConfirmed ? new UiText("\n设备已接受写入请求。请等待自动重启后再退出核对版本。", "\nFinal write request acknowledged. Wait for the router to reboot automatically, then exit and verify the version.")
                     : attempted ? new UiText("\n未确认最终写入请求，请保留窗口。", "\nFinal write request unconfirmed. Keep this window open.") : "") +
-                (attempted ? new UiText("\n查看「运行记录」。", "\nSee Activity Log.") : ""));
+                (attempted ? new UiText("\n查看「运行记录」。", "\nSee Activity Log.") : ExitNetworkHint()));
             Symbol.Stroke = System.Windows.Media.Brushes.Firebrick;
             Halo.Fill = System.Windows.Media.Brushes.MistyRose;
             Caption(Stop, attempted ? new UiText("退出说明", "Exit Instructions") : new UiText("退出助手", "Exit Assistant"));

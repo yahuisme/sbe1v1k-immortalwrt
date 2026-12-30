@@ -169,7 +169,7 @@ async function page(overrides = {}, rows = partitions(), hash = '#firmware', nav
     querySelectorAll: selector => selector === '.nav-button' ? nav : nodes.filter(el => el.getAttribute(selector.slice(1, -1)) !== undefined),
     querySelector: selector => selector === '.file-picker' ? new Element() :
       nav.find(el => selector === `[data-view="${el['data-view']}"]`), createElement: () => new Element()},
-    location: {hash, replace(value) { this.hash = value; }}, window: Object.assign(new Element(), {crypto: require('node:crypto').webcrypto}), XMLHttpRequest: XHR,
+    location: {hash, replacements: 0, replace(value) { this.replacements++; this.hash = value; }}, window: Object.assign(new Element(), {crypto: require('node:crypto').webcrypto}), XMLHttpRequest: XHR,
     FileReader: class extends Element {
       async readAsArrayBuffer(file) { this.result = await file.arrayBuffer(); this.emit('load'); }
     },
@@ -770,8 +770,27 @@ async function checkPreparation() {
   assert.equal(stopped.context.activeView, 'backup');
   assert.ok(stopped.nav[0].disabled && stopped.nav[1].disabled && !stopped.nav[2].disabled);
   assert.equal(stopped.visible('partition-select').disabled, false);
+  assert.equal(stopped.context.location.hash, '#backup');
+  assert.equal(stopped.context.location.replacements, 1);
   assert.equal(stopped.context.selectedFile, null);
   assert.equal(stopped.posts.length, 1);
+  // A second disconnect during the final /about check must not erase the retry cue.
+  const retryPage = await begin(), connected = retryPage.context.fetch;
+  Object.assign(retryPage.status, {phase: -2, error: 1});
+  retryPage.context.fetch = async url => url === '/about' ? {ok: false} : connected(url);
+  retryPage.posts[0].emit('error'); await flush();
+  assert.ok(retryPage.get('upload-button').disabled);
+  retryPage.context.fetch = connected;
+  await retryPage.timers[1000](); await retryPage.timers[1000]();
+  assert.equal(retryPage.visible('state').textContent, '已停止');
+  assert.match(retryPage.visible('status-message').textContent, /未上传.*未写入.*重试/);
+  retryPage.get('upload-button').emit('click');
+  assert.ok(retryPage.get('confirm-update').open);
+  retryPage.get('cancel-update').emit('click');
+  await retryPage.select(image());
+  assert.doesNotMatch(retryPage.get('state').textContent, /已停止/);
+  assert.equal(retryPage.posts.length, 1);
+
   const idle = await begin(), online = idle.context.fetch;
   // Phase zero alone also covers a queued prepare. Storage must be available.
   idle.context.fetch = async url => url === '/partitions' ? {ok: false, status: 409} : online(url);
@@ -892,6 +911,11 @@ async function checkLanguages() {
   assert.ok(warned, 'unconfirmed write still warns on exit');
   const q = await page({install_block: 'env_crc'}, partitions(), '#uboot', {language: 'de'});
   assert.equal(q.get('view-title').textContent, 'Partition Backup');
+  assert.equal(q.context.location.hash, '#backup');
+  q.context.location.hash = '#firmware';
+  q.context.window.emit('hashchange');
+  assert.equal(q.context.location.hash, '#backup');
+  assert.equal(q.context.activeView, 'backup');
   assert.match(q.get('device-layout').textContent, /CRC.*backup only/i);
   const picker = q.get('partition-select');
   picker.value = 'partition-40'; picker.emit('change');

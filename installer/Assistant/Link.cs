@@ -66,27 +66,28 @@ internal sealed record Link(string Id, int Index, string Label, string Mac)
         if (allowDown && status == OperationalStatus.Down) return true;
         if (status != OperationalStatus.Up) throw new UiText("请检查 LAN1 链路。",
             "Check the LAN1 connection.").Io();
+        static IOException AddressError(UiText text) => (text with { ShowAddress = true }).Io();
         if (addresses.Length == 0)
         {
-            throw (dhcpEnabled
+            throw AddressError(dhcpEnabled
                 ? new UiText("未检测到 IPv4，网卡显示 DHCP 已开启。请核对手动设置。", "No IPv4 address. DHCP is enabled. Check your manual settings.") :
-                new UiText("未检测到 IPv4，请核对网卡设置后刷新。", "No IPv4 address. Check the adapter and click Refresh.")).Io();
+                new UiText("未检测到 IPv4，请核对网卡设置后刷新。", "No IPv4 address. Check the adapter and click Refresh."));
         }
         if (addresses.Length != 1)
-            throw new UiText($"检测到 {addresses.Length} 个 IPv4 地址（{addresses[0].Address}、{addresses[1].Address}），请只保留下方地址。",
-                $"Found {addresses.Length} IPv4 addresses ({addresses[0].Address}, {addresses[1].Address}). Keep only the address shown below.").Io();
+            throw AddressError(new UiText($"检测到 {addresses.Length} 个 IPv4 地址（{addresses[0].Address}、{addresses[1].Address}），请只保留目标地址。",
+                $"Found {addresses.Length} IPv4 addresses ({addresses[0].Address}, {addresses[1].Address}). Keep only the target address."));
         var ip = addresses[0];
         string current = $"{ip.Address}/{ip.PrefixLength}";
         // The interface flag does not identify how this particular address was assigned.
         if (ip.Prefix == PrefixOrigin.Dhcp || ip.Suffix == SuffixOrigin.OriginDhcp)
-            throw new UiText($"当前地址 {current} 由 DHCP 分配，请改为手动设置。",
-                $"DHCP assigned {current}. Set the address manually.").Io();
+            throw AddressError(new UiText($"当前地址 {current} 由 DHCP 分配，需手动设置。",
+                $"DHCP assigned {current}. A manual address is required."));
         if (!ip.Address.Equals(Boot) || ip.PrefixLength != 16)
-            throw new UiText($"当前地址为 {current}，请核对 IPv4 和子网掩码。",
-                $"Current address: {current}. Check the IPv4 address and subnet mask.").Io();
+            throw AddressError(new UiText($"当前地址为 {current}，请核对 IPv4 和子网掩码。",
+                $"Current address: {current}. Check the IPv4 address and subnet mask."));
         if (ip.Prefix != PrefixOrigin.Manual || ip.Suffix != SuffixOrigin.Manual)
-            throw new UiText($"无法确认 {current} 为手动设置，请核对网卡后刷新。",
-                $"Cannot verify that {current} was set manually. Check the adapter and click Refresh.").Io();
+            throw AddressError(new UiText($"无法确认 {current} 为手动设置，请核对网卡后刷新。",
+                $"Cannot verify that {current} was set manually. Check the adapter and click Refresh."));
         if (ip.State != DuplicateAddressDetectionState.Preferred)
             throw (ip.State == DuplicateAddressDetectionState.Duplicate
                 ? new UiText($"地址 {current} 冲突，请检查直连设备。", $"Address conflict: {current}. Check the connected device.") : new UiText($"地址 {current} 尚未就绪，请稍后刷新。", $"Address {current} is not ready. Click Refresh in a moment.")).Io();
