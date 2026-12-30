@@ -42,13 +42,16 @@ internal static partial class Recovery
 
     // Bound each GET (including the streamed ART body) without extending the
     // enclosing idle timer or install deadline. Validation and POSTs never retry.
-    static async Task<string> InstallRead(Func<CancellationToken, Task<string>> get, CancellationToken token)
+    static async Task<string> InstallRead(Func<CancellationToken, Task<string>> get, CancellationToken token,
+        bool fastPoll = false)
     {
         for (int attempt = 1; ; attempt++)
         {
             token.ThrowIfCancellationRequested();
             using var read = CancellationTokenSource.CreateLinkedTokenSource(token);
-            read.CancelAfter(TimeSpan.FromSeconds(45));
+            // Success is visible for only 3 s before reboot. Leave the last GET
+            // its full budget in case the device is still busy with an eMMC operation.
+            read.CancelAfter(fastPoll && attempt < 3 ? 1500 : 45000);
             try
             {
                 string value = await get(read.Token);
@@ -183,7 +186,8 @@ internal static partial class Recovery
             wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));
             while (true)
             {
-                using var status = JsonDocument.Parse(await InstallRead(ct => Read(client, "/status", ct, install: true), wait.Token));
+                using var status = JsonDocument.Parse(await InstallRead(
+                    ct => Read(client, "/status", ct, install: true), wait.Token, fastPoll: reboot == 1));
                 RequireUniqueFields(status.RootElement);
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
                 if (status.RootElement.GetProperty("update_sha256").GetString() != "" ||

@@ -358,7 +358,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261230-r1</span>
+      <span id="tool-version">20261230-r2</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -1193,11 +1193,9 @@ function receiving(){
 }
 
 function updateServerProgress(data){
-  var phase=data.phase||0;
-  if(phase!==1&&phase!==2)return;
-  if(phase===2&&!updateMode&&!data.erase_total)return receiving();
-  var erase=data.erase_total?data.erase_done*100/data.erase_total:0;
-  var write=data.write_total?data.write_done*100/data.write_total:0;
+  var phase=data.phase;
+  var erase=data.erase_done*100/data.erase_total;
+  var write=data.write_done*100/data.write_total;
   setProgress("erase",erase,erase===100?"complete":phase===1?"active":"");
   setProgress("write",write,phase===2?"active":"");
   if(phase===1){
@@ -1317,10 +1315,14 @@ async function pollStatus(epoch){
     }
     var sizeMatches=selectedFile&&data.write_total===selectedFile.size;
     var eraseSteps=updateMode?1000:3000;
+    var planned=sizeMatches&&data.erase_total===eraseSteps&&data.total===eraseSteps+data.write_total;
+    var consistent=planned&&Number.isSafeInteger(data.erase_done)&&Number.isSafeInteger(data.write_done)&&
+      data.erase_done>=0&&data.erase_done<=eraseSteps&&data.write_done>=0&&data.write_done<=data.write_total&&
+      (data.write_done===0||data.erase_done===eraseSteps)&&data.done===data.erase_done+data.write_done&&data.done>=lastDone;
     if(data.phase===-2&&!writeSeen&&data.error===1&&data.in_progress===0&&data.ok===0&&data.reboot===0&&
        data.prepared===0&&data.done===0&&data.write_done===0&&data.erase_done===0&&
        ((data.erase_total===0&&data.total===0&&data.write_total===(updateMode?0:selectedFile.size))||
-        (sizeMatches&&data.erase_total===eraseSteps&&data.total===eraseSteps+data.write_total))){
+        planned)){
       stopPolling();
       pollOutcome=-2;
       freezeProgress();
@@ -1330,21 +1332,21 @@ async function pollStatus(epoch){
       return;
     }
     var idle=data.in_progress===0&&data.error===0;
-    if(data.phase===-1&&data.error===1&&data.in_progress===0&&data.ok===0&&data.reboot===0&&data.prepared===0){
+    if(data.phase===-1&&consistent&&data.error===1&&data.in_progress===0&&data.ok===0&&data.reboot===0&&data.prepared===0){
       failOperation(["写入失败","Write Failed"],["分区可能已被改写，设备不会自动重启。","Partitions may have changed. The device will not reboot automatically."]);
     }else if(data.phase<0||data.error){
       unconfirmed(["设备状态不一致。","Inconsistent device status. "]);
-    }else if(data.in_progress){
-      // A stale upload or earlier write sample must not rewind eMMC progress.
-      if(data.done<lastDone||(writeSeen&&data.phase===2&&!data.erase_total))return;
+    }else if(data.in_progress===1&&data.error===0&&data.prepared===0&&data.ok===0&&data.reboot===0){
+      // Firmware phase 2 can also be RAM validation. It never extends the eMMC deadline.
+      if(!consistent){
+        if(!writeSeen&&!updateMode&&data.phase===2&&sizeMatches&&data.total===0&&data.erase_total===0&&
+          data.done===0&&data.erase_done===0&&data.write_done===0)receiving();
+        return;
+      }
+      if(!(data.phase===1&&data.write_done===0||data.phase===2&&data.write_done>0))return;
       if(data.done>lastDone){lastDone=data.done;waitForResult()}
       updateServerProgress(data);
-    }else if(idle&&data.phase===3&&data.ok===1&&data.prepared===0&&
-             Number.isSafeInteger(data.write_total)&&data.write_total>0&&
-             data.erase_total===eraseSteps&&data.erase_done===data.erase_total&&
-             data.write_done===data.write_total&&data.done===data.total&&
-             data.total===data.erase_total+data.write_total&&
-             uploadStarted&&data.reboot===1&&sizeMatches){
+    }else if(idle&&consistent&&data.phase===3&&data.ok===1&&data.prepared===0&&data.reboot===1&&data.done===data.total){
       // A receipt alone is not a verified write.
       pollOutcome=1;
       stopPolling();

@@ -357,12 +357,13 @@ internal static class InstallChecks
             ("lostWrongId",4), ("lostShort",4), ("shortErase",4), ("wrongProgress",4),
             ("unexpectedErase",1), ("webId",4), ("wrongPlan",4), ("progress",4),
             ("bootPartialErase",3), ("bootPlanReset",3), ("emptyWrite",4),
-            ("webWrite",4), ("lostStatus",4), ("transient",4), ("cancelRead",4), ("status400",4),
+            ("webWrite",4), ("lostStatus",4), ("stalledStatus",4), ("transient",4), ("cancelRead",4), ("status400",4),
             ("earlyFailure",4), ("staleFailure",4), ("failedWrite",4), ("badFailureCount",4),
             ("busyFailure",4), ("rebootFailure",4), ("webFailure",4),
             ("stale",4), ("shortWrite",4), ("wrongTotal",4), ("refuseCommit",4) })
         {
             bool keep = plan == Recovery.Plan.SystemOnly;
+            if (fault == "stalledStatus" && (origin != "mainline" || !keep)) continue;
             if (keep && (step == 3 || fault is "initial" or "validation" or "commit" or "refuseCommit")) continue;
             if (!keep && fault is "afterErase" or "afterEraseLoss") continue;
             int expected = keep && step == 4 ? 2 : step;
@@ -410,7 +411,7 @@ internal static class InstallChecks
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
             bool recovered = fault is "commit" or "emptyAck" or "lostAck" ||
                 keep && fault is "upload" or "post503" or "rejected";
-            check(success == (initial || legacyOnly || recovered || fault is "" or "transient" or "progress") && fake.Posts == expected &&
+            check(success == (initial || legacyOnly || recovered || fault is "" or "transient" or "progress" or "stalledStatus") && fake.Posts == expected &&
                 failed == (fault is "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
                 refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot" or "refuseBootPlanned") &&
                 uploadSamples == (expected >= 2 && fault != "beforeBody" ? 1 : 0) &&
@@ -425,7 +426,7 @@ internal static class InstallChecks
             if (step == 4 || legacyOnly)
             {
                 bool acknowledged = fault is not ("lostWrongId" or "lostShort");
-                int reads = fault == "progress" ? 4 : fault is "lostStatus" or "transient" ? 3 : 1;
+                int reads = fault == "progress" ? 4 : fault is "lostStatus" or "transient" ? 3 : fault == "stalledStatus" ? 2 : 1;
                 check(phases.Contains(Recovery.Phase.Reconcile) == (recovered || !acknowledged), "lost receipt must only read status");
                 check(phases.Contains(keep ? Recovery.Phase.UploadAndWrite : Recovery.Phase.Upload) &&
                     phases.Contains(Recovery.Phase.AwaitWrite) == acknowledged &&
@@ -556,6 +557,8 @@ internal static class InstallChecks
             {
                 FinalReads++;
                 if (fault == "cancelRead") { cancel(); ct.ThrowIfCancellationRequested(); }
+                if (fault == "stalledStatus" && FinalReads == 1)
+                    await Task.Delay(Timeout.Infinite, ct);
                 if (fault == "status400") return new(HttpStatusCode.BadRequest);
                 if (fault == "lostStatus" || fault == "transient" && FinalReads == 1)
                     throw new HttpRequestException("final status unavailable");

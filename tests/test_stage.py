@@ -397,7 +397,8 @@ class PublishTests(unittest.TestCase):
     def test_reverse_kernel_guard(self):
         src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         gpt = src.split('static int recovery_write_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
-        condition = 'if (expanded || (!large && active_sbe1v1k_layout != RECOVERY_SBE1V1K_LAYOUT_FACTORY)) {'
+        condition = ("if (expanded ? recovery_sbe1v1k_layout_desc(active_sbe1v1k_layout) != &sbe1v1k_layout_mainline :\n"
+                     "\t    !large && active_sbe1v1k_layout != RECOVERY_SBE1V1K_LAYOUT_FACTORY) {")
         self.assertIn(condition, gpt)
         guard = gpt.split(condition)[1].split('\n\t}')[0]
         self.assertRegex(guard, r'^\s*ret = recovery_invalidate_fit\(desc, layout->kernel_start, verify\);\s+'
@@ -417,6 +418,27 @@ class PublishTests(unittest.TestCase):
         self.assertIn('第 25 分区', Path('installer/Assistant/Wizard.Install.cs').read_text())
         self.assertIn('第 25 分区', Path(GUIDE).read_text())
 
+    def test_shared_loader_migration(self):
+        src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        lba = {k: int(v) for k, v in re.findall(r'^#define RECOVERY_SBE1V1K_(\w+)\s+(\d+)ULL', src, re.M)}
+        start = lba['EXPANDED_KERNEL_START']
+        self.assertIn(start, range(lba['MAINLINE_DATA_START'], lba['MAINLINE_DATA_START'] + lba['MAINLINE_DATA_SIZE']))
+        route = src.split('recovery_change_sbe1v1k_profile(', 1)[1].split('\n}', 1)[0]
+        guard = route.split("if (source == &sbe1v1k_layout_mainline && layout == &sbe1v1k_layout_expanded) {")[1].split("\n\t}")[0]
+        self.assertIn("recovery_get_mmc_part(source->data_part, &desc, &part)", guard)
+        self.assertIn("layout->kernel_start - part.start >= part.size", guard)
+        self.assertRegex(guard, r"blk_dread\(desc, layout->kernel_start, 1, readback\) != 1\)\s+goto out;")
+        self.assertRegex(guard, r"genimg_get_format\(readback\) != IMAGE_FORMAT_INVALID\)\s+goto out;")
+        self.assertNotIn("invalidate_fit", guard)
+        self.assertNotIn("blk_dwrite", guard)
+        self.assertLess(route.index(guard), route.index("recovery_install_chainloader_fit(source,"))
+        self.assertLess(route.index(guard), route.index("recovery_write_sbe1v1k_gpt(layout)"))
+        self.assertIn('source->uboot_start == layout->uboot_start', route)
+        self.assertIn('source->uboot_size == layout->uboot_size', route)
+        self.assertRegex(route, r'if \(shared_slot\) \{\s+ret = recovery_install_chainloader_fit\(source,[^;]+;\s+if \(ret\)\s+goto out;')
+        self.assertRegex(route, r'recovery_verify_sbe1v1k_gpt\(layout, true\);\s+if \(ret\)\s+goto out;\s+active_sbe1v1k_layout = layout_id;')
+        self.assertRegex(route, r'if \(!shared_slot\)\s+ret = recovery_install_chainloader_fit\(layout,')
+
     def test_reprobe_after_firmware_failure(self):
         src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         cleanup = src.split('static void recovery_fail_staged(void)')[-1].split('\n}')[0]
@@ -433,14 +455,16 @@ class PublishTests(unittest.TestCase):
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         route = source.split('recovery_change_sbe1v1k_profile(', 1)[1].split('\n}', 1)[0]
         order = ['recovery_verify_sbe1v1k_gpt(source, true)', 'recovery_boot_image(', 'ENV_PREFLIGHT_BOOT',
+                 'recovery_alloc_loader_buffer(size)', 'recovery_install_chainloader_fit(source,',
                  'if (layout != source)', 'recovery_write_sbe1v1k_gpt(layout)',
-                 'recovery_verify_sbe1v1k_gpt(layout, true)', 'recovery_install_chainloader_fit(',
+                 'recovery_verify_sbe1v1k_gpt(layout, true)', 'active_sbe1v1k_layout = layout_id;',
+                 'recovery_install_chainloader_fit(layout,',
                  'ENV_WRITE_BOOT', 'recovery_apply_sbe1v1k_layout(']
         self.assertEqual(sorted(order, key=route.index), order)
         self.assertIn('!boot_sha256[0]', route)
         gpt = source.split('static int recovery_write_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
         order = ['recovery_read_sbe1v1k_map(', 'header->last_usable_lba = cpu_to_le64(desc->lba - 34)',
-                 'if (fill)', 'recovery_copy_factory_slot(', 'if (expanded || (!large && active_sbe1v1k_layout', 'write_gpt_table(']
+                 'if (fill)', 'recovery_copy_factory_slot(', 'recovery_invalidate_fit(desc, layout->kernel_start, verify)', 'write_gpt_table(']
         self.assertEqual(sorted(order, key=gpt.index), order)
         copy = source.split('static int recovery_copy_factory_slot(', 1)[1].split('\n}', 1)[0]
         order = ['blk_dread(desc, src', 'storage_touched = true', 'blk_dwrite(desc, dst',
@@ -802,6 +826,8 @@ class PublishTests(unittest.TestCase):
         self.assertIn('int done = Field("done");', expect)
         self.assertIn('const int idleMinutes = 4;', expect)
         self.assertIn('wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));', expect)
+        self.assertIn('fastPoll: reboot == 1', expect)
+        self.assertIn('fastPoll && attempt < 3 ? 1500 : 45000', install)
         self.assertIn('done > lastDone', expect)
         self.assertIn('phase != lastPhase', expect)
         self.assertIn('if (complete && phase == -1', expect)
@@ -874,6 +900,7 @@ class PublishTests(unittest.TestCase):
     def test_first_final_ack_loss(self):
         source = Path('installer/Assistant/Tftp.cs').read_text()
         self.assertIn('if (last && onlyTimeouts) return false;', source)
+        self.assertLess(source.index('Ack(buffer.AsSpan(0, n), block - 1)'), source.index('onlyTimeouts = false;'))
         boot = source.split('Task BootAsync(')[1]
         self.assertIn('if (file == Images.Second) return;', boot.split('await Transfer(')[1])
         self.assertIn('Tftp.ReadRequest(packet) != nextFile', Path('installer/Assistant/Dhcp.cs').read_text())
@@ -946,7 +973,9 @@ class PublishTests(unittest.TestCase):
         writer = lease.split('static async Task SetAddress(')[1]
         self.assertIn('if (state != State.Temporary) throw', writer.split('Process.Start(')[0])
         self.assertNotIn('State.Offline', writer.split('catch when (!dhcp)')[1])
-        self.assertIn('if (InspectRestore(link) == State.Temporary)', writer.split('catch when (!dhcp)')[1])
+        self.assertIn('await SetAddress(link, true);', writer.split('catch when (!dhcp)')[1])
+        self.assertLess(writer.index('await WaitForRestore('), writer.index('if (state != State.Temporary) throw'))
+        self.assertIn('down && !restoreSucceeded', lease)
         self.assertIn('PipeOptions.CurrentUserOnly', lease)
         self.assertNotRegex(lease.lower(), r'store=persistent|dnsservers|advfirewall|powershell|cmd\.exe')
         for f in src.glob('*.cs'):

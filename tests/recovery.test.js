@@ -241,7 +241,8 @@ function checkNativeLayouts() {
   const migration = src.split('recovery_change_sbe1v1k_profile(')[1].split('\n}')[0];
   for (const [route, size] of [[migration, 'size'], [update, 'recv_total']]) {
     const reserve = route.indexOf(`readback = recovery_alloc_loader_buffer(${size})`);
-    const firstWrite = route.indexOf(route === migration ? 'recovery_write_sbe1v1k_gpt(' : 'recovery_install_chainloader_fit(');
+    const firstWrite = route.indexOf('recovery_install_chainloader_fit(');
+    if (route === migration) assert.ok(firstWrite < route.indexOf('recovery_write_sbe1v1k_gpt('));
     assert.ok(route.indexOf('recovery_loader_supports(') > 0 && route.indexOf('recovery_loader_supports(') < reserve);
     assert.ok(reserve > 0 && reserve < firstWrite, 'reserve loader readback before GPT or erase');
     assert.match(route.slice(reserve, firstWrite), /if \(!readback\)[^}]*-ENOMEM/);
@@ -642,6 +643,7 @@ async function checkUpdate() {
     if (fault === 'late') await q.advance(91000);
     if (fault === 'missing') q.posts[0].responseText = 'other';
     Object.assign(q.status, {phase: fault === 'erase' ? -1 : -2, error: 1, write_done: 0, erase_done: 0, update_sha256: digest});
+    if (fault === 'erase') Object.assign(q.status, {erase_total: 1000, write_total: bytes.length, total: 1000 + bytes.length});
     if (fault === 'contradiction') Object.assign(q.status, {phase: -1, reboot: 1});
     q.posts[0].emit('load'); await flush();
     if (fault === 'erase') {
@@ -1231,6 +1233,21 @@ async function main() {
     assert.equal(p.posts.length, 2);
   }
 
+  // A broken /status sample must neither extend the deadline nor certify a failed write.
+  for (const fault of ['wrongPlan', 'rewind', 'sum']) {
+    const p = await page();
+    await p.select(image()); flashFirmware(p);
+    p.prepared(); p.posts[0].emit('load'); await flush();
+    Object.assign(p.status, {prepared: 0, phase: 1, in_progress: 1, erase_total: 3000,
+      total: 3000 + p.status.write_total, erase_done: 10, done: 10});
+    await p.timers[500](); await flush();
+    await p.advance(80000);
+    if (fault === 'wrongPlan') Object.assign(p.status, {erase_total: 1000, done: 20, erase_done: 20});
+    else Object.assign(p.status, {phase: -1, error: 1, in_progress: 0, done: fault === 'rewind' ? 5 : 20, erase_done: 5});
+    await p.timers[500](); await flush(); await p.advance(11000);
+    assert.equal(p.visible('view-title').textContent, '写入结果未确认', fault);
+    assert.equal(p.posts.length, 2);
+  }
   const conflict = await page();
   await conflict.select(image());
   flashFirmware(conflict);
@@ -1266,7 +1283,9 @@ async function main() {
   assert.equal(verify.get('progress-detail').textContent, '');
   assert.doesNotMatch(verify.get('row-write').className, /active/);
   // All bytes transferred, but readback is still in phase 2: no early success.
-  Object.assign(verify.status, {prepared: 0, phase: 2, in_progress: 1, erase_total: 3, erase_done: 3, write_done: 8192, write_total: 8192});
+  const verifiedBytes = verify.status.write_total;
+  Object.assign(verify.status, {phase: 2, erase_total: 3000, erase_done: 3000, write_done: verifiedBytes,
+    done: 3000 + verifiedBytes, total: 3000 + verifiedBytes});
   verify.posts[1].emit('load');
   await flush();
   assert.match(verify.visible('status-message').textContent, /等待.*回读.*结果/);
@@ -1293,13 +1312,14 @@ async function main() {
   await missed.advance(20000);
   upload.upload.emit('progress', {lengthComputable: true, loaded: 1, total: 2});
   await missed.advance(20000);
-  Object.assign(missed.status, {prepared: 0, in_progress: 1, phase: 2, erase_total: 3, erase_done: 3, done: 20});
+  Object.assign(missed.status, {prepared: 0, in_progress: 1, phase: 2, erase_total: 3000, erase_done: 3000,
+    write_done: 512, done: 3512, total: 3000 + missed.status.write_total});
   missed.timers[500](); // Device reports a write before the last XHR events.
   await flush();
   assert.match(missed.visible('status-message').textContent, /等待.*完成/);
   // A stale RAM snapshot must not replace eMMC progress.
   const current = {...missed.status};
-  Object.assign(missed.status, {erase_total: 0, erase_done: 0, done: 0});
+  Object.assign(missed.status, {erase_total: 0, erase_done: 0, write_done: 0, done: 0, total: 0});
   missed.timers[500](); await flush();
   assert.equal(missed.get('state').textContent, '写入中');
   assert.equal(missed.get('erase-percent').textContent, '100%');

@@ -59,6 +59,9 @@ internal static class Tftp
                     while (!timeout.IsCancellationRequested && await receive(timeout.Token) is int n)
                     {
                         token.ThrowIfCancellationRequested();
+                        // An ACK queued behind the previous block's retransmission
+                        // is not a reply to this DATA. Keep the original deadline.
+                        if (attempt == 0 && block > 1 && Ack(buffer.AsSpan(0, n), block - 1)) continue;
                         onlyTimeouts = false;
                         confirmed = Ack(buffer.AsSpan(0, n), block);
                         if (confirmed) break;

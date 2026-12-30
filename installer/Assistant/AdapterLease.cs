@@ -229,9 +229,11 @@ internal sealed class AdapterLease
         if (Owned(addresses)) return State.Temporary;
         // A disconnected snapshot alone cannot authorize restoration. After a successful
         // restore, verify DHCP and removal of the static address without waiting for a lease.
+        if (down && !restoreSucceeded)
+            return AutomaticSnapshot(addresses, allowLinkLocal: true) ? State.Offline : State.Other;
         if (!AutomaticSnapshot(addresses, autoPrivate)) return State.Other;
         // Carrier can return before Windows republishes the adapter's IPv4 state.
-        if (!restoreSucceeded && (down || !dhcp && addresses.Length == 0)) return State.Offline;
+        if (!restoreSucceeded && !dhcp && addresses.Length == 0) return State.Offline;
         return dhcp ? State.Dhcp : State.Other;
     }
 
@@ -288,9 +290,11 @@ internal sealed class AdapterLease
             $"interface ipv4 set address name={link.Index} {mode} store=active")
             { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory };
         var issue = RestoreIssue.Command;
+        bool started = false;
         try
         {
             using var process = Process.Start(command) ?? throw new IOException("Cannot start netsh");
+            started = true;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             try { await process.WaitForExitAsync(timeout.Token); }
             catch (OperationCanceledException)
@@ -315,8 +319,9 @@ internal sealed class AdapterLease
         catch when (dhcp) { throw new RestoreFailure(issue); }
         catch when (!dhcp)
         {
-            // Setup hasn't reported readiness, so no flash can have started.
-            if (InspectRestore(link) == State.Temporary) await SetAddress(link, true);
+            // netsh can exit before the temporary address appears. Use the same
+            // bounded observation and ownership checks as a normal restore.
+            if (started) await SetAddress(link, true);
             throw;
         }
     }

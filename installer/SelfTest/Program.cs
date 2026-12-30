@@ -126,6 +126,11 @@ foreach (string fault in new[] { "first", "middle", "last", "empty", "error", "b
             return ValueTask.FromResult<int?>(4);
         }
         if (fault == "cancel" && attempts == 6) cancel.Cancel();
+        if (fault == "first" && attempts == 1 && reads == 1)
+        {
+            new byte[] { 0, 4, 0, 1 }.CopyTo(buffer, 0);
+            return ValueTask.FromResult<int?>(4); // delayed duplicate before final ACK loss
+        }
         if (fault == "retry" && attempts == 1 || fault == "bad" && reads > 1)
             return ValueTask.FromResult<int?>(null);
         if (fault is "bad" or "stale" or "error" or "success" or "retry")

@@ -43,6 +43,11 @@ internal static class LeaseChecks
                 "only Windows-originated link-local addresses qualify offline");
             check(AdapterLease.AfterChange(true, true, [automatic], false, true) == AdapterLease.State.Other,
                 "cached APIPA cannot prove restoration");
+            var pending = AdapterLease.AfterChange(true, true, [automatic], false, false);
+            check(pending == AdapterLease.State.Offline &&
+                await AdapterLease.WaitForRestore(pending, () => AdapterLease.State.Temporary,
+                    () => Task.CompletedTask) == AdapterLease.State.Temporary,
+                "observe cached APIPA until the temporary address reappears");
         }
         var stale = cached with { Prefix = PrefixOrigin.Dhcp, Suffix = SuffixOrigin.OriginDhcp,
             Address = Link.Peer };

@@ -2841,8 +2841,9 @@ static int recovery_write_sbe1v1k_gpt(const struct recovery_sbe1v1k_layout_desc 
 		if (ret)
 			goto out;
 	}
-	/* Reject a stale destination FIT after the GPT switch. */
-	if (expanded || (!large && active_sbe1v1k_layout != RECOVERY_SBE1V1K_LAYOUT_FACTORY)) {
+	/* Mainline/QWRT -> Expanded was checked read-only before P40. */
+	if (expanded ? recovery_sbe1v1k_layout_desc(active_sbe1v1k_layout) != &sbe1v1k_layout_mainline :
+	    !large && active_sbe1v1k_layout != RECOVERY_SBE1V1K_LAYOUT_FACTORY) {
 		ret = recovery_invalidate_fit(desc, layout->kernel_start, verify);
 		if (ret)
 			goto out;
@@ -3694,6 +3695,7 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 		recovery_sbe1v1k_layout_desc(active_sbe1v1k_layout);
 	const struct recovery_sbe1v1k_layout_desc *layout =
 		recovery_sbe1v1k_layout_desc(layout_id);
+	bool shared_slot;
 	u8 *readback = NULL;
 	void *fit;
 	size_t size;
@@ -3715,7 +3717,10 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 	ret = recovery_boot_image(&fit, &size);
 	if (ret)
 		return ret;
-	if (!recovery_loader_supports(layout_id, fit)) {
+	shared_slot = source && source != layout && source->uboot_start == layout->uboot_start &&
+		      source->uboot_size == layout->uboot_size;
+	if (!recovery_loader_supports(layout_id, fit) ||
+	    (shared_slot && !recovery_loader_supports(source->id, fit))) {
 		ret = -EINVAL;
 		goto out;
 	}
@@ -3729,6 +3734,28 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 		goto out;
 	}
 
+	/* New P28 is inside the live Mainline/QWRT overlay. Never zero it
+	 * under the old GPT. Reject a stale boot image before any writes. */
+	if (source == &sbe1v1k_layout_mainline && layout == &sbe1v1k_layout_expanded) {
+		struct disk_partition part;
+		struct blk_desc *desc;
+
+		ret = recovery_get_mmc_part(source->data_part, &desc, &part);
+		if (ret)
+			goto out;
+		ret = -EINVAL;
+		if (desc->blksz != 512 || part.start != source->data_start ||
+		    part.size != source->data_size || layout->kernel_start < part.start ||
+		    layout->kernel_start - part.start >= part.size)
+			goto out;
+		ret = -EIO;
+		if (blk_dread(desc, layout->kernel_start, 1, readback) != 1)
+			goto out;
+		ret = -EINVAL;
+		if (genimg_get_format(readback) != IMAGE_FORMAT_INVALID)
+			goto out;
+	}
+
 	prog_phase = 2;
 	prog_erase_done = 0;
 	prog_erase_total = RECOVERY_MMC_ERASE_PROGRESS_STEPS;
@@ -3738,16 +3765,26 @@ recovery_change_sbe1v1k_profile(struct recovery_status_led_ctrl *status_leds,
 	prog_done = 0;
 	recovery_service_runtime(status_leds);
 
+	/* A failed P40 write must not leave a new GPT with an unverifiable
+	 * previous boot profile. Read back the shared loader before switching. */
+	if (shared_slot) {
+		ret = recovery_install_chainloader_fit(source, status_leds, fit, size, readback);
+		if (ret)
+			goto out;
+	}
 	/* Mainline and QWRT share one GPT. Factory has no target descriptor. */
 	if (layout != source) {
 		ret = recovery_write_sbe1v1k_gpt(layout);
 		if (ret)
 			goto out;
+		/* Backups follow the verified disk even if the environment write fails. */
 		ret = recovery_verify_sbe1v1k_gpt(layout, true);
 		if (ret)
 			goto out;
+		active_sbe1v1k_layout = layout_id;
 	}
-	ret = recovery_install_chainloader_fit(layout, status_leds, fit, size, readback);
+	if (!shared_slot)
+		ret = recovery_install_chainloader_fit(layout, status_leds, fit, size, readback);
 out:
 	free(readback);
 	free(fit);
