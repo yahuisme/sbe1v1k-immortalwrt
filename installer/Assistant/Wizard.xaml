@@ -176,7 +176,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261230-r3" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261230-r4" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -424,11 +424,11 @@
        <TextBlock x:Name="LoginTitle" Foreground="{StaticResource Muted}">首次登录</TextBlock>
       </Expander.Header>
       <StackPanel Margin="0,8,0,0">
-       <TextBlock x:Name="RestoreTip" TextWrapping="Wrap">退出后请手动恢复网卡原设置（包括 DNS）。</TextBlock>
        <TextBlock x:Name="LoginTip" TextWrapping="Wrap" Margin="0,4,0,0">管理地址和账号见固件发布说明。</TextBlock>
        <TextBlock x:Name="PasswordTip" TextWrapping="Wrap" Margin="0,4,0,0">核对型号与版本，设置管理和 Wi-Fi 密码。</TextBlock>
       </StackPanel>
      </Expander>
+     <TextBlock x:Name="RestoreTip" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0">退出后请手动恢复网卡原设置（包括 DNS）。</TextBlock>
      <Button x:Name="FinishInstall" Click="Finish" Style="{StaticResource Primary}">完成</Button>
     </StackPanel>
     <TextBlock x:Name="Notice" Style="{StaticResource Note}" Margin="0,12,0,0" Foreground="#B42318"

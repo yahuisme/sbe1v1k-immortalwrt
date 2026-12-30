@@ -408,7 +408,6 @@ public partial class Wizard : Window
             unverifiedSetup = null;
             Adapters.IsEnabled = false;
             SetAuto(false, true);
-            Caption(RestoreTip, new UiText("点击「完成」后，助手会恢复自动获取 IP。", "Click Finish to restore DHCP."));
         }
         Log(addressPending ? PowerOnCheck : IpVerified);
         ChooseDestination();

@@ -98,6 +98,14 @@ public partial class Wizard
                     if (rect.Width <= 0 || rect.Height <= 0 || rect.Left < -1 || rect.Right > width + 1 ||
                         rect.Top < -1 || rect.Bottom > height + 1 && !(allowShortScroll && size.Height == 416))
                         throw new InvalidOperationException($"Action clipped: {state} {size} {rect}");
+                    if (action == FinishInstall)
+                    {
+                        var tip = Bounds(RestoreTip);
+                        if (RestoreTip.Visibility != Visibility.Visible || tip.Height <= 0 || tip.Width <= 0 ||
+                            tip.Left < -1 || tip.Right > width + 1 || tip.Top < Bounds(LoginDetails).Bottom - 1 ||
+                            tip.Bottom > rect.Top || !RestoreTip.Text.Contains("DNS"))
+                            throw new InvalidOperationException($"Network reminder clipped or incorrect: {state} {tip}");
+                    }
                     if (action == Next)
                     {
                         var option = Bounds(AutoIp);
@@ -868,6 +876,13 @@ public partial class Wizard
         exit.firmware = sample;
         var finished = exit.Published(valid, saved, false);
         await exit.RunInstall(() => { foreach (var phase in full) exit.ReportInstall(phase); return Task.CompletedTask; });
+        foreach (bool en in new[] { false, true })
+        {
+            exit.SetLanguage(en);
+            if (exit.LoginDetails.IsExpanded || !exit.RestoreTip.Text.Contains("DHCP") ||
+                !exit.RestoreTip.Text.Contains(en ? "Finish" : "完成"))
+                throw new InvalidOperationException("Missing DHCP reminder before Finish");
+        }
         var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         exit.Closed += (_, _) => closed.TrySetResult(true);
         exit.FinishInstall.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));

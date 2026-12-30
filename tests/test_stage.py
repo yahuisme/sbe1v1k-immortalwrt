@@ -288,6 +288,8 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(details.get('IsExpanded'), 'False')
         self.assertIn('管理地址和账号见固件发布说明', ''.join(details.itertext()))
         self.assertNotIn(nodes['FinishInstall'], details.iter())
+        self.assertIs(list(page)[list(page).index(nodes['FinishInstall']) - 1], nodes['RestoreTip'])
+        self.assertEqual(nodes['RestoreTip'].get('Visibility', 'Visible'), 'Visible')
         visible = ''.join(''.join(child.itertext()) for child in page if child is not details)
         for cue in ('自动重启', '断电', '拔线', '再点击「完成」'):
             self.assertIn(cue, visible)

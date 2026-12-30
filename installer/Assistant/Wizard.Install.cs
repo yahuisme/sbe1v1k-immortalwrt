@@ -251,6 +251,8 @@ public partial class Wizard
         completed = true;
         outcome = Outcome.Written;
         Records.IsExpanded = false;
+        if (temporary != null)
+            Caption(RestoreTip, new UiText("点击「完成」将恢复自动获取 IP（DHCP）。", "Click Finish to restore automatic IP assignment (DHCP)."));
         Navigate(Success);
         Log(new UiText("固件写入完成。等待设备自动重启，登录后核对系统版本。", "Firmware written. Wait for an automatic reboot, then sign in and verify the system version."));
     }
