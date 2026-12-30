@@ -68,7 +68,8 @@ def key(root, builder):
     versions = set()
     normal_version = False
     platform = root / 'target/linux' / BOARD
-    for p in [platform / 'Makefile', *sorted(platform.glob('*/target.mk'))]:
+    subtargets = sorted(platform.iterdir()) if platform.is_dir() else []
+    for p in [platform / 'Makefile', *(d / 'target.mk' for d in subtargets if d.is_dir())]:
         if p.is_symlink():
             raise ValueError('unsupported linked input: ' + str(p.relative_to(root)))
         if not p.is_file():
@@ -93,7 +94,10 @@ def key(root, builder):
         base = root / name
         if not base.exists():
             raise ValueError('missing input: ' + name)
-        for p in base.rglob('*') if base.is_dir() else [base]:
+        mode = base.lstat().st_mode
+        entries = cache_config.tree_entries(base) if stat.S_ISDIR(mode) else [(base, mode)]
+        for path, mode in entries:
+            p = Path(path)
             rel = p.relative_to(root)
             # Runtime rootfs overlays, consumed by package/base-files/install;
             # not kernel files/patches. Keep base-files.mk and all target.mk.
@@ -114,16 +118,18 @@ def key(root, builder):
             if rel.parts[:2] == ('scripts', 'config') and subprocess.run(
                     ['git', 'check-ignore', '-q', str(rel)], cwd=root).returncode == 0:
                 continue
-            if p.is_symlink():
+            if stat.S_ISLNK(mode):
                 raise ValueError('unsupported linked input: ' + str(rel))
-            if p.is_file():
+            if stat.S_ISREG(mode):
                 if name == '.config':
                     checksum = hashlib.sha256(cache_config.fingerprint_bytes(p.read_bytes()))
                 else:
                     with p.open('rb') as stream:
                         checksum = hashlib.file_digest(stream, 'sha256')
-                records[str(rel)] = (p.stat().st_mode, checksum.hexdigest())
+                records[str(rel)] = (mode, checksum.hexdigest())
                 os.utime(p, (EPOCH, EPOCH))
+            elif not stat.S_ISDIR(mode):
+                raise ValueError('special input: ' + str(rel))
     for name, (mode, checksum) in sorted(records.items()):
         record = json.dumps([name, mode, checksum]).encode()
         digest.update(record)

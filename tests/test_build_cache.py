@@ -444,6 +444,9 @@ class BuildCache(unittest.TestCase):
             item = tools / 'input'
             item.write_bytes(b'original')
             key = cache.key(self.root, 'builder')
+            with patch('os.scandir', side_effect=OSError('scan failed')):
+                with self.assertRaisesRegex(OSError, 'scan failed'):
+                    cache.key(self.root, 'builder')
             config.write_bytes(b'CONFIG_TARGET=y\n# CONFIG_PACKAGE_demo is not set\n')
             self.assertEqual(key, cache.key(self.root, 'builder'))
             item.chmod(item.stat().st_mode ^ 0o100)
@@ -451,6 +454,9 @@ class BuildCache(unittest.TestCase):
             self.assertNotEqual(key, changed)
             item.write_bytes(b'modified')
             self.assertNotEqual(changed, cache.key(self.root, 'builder'))
+            os.mkfifo(tools / 'pipe')
+            with self.assertRaisesRegex(ValueError, 'special input'):
+                cache.key(self.root, 'builder')
 
     def test_toolchain_rejection_identifies_exact_key_only(self):
         for outcome in ('success', 'failure'):

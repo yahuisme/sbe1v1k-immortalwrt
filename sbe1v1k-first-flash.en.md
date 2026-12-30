@@ -106,7 +106,7 @@ Click **Reinstall System** or **Full Install**. Check the target and what will b
 
 ### 05 Complete
 
-Wait for **Firmware written**, not just upload completion. Keep power and Ethernet connected. Don't reboot manually.
+Wait for the Assistant’s **Complete** screen, not just upload completion. **Firmware written** appears in the **Activity Log**. Keep power and Ethernet connected. Don't reboot manually.
 
 **Wait for the router to reboot automatically, then click Finish.** The Assistant can't detect the reboot.
 
@@ -170,7 +170,7 @@ No IP? Set the PC to `172.16.252.252`, mask `255.255.0.0`. Leave gateway and DNS
 
 1. Click **Flash Firmware → Choose Firmware** and select `*-squashfs-sysupgrade.bin`. For other images, [check compatibility](#compatibility) first.
 2. Once recognized, click **Upload and Flash Firmware**. Check the filename and layout, then click **Confirm Flash**. Don't unplug power or Ethernet, refresh or reboot manually.
-3. Wait for **Firmware Flash Complete** and the automatic reboot. Restore the original adapter settings. Follow [First login](#login) to check the version ([192.168.8.1](http://192.168.8.1/) for this build). Don't retry after a [write error](#write-error).
+3. Wait for **Firmware Flash Complete** and the automatic reboot. Use DHCP or an address on the new system's subnet for [first login](#login) ([192.168.8.1](http://192.168.8.1/) for this build). Check the version, then restore the adapter settings. Don't retry after a [write error](#write-error).
 
 <a id="web-uboot"></a>
 
@@ -205,7 +205,7 @@ Only the bootloader changes. The partition table, boot settings, system and conf
 
 | Problem | Action |
 | --- | --- |
-| Can't continue after selecting an adapter | Check [adapter settings](#network), click **Refresh** and reconfirm the connection. |
+| Can't continue after selecting an adapter | Check [adapter settings](#network), click **Refresh** and reconfirm the connection. If prompted to exit first, confirm no write has started and exit before changing settings manually. |
 | Image next to the EXE fails verification | Keep the router off. Download the matching image again. Don't bypass the check by selecting it manually. |
 | Boot timeout | Release Reset as prompted. Check **Activity Log**, LAN1 and inbound firewall rules. |
 | Backup folder ends in `.partial` | Incomplete backup. Stay connected. Use **Retry Backup** only after fixing the cause, while still in recovery and before any write. |
