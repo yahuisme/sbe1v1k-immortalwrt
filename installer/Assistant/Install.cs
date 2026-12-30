@@ -23,7 +23,8 @@ internal static partial class Recovery
 
     internal sealed class QwrtLocked() : UiException(new UiText("QWRT 尚未解锁，未写入。", "QWRT is still locked. Nothing written.")) { }
 
-    internal enum Phase { Check, Prepare, Upload, UploadAndWrite, Repartition, Confirm, Reconcile, AwaitWrite }
+    internal enum Phase { Check, Prepare, Upload, UploadAndWrite, Repartition, EraseBoot, WriteBoot,
+        Confirm, Commit, Reconcile, AwaitWrite, EraseFirmware, WriteFirmware }
     internal sealed class Refused() : UiException(new UiText("设备拒绝了本次操作，未写入。",
         "The device rejected the request. Nothing was written.")) { }
     internal sealed class WriteFailed(bool boot = false) : UiException(boot
@@ -43,7 +44,7 @@ internal static partial class Recovery
     // Bound each GET (including the streamed ART body) without extending the
     // enclosing idle timer or install deadline. Validation and POSTs never retry.
     static async Task<string> InstallRead(Func<CancellationToken, Task<string>> get, CancellationToken token,
-        bool fastPoll = false)
+        int pollMs, bool fastPoll = false)
     {
         for (int attempt = 1; ; attempt++)
         {
@@ -60,7 +61,7 @@ internal static partial class Recovery
             }
             catch (Exception ex) when (attempt < 3 && !token.IsCancellationRequested && TransientRead(ex))
             {
-                await Task.Delay(350, token);
+                await Task.Delay(pollMs, token);
             }
         }
     }
@@ -70,7 +71,7 @@ internal static partial class Recovery
 
     // Keep the checked snapshot and fixed Content-Length. Never reopen the file,
     // buffer another copy or infer a device acknowledgement from a socket write.
-    sealed class FirmwareContent(byte[] image, ByteProgress progress) : HttpContent
+    sealed class FirmwareContent(byte[] image, ByteProgress? progress, CancellationTokenSource? receipt) : HttpContent
     {
         protected override bool TryComputeLength(out long length)
         {
@@ -88,9 +89,15 @@ internal static partial class Recovery
                 int size = Math.Min(131072, image.Length - offset);
                 await stream.WriteAsync(image.AsMemory(offset, size), token);
                 offset += size;
-                progress.Add(size);
+                progress?.Add(size);
             }
-            progress.Finish();
+            if (receipt != null)
+            {
+                // Do not charge connect or upload time against the 3 s reboot window.
+                await stream.FlushAsync(token);
+                receipt.CancelAfter(800);
+            }
+            progress?.Finish();
         }
     }
 
@@ -105,7 +112,7 @@ internal static partial class Recovery
     // One session, no parallel readers or write retries. Only the exact status of
     // the previous POST can arm its successor. Never infer refusal from a lost reply.
     internal static async Task Install(HttpClient client, Backup saved, Images.Package package, Plan plan,
-        InstallReport report, CancellationToken token)
+        InstallReport report, CancellationToken token, int pollMs = 350)
     {
         var source = saved.Device;
         byte[] image = package.Bytes;
@@ -120,7 +127,7 @@ internal static partial class Recovery
         {
             // Before conversion /about describes the source, not the target partitions.
             int required = migrated || !source.ChangesGeometry(target) ? image.Length : 0;
-            var device = CheckProfile(await InstallRead(ct => Read(client, "/about", ct, install: true), token), required, out bool unlocked);
+            var device = CheckProfile(await InstallRead(ct => Read(client, "/about", ct, install: true), token, pollMs), required, out bool unlocked);
             if (device != (migrated ? new Device(target, true, true) : source))
                 throw new UiText("引导或布局与预期不符。",
                     "Unexpected bootloader or partition layout.").Invalid();
@@ -129,7 +136,7 @@ internal static partial class Recovery
                 if (!migrated) throw new QwrtLocked();
                 throw new UiText("QWRT 解锁已失效，未提交固件。", "QWRT unlock lost. Firmware not committed.").Invalid();
             }
-            string json = await InstallRead(ct => Read(client, "/partitions", ct, install: true), token);
+            string json = await InstallRead(ct => Read(client, "/partitions", ct, install: true), token, pollMs);
             var live = Layout.Parse(json, profile: device.Profile, factory: device.Factory);
             string Expected(string name) => saved.Manifest.Single(row => row.FileName == name).Digest;
             if (!large && !live.CanMainline) throw new UiText("容量不足，无法使用目标布局。",
@@ -140,13 +147,14 @@ internal static partial class Recovery
                     "The partition table no longer matches the backup.").Invalid();
             // Compare the device's calibration partition without logging its contents.
             var art = live.Images.Single(p => p.Route == "/backup/partition-20.bin");
-            string artDigest = await InstallRead(ct => Download(client, Stream.Null, art, new byte[131072], ct, install: true), token);
+            string artDigest = await InstallRead(ct => Download(client, Stream.Null, art, new byte[131072], ct, install: true), token, pollMs);
             if (artDigest != Expected(art.FileName))
                 throw new UiText("设备校准数据与本次备份不符。",
                     "Device calibration data does not match this backup.").Invalid();
         }
 
         string writeId = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
+        using var receipt = CancellationTokenSource.CreateLinkedTokenSource(token);
         bool acknowledged = false;
         async Task Post(string path, HttpContent body, bool final = false)
         {
@@ -155,8 +163,9 @@ internal static partial class Recovery
             request.Headers.ConnectionClose = true;
             try
             {
-                using var response = await client.SendAsync(request, token);
-                bool ok = response.StatusCode == HttpStatusCode.OK && await response.Content.ReadAsStringAsync(token) == "OK";
+                var sendToken = final ? receipt.Token : token;
+                using var response = await client.SendAsync(request, sendToken);
+                bool ok = response.StatusCode == HttpStatusCode.OK && await response.Content.ReadAsStringAsync(sendToken) == "OK";
                 if (final) acknowledged = ok;
                 else if (!ok) throw new UiText("设备未确认本次请求。",
                     "The device did not acknowledge the request.").Invalid();
@@ -187,7 +196,7 @@ internal static partial class Recovery
             while (true)
             {
                 using var status = JsonDocument.Parse(await InstallRead(
-                    ct => Read(client, "/status", ct, install: true), wait.Token, fastPoll: reboot == 1));
+                    ct => Read(client, "/status", ct, install: true), wait.Token, pollMs, fastPoll: reboot == 1));
                 RequireUniqueFields(status.RootElement);
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
                 if (status.RootElement.GetProperty("update_sha256").GetString() != "" ||
@@ -241,11 +250,15 @@ internal static partial class Recovery
                 planSeen |= writing;
                 if (phase != lastPhase || done > lastDone)
                 {
+                    // The boot plan may precede erase. Neither it nor RAM validation
+                    // is evidence of bytes written. Never mix erase units and bytes.
+                    if (writing && phase == 1) report(boot ? Phase.EraseBoot : Phase.EraseFirmware, erased, erase);
+                    if (writing && written > 0) report(boot ? Phase.WriteBoot : Phase.WriteFirmware, written, bytes);
                     lastPhase = phase;
                     lastDone = done;
                     wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));
                 }
-                await Task.Delay(350, wait.Token);
+                await Task.Delay(pollMs, wait.Token);
             }
         }
 
@@ -261,7 +274,7 @@ internal static partial class Recovery
             new StringContent(image.Length.ToString(CultureInfo.InvariantCulture), Encoding.ASCII));
         await Expect(4);
         var upload = new FirmwareContent(image, new ByteProgress(image.Length,
-            (n, total) => report(keep ? Phase.UploadAndWrite : Phase.Upload, n, total)));
+            (n, total) => report(keep ? Phase.UploadAndWrite : Phase.Upload, n, total)), keep ? receipt : null);
         upload.Headers.ContentType = new("application/octet-stream");
         // A full install stages the upload in RAM. System-only can erase on receipt.
         report(keep ? Phase.UploadAndWrite : Phase.Upload);
@@ -276,7 +289,10 @@ internal static partial class Recovery
             report(Phase.Confirm);
             await Identify(true);
             await Expect(3);
-            await Post("/action/commit" + suffix, new StringContent(digest, Encoding.ASCII), final: true);
+            report(Phase.Commit);
+            var commit = new FirmwareContent(Encoding.ASCII.GetBytes(digest), null, receipt);
+            commit.Headers.ContentType = new("text/plain") { CharSet = Encoding.ASCII.WebName };
+            await Post("/action/commit" + suffix, commit, final: true);
         }
         report(acknowledged ? Phase.AwaitWrite : Phase.Reconcile);
         await Expect(3, reboot: 1);

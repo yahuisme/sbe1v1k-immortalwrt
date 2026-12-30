@@ -11,7 +11,7 @@ IW_RECIPE = '294749f54bd7a6e876335b26448d025b5f377051471a3a37cdd6e24391e1b12c'
 IW_MULTI = '75be508c242fa2e0d1b16388f245414e092b5fe0f26864055a55eccd388ee932'
 MAC_RECIPE = '48780caad5ad9177bf9824057545dfd7a61e7ed012733aa34084b82b84764b5e'
 MAC_CHAIN = '5d187a35bbe024d39e4d144881b43d9ddfd9c9483aeeeb233c8fd7157df8b81b'
-EDMA_CHAIN = '951965141c2c6947fd91092badc2e3900bf8361b957e88fd51db91495e3cd159'
+EDMA_CHAIN = 'ea6504976523b2ce6fed8af22f680d637932d5517aa4736e16564e1012f7f514'
 FAN_CHAIN = '97dedde59522484b4431160239b8d5b5d4da065c86f32e426eb2e8105234d7a3'
 FAN_INPUTS = {
     'target/linux/generic/kernel-6.18': 'f0fa6f33d604aba9fc301d3e5f48ccef5b9812bec50e8bcb933cb28789d51e42',
@@ -20,6 +20,12 @@ FAN_INPUTS = {
 FAN_PATCH = 'qualcommbe/0900-hwmon-pwm-fan-sbe1v1k-cooling-profile.patch'
 PHY_PATCH = 'qualcommbe/0901-net-phy-qca807x-qsgmii-reset.patch'
 PAYLOAD = {
+    'qualcommbe/0902-ppe-napi-state.patch':
+        '5fca1e07a5c026085ce62325513b9d7aeb5564684a6c79e9dd736052764f94ab',
+    'qualcommbe/0903-ppe-port-cleanup.patch':
+        '2319d2b43e8dfc1f4cca96a6b8189a9aa27552775e36043f74c69a6b752774d9',
+    'qualcommbe/0904-edma-tx-queues.patch':
+        'b635f61bb183a72a7a9b3f6808f1cf05c6978fdda74c5cf45047c82b579fff7a',
     'iwinfo/998-fix-multi-radio-scan.patch':
         '102c27c7f074dad4f1874973cab950d2ddd11734995aa76b4ccc4e9246cc7523',
     'iwinfo/999-fix-txpower-list.patch':
@@ -128,32 +134,28 @@ def install(root, source):
     if chain(entries) != MAC_CHAIN:
         raise ValueError('Review native mac80211 predecessors and ath12k fixes')
 
-    # Native 0371 and 0372 are part of the reviewed EDMA chain.
-    entries = {}
-    for path in kernel_patches(target):
-        data = path.read_bytes()
-        if path.name.startswith(('0371-', '0372-')) or b'/ppe/edma.c' in data or b'/ppe/edma_rx.c' in data:
-            entries[path.name] = sha256(data).hexdigest()
-    if chain(entries) != EDMA_CHAIN:
-        raise ValueError('Review native PPE/EDMA predecessors')
-
     for name, expected in FAN_INPUTS.items():
         if sha256((root / name).read_bytes()).hexdigest() != expected:
             raise ValueError(f'Review native fan input: {name}')
     entries = {}
+    ppe = {}
     tokens = (b'drivers/hwmon/pwm-fan.c', b'drivers/thermal/', b'ipq9574.dtsi',
               b'ipq9570-sbe1v1k.dts', b'drivers/pwm/pwm-ipq.c', b'drivers/pwm/core.c')
     generic = root / 'target/linux/generic'
     for group in (generic / 'backport-6.18', generic / 'pending-6.18',
                   generic / 'hack-6.18', target):
         for path in kernel_patches(group):
-            if group == target and 'qualcommbe/' + path.name in (FAN_PATCH, PHY_PATCH):
+            if group == target and 'qualcommbe/' + path.name in PAYLOAD:
                 continue
             data = path.read_bytes()
+            if b'/ethernet/qualcomm/ppe/' in data:
+                ppe[path.relative_to(root).as_posix()] = sha256(data).hexdigest()
             if b'drivers/net/phy/qcom/qca807x.c' in data:
                 raise ValueError(f'Review native QCA807x changes: {path}')
             if any(token in data for token in tokens):
                 entries[path.relative_to(root).as_posix()] = sha256(data).hexdigest()
+    if chain(ppe) != EDMA_CHAIN:
+        raise ValueError('Review native PPE/EDMA predecessors')
     if chain(entries) != FAN_CHAIN:
         raise ValueError('Review native PWM, thermal and board predecessors')
 

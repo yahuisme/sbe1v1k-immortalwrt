@@ -27,6 +27,13 @@ public partial class Wizard
         catch (System.IO.IOException ex) { return (UiText.Error(ex), false, null); }
     }
 
+    sealed class SimulatedLease(Link link) : IAdapterLease
+    {
+        public Link Adapter => link;
+        public List<bool> Requests { get; } = new();
+        public Task Finish(bool restore) { Requests.Add(restore); return Task.CompletedTask; }
+    }
+
     // Exercise the published window without opening a socket or a folder picker.
     internal async Task CheckPresentation()
     {
@@ -68,6 +75,19 @@ public partial class Wizard
                     Rect Bounds(FrameworkElement item) => item.TransformToAncestor(pane)
                         .TransformBounds(new Rect(item.RenderSize));
                     var rect = Bounds(action);
+                    if (action == Start || action == Resume || action == Stop)
+                    {
+                        if (!action.IsEnabled || action.Visibility != Visibility.Visible ||
+                            (action == Stop ? Session : Destination).Visibility != Visibility.Visible)
+                            throw new InvalidOperationException("Inactive action: " + state);
+                        // Long preparation forms can scroll; verify the action at the end too.
+                        if (rect.Bottom > Viewport.ViewportHeight + 1)
+                        {
+                            Viewport.ScrollToEnd();
+                            Shell.UpdateLayout();
+                            rect = Bounds(action);
+                        }
+                    }
                     var height = action == Write ? pane.ActualHeight : Viewport.ViewportHeight;
                     var width = action == Write ? pane.ActualWidth : Viewport.ViewportWidth;
                     if (action == Write && (WriteBar.Visibility != Visibility.Visible || !Write.IsEnabled ||
@@ -292,8 +312,15 @@ public partial class Wizard
         if (Notice.Visibility != Visibility.Collapsed || !Start.IsEnabled || !Connected || BackupMode ||
             Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory)
             throw new InvalidOperationException("Cancelling the picker should return quietly");
+        CheckViewport(Start, "preparation");
         StartSession(false);
-        ReturnToSetup(valid, "已停止。", false, true);
+        outcome = Outcome.Stopped;
+        ReturnToSetup(valid, "已停止。", true, true);
+        if (Destination.Visibility != Visibility.Visible || !Connected || !retryBackup || !Resume.IsEnabled ||
+            Output.Text != AppContext.BaseDirectory || Start.Visibility == Visibility.Visible)
+            throw new InvalidOperationException("Stop should keep only the recovery backup retry");
+        CheckViewport(Resume, "stopped-backup");
+        GoBack(Back, new RoutedEventArgs());
         if (Connection.Visibility != Visibility.Visible || Next.IsEnabled || !retryBackup)
             throw new InvalidOperationException("Cancelled backup lost the recovery page");
         ListAdapters([invalid, valid, pending]);
@@ -343,8 +370,15 @@ public partial class Wizard
             Notice.Text.Contains("重新备份"))
             throw new InvalidOperationException("Isolation not rechecked");
         Adapters.SelectedIndex = 1;
-        ReturnToSetup(valid, "不兼容，已停止。", false, false);
-        if (Connection.Visibility != Visibility.Visible || Notice.Text.Contains("仅备份") || !Notice.Text.Contains("已停止"))
+        StartSession(false);
+        outcome = Outcome.Incompatible;
+        ReturnToSetup(valid, "请勿刷写或重试。", false, false);
+        CheckViewport(Stop, "incompatible");
+        GoBack(Back, new RoutedEventArgs());
+        Confirmed.IsChecked = true;
+        ContinueSetup(Next, new RoutedEventArgs());
+        if (Session.Visibility != Visibility.Visible || Destination.Visibility == Visibility.Visible || Connected || Next.IsEnabled ||
+            !Stop.IsEnabled || !Equals(Stop.Content, "退出助手") || Status.Text != "已停止" || !Cue.Text.Contains("请勿刷写或重试"))
             throw new InvalidOperationException("Unsafe retry");
         StartSession(false);
         using (var stopped = active = new CancellationTokenSource())
@@ -362,7 +396,7 @@ public partial class Wizard
                      (Tftp.Cue.FirstImage, "保持按住 Reset"), (Tftp.Cue.SecondImage, "保持按住 Reset") })
         {
             Prompt(cue);
-            LayoutPage();
+            CheckViewport(Cue, "reset-" + cue);
             if (cue == Tftp.Cue.Ready && (!addressPending || ProgressLabel.Text.Contains("IP 已核对")))
                 throw new InvalidOperationException("IP confirmed before power-on");
             if (cue == Tftp.Cue.FirstImage && (addressPending || !ProgressLabel.Text.Contains("IP 已核对")))
@@ -381,11 +415,14 @@ public partial class Wizard
         if (Status.Text != "保持按住 Reset" || !ProgressLabel.Text.Contains("识别"))
             throw new InvalidOperationException("Early release");
         PageReady(false);
+        CheckViewport(Cue, "release");
         if (Symbol.RenderTransform.Value.OffsetY >= 0 || Symbol.Stroke != System.Windows.Media.Brushes.SeaGreen ||
             Status.Text != "松开 Reset" || ProgressLabel.Text != "")
             throw new InvalidOperationException("Missing release");
+        outcome = Outcome.Incompatible;
         ReturnToSetup(valid, StopMessage("不兼容，已停止。"), false, false);
-        if (!Notice.Text.Contains("若仍按住 Reset，请松手")) throw new InvalidOperationException("Missing release on failure");
+        if (!Cue.Text.Contains("若仍按住 Reset，请松手")) throw new InvalidOperationException("Missing release on failure");
+        SetRetry(false);
         StartSession(true);
         PageReady(true);
         if (StopMessage("已停止。").Zh != "已停止。") throw new InvalidOperationException("Unexpected Reset cue");
@@ -517,7 +554,8 @@ public partial class Wizard
             !Write.Content.ToString()!.Contains("QWRT") || Impact.Text.Contains("重建") || !FirmwareHint.Text.Contains("CDT"))
             throw new InvalidOperationException("Single QWRT choice must name the target and keep GPT");
         Verified(saved with { Device = new("large", true, true), CanMainline = false }, false);
-        if (InstallOptions.Visibility != Visibility.Collapsed || Stop.Visibility != Visibility.Visible || !Cue.Text.Contains("布局"))
+        if (InstallOptions.Visibility != Visibility.Collapsed || Stop.Visibility != Visibility.Visible ||
+            !Cue.Text.Contains("布局") || !Cue.Text.Contains("退出后") || !Cue.Text.Contains("手动恢复"))
             throw new InvalidOperationException("No compatible layout must leave only backup actions");
         StartSession(false);
         firmware = sample;
@@ -545,13 +583,13 @@ public partial class Wizard
         Verified(saved with { Device = new("mainline", false, false) }, false);
         CheckSteps(4, true);
         if (InstallOptions.Visibility != Visibility.Collapsed || Stop.Visibility != Visibility.Visible ||
-            ShowBackup.Visibility != Visibility.Visible || !Cue.Text.Contains("请勿刷写"))
+            ShowBackup.Visibility != Visibility.Visible || !Cue.Text.Contains("请勿刷写") || !Cue.Text.Contains("手动恢复"))
             throw new InvalidOperationException("Unpaired recovery allowed a write");
         StartSession(false);
         firmware = sample;
         Verified(saved with { Device = new("factory", false, false, "tail", "env_crc") }, false);
         if (InstallOptions.Visibility != Visibility.Collapsed || !Cue.Text.Contains("CRC") ||
-            !LogBox.Text.Contains("原厂布局") || !LogBox.Text.Contains(Cue.Text))
+            !LogBox.Text.Contains("原厂布局") || !LogBox.Text.ReplaceLineEndings("\n").Contains(Cue.Text))
             throw new InvalidOperationException("Missing read-only reason in the log");
         ListAdapters([valid]);
         Adapters.SelectedItem = valid;
@@ -638,7 +676,7 @@ public partial class Wizard
             throw new InvalidOperationException("Could not restore original activity log and warning");
         // Drive the same async UI boundary as InstallNow. No device calls or modal prompts.
         Recovery.Phase[] full = [Recovery.Phase.Check, Recovery.Phase.Prepare, Recovery.Phase.Upload,
-            Recovery.Phase.Repartition, Recovery.Phase.Confirm, Recovery.Phase.AwaitWrite];
+            Recovery.Phase.Repartition, Recovery.Phase.Confirm, Recovery.Phase.Commit, Recovery.Phase.AwaitWrite];
         Recovery.Phase[] system = [Recovery.Phase.Check, Recovery.Phase.Prepare,
             Recovery.Phase.UploadAndWrite, Recovery.Phase.AwaitWrite];
         foreach (var route in new[] { full, system })
@@ -657,7 +695,7 @@ public partial class Wizard
                 if (RequestStop() || automatic.IsCompleted || InstallOptions.Visibility != Visibility.Collapsed ||
                     ShowBackup.Visibility != Visibility.Collapsed ||
                     attempted != (phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition or
-                        Recovery.Phase.Confirm or Recovery.Phase.Reconcile or Recovery.Phase.AwaitWrite) ||
+                        Recovery.Phase.Confirm or Recovery.Phase.Commit or Recovery.Phase.Reconcile or Recovery.Phase.AwaitWrite) ||
                     writeRequestConfirmed != (phase == Recovery.Phase.AwaitWrite))
                     throw new InvalidOperationException("Unsafe install progress");
                 if (phase is Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite)
@@ -683,6 +721,20 @@ public partial class Wizard
                 }
                 if (phase is Recovery.Phase.AwaitWrite or Recovery.Phase.Reconcile && Status.Text != "正在确认写入结果")
                     throw new InvalidOperationException("Missing write verification");
+                if (phase == Recovery.Phase.Commit && !Status.Text.Contains("提交固件"))
+                    throw new InvalidOperationException("Missing commit cue");
+                if (!refused && phase is Recovery.Phase.Repartition or Recovery.Phase.Reconcile or Recovery.Phase.AwaitWrite)
+                {
+                    bool boot = phase == Recovery.Phase.Repartition;
+                    ReportInstall(boot ? Recovery.Phase.EraseBoot : Recovery.Phase.EraseFirmware, 100, boot ? 1000 : 3000);
+                    if (!Status.Text.Contains("擦除") || Activity.IsIndeterminate || Activity.Value != 100)
+                        throw new InvalidOperationException("Missing erase progress");
+                    ReportInstall(boot ? Recovery.Phase.WriteBoot : Recovery.Phase.WriteFirmware, 512, 2048);
+                    if (!Status.Text.Contains("写入") || Activity.Value != 512 || Activity.Maximum != 2048 ||
+                        !ProgressLabel.Text.Contains("25%") || !attempted || RequestStop() || completed ||
+                        writeRequestConfirmed != (phase == Recovery.Phase.AwaitWrite))
+                        throw new InvalidOperationException("Storage progress changed acknowledgement or lock");
+                }
                 if (phase == last) break;
             }
             bool unknown = !refused && attempted;
@@ -711,6 +763,7 @@ public partial class Wizard
             return Task.FromException(new Recovery.WriteFailed());
         });
         await failure;
+        CheckViewport(Stop, "failed-exit");
         if (!attempted || !writeRequestConfirmed || !writeFailed || completed || installing ||
             Status.Text != "设备报告写入失败" || Cue.Text.Contains("自动重启") || !Cue.Text.Contains("保持供电") ||
             !Equals(Stop.Content, "退出说明") || InstallOptions.Visibility != Visibility.Collapsed)
@@ -789,9 +842,38 @@ public partial class Wizard
                 ShowBackup.ActualWidth <= 0 || Stop.Visibility != Visibility.Visible || !Stop.IsEnabled ||
                 !Equals(Stop.Content, "完成") || !Cue.Text.Contains("未刷入固件"))
                 throw new InvalidOperationException("Unexpected backup completion actions");
+            CheckViewport(Stop, "backup-complete");
             if (!RequestStop() || !hold.IsCompletedSuccessfully) throw new InvalidOperationException("Cannot finish backup");
             done = null;
         }
         active = null;
+
+        var lease = new SimulatedLease(valid);
+        var exit = new Wizard(CheckSnapshot) { temporary = lease };
+        exit.SetLanguage(false);
+        exit.ListAdapters([invalid, valid]);
+        if (exit.Adapters.IsEnabled || !ReferenceEquals(exit.Adapters.SelectedItem, valid) || !exit.NetworkHint.Text.Contains("退出"))
+            throw new InvalidOperationException("Adapter not pinned to temporary lease");
+        exit.ListAdapters([invalid]);
+        if (exit.Adapters.SelectedItem != null || exit.Next.IsEnabled || !exit.Notice.Text.Contains("退出"))
+            throw new InvalidOperationException("Switched away from missing temporary adapter");
+        exit.ListAdapters([valid]);
+        exit.PrepareRun();
+        exit.BeginSession(false);
+        exit.Verified(saved with { Device = new("mainline", false, false) }, false);
+        if (!exit.Cue.Text.Contains("恢复自动获取 IP") || exit.InstallOptions.Visibility == Visibility.Visible)
+            throw new InvalidOperationException("Blocked write lost DHCP instructions");
+        exit.PrepareRun();
+        exit.BeginSession(false);
+        exit.firmware = sample;
+        var finished = exit.Published(valid, saved, false);
+        await exit.RunInstall(() => { foreach (var phase in full) exit.ReportInstall(phase); return Task.CompletedTask; });
+        var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        exit.Closed += (_, _) => closed.TrySetResult(true);
+        exit.FinishInstall.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        if (!finished.IsCompletedSuccessfully || !exit.closeAfterStop) throw new InvalidOperationException("Exit not requested");
+        exit.Close();
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (lease.Requests is not [true] || exit.temporary != null) throw new InvalidOperationException("Finish must restore once");
     }
 }

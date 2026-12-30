@@ -397,7 +397,7 @@ class PublishTests(unittest.TestCase):
     def test_reverse_kernel_guard(self):
         src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         gpt = src.split('static int recovery_write_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
-        condition = ("if (expanded ? recovery_sbe1v1k_layout_desc(active_sbe1v1k_layout) != &sbe1v1k_layout_mainline :\n"
+        condition = ("if (expanded ? source != &sbe1v1k_layout_mainline :\n"
                      "\t    !large && active_sbe1v1k_layout != RECOVERY_SBE1V1K_LAYOUT_FACTORY) {")
         self.assertIn(condition, gpt)
         guard = gpt.split(condition)[1].split('\n\t}')[0]
@@ -432,12 +432,33 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("invalidate_fit", guard)
         self.assertNotIn("blk_dwrite", guard)
         self.assertLess(route.index(guard), route.index("recovery_install_chainloader_fit(source,"))
-        self.assertLess(route.index(guard), route.index("recovery_write_sbe1v1k_gpt(layout)"))
+        self.assertLess(route.index(guard), route.index("recovery_write_sbe1v1k_gpt(layout, source)"))
         self.assertIn('source->uboot_start == layout->uboot_start', route)
         self.assertIn('source->uboot_size == layout->uboot_size', route)
         self.assertRegex(route, r'if \(shared_slot\) \{\s+ret = recovery_install_chainloader_fit\(source,[^;]+;\s+if \(ret\)\s+goto out;')
         self.assertRegex(route, r'recovery_verify_sbe1v1k_gpt\(layout, true\);\s+if \(ret\)\s+goto out;\s+active_sbe1v1k_layout = layout_id;')
         self.assertRegex(route, r'if \(!shared_slot\)\s+ret = recovery_install_chainloader_fit\(layout,')
+
+    def test_installed_oem_tail_keeps_live_overlay_until_gpt(self):
+        src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
+        previous = src.split('static bool recovery_previous_boot(')[1].split('\n}')[0]
+        self.assertRegex(previous, r'!strcmp\(marker, "mainline"\) \|\| !strcmp\(marker, "qwrt"\)'
+                         r'[\s\S]*LAYOUT_FACTORY && !factory_gap[\s\S]*ENV_CHECK_BOOT[\s\S]*'
+                         r'recovery_read_loader_at\([\s\S]*recovery_validate_chainloader_fit\(')
+        env = src.split('static int recovery_profile_env(')[1].split('\n}')[0]
+        self.assertRegex(env, r'!recovery_previous_boot\(desc, data, size, marker\)\) \{\s*'
+                         r'ret = -EPERM;\s*goto out;\s*\}\s*if \(installed_tail\)\s*'
+                         r'\*installed_tail = marker && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_FACTORY;')
+        route = src.split('recovery_change_sbe1v1k_profile(')[1].split('\n}')[0]
+        # Rebuild even for an installed OEM tail -> Mainline. A blank OEM has no shared loader.
+        order = ['bool rebuild = layout != source;', 'recovery_check_sbe1v1k_map(active_sbe1v1k_layout)',
+                 'ENV_PREFLIGHT_BOOT, NULL, 0, &installed_tail)', 'if (installed_tail)',
+                 'source = &sbe1v1k_layout_mainline;', 'shared_slot = rebuild && source &&',
+                 'shared_slot && !recovery_loader_supports(source->id, fit)', 'genimg_get_format(readback)',
+                 'recovery_install_chainloader_fit(source,', 'if (rebuild)', 'recovery_write_sbe1v1k_gpt(layout, source)',
+                 'recovery_verify_sbe1v1k_gpt(layout, true)', 'ENV_WRITE_BOOT']
+        self.assertEqual(sorted(order, key=route.index), order)
+        self.assertNotIn('active_sbe1v1k_layout = ', route.split('if (rebuild)')[0])
 
     def test_reprobe_after_firmware_failure(self):
         src = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
@@ -456,7 +477,7 @@ class PublishTests(unittest.TestCase):
         route = source.split('recovery_change_sbe1v1k_profile(', 1)[1].split('\n}', 1)[0]
         order = ['recovery_verify_sbe1v1k_gpt(source, true)', 'recovery_boot_image(', 'ENV_PREFLIGHT_BOOT',
                  'recovery_alloc_loader_buffer(size)', 'recovery_install_chainloader_fit(source,',
-                 'if (layout != source)', 'recovery_write_sbe1v1k_gpt(layout)',
+                 'if (rebuild)', 'recovery_write_sbe1v1k_gpt(layout, source)',
                  'recovery_verify_sbe1v1k_gpt(layout, true)', 'active_sbe1v1k_layout = layout_id;',
                  'recovery_install_chainloader_fit(layout,',
                  'ENV_WRITE_BOOT', 'recovery_apply_sbe1v1k_layout(']
@@ -523,6 +544,16 @@ class PublishTests(unittest.TestCase):
         verify = source.rsplit('static int recovery_verify_sbe1v1k_gpt(', 1)[1].split('\n}', 1)[0]
         self.assertLess(verify.index('if (require_hlos_1)'), verify.index('recovery_check_sbe1v1k_map('))
         self.assertIn('recovery_check_sbe1v1k_prefix(', verify)
+        strict = verify.split('if (require_hlos_1) {')[1].split('\n\t}')[0]
+        self.assertNotIn('recovery_get_mmc_part_ex(', strict)
+        for part in ('uboot', 'kernel', 'rootfs', 'data'):
+            self.assertIn(f'layout->{part}_part', strict)
+            self.assertIn(f'layout->{part}_start', strict)
+            self.assertIn(f'layout->{part}_size', strict)
+        check = source.split('static int recovery_check_slot(')[1].split('\n}')[0]
+        self.assertIn('part_get_info(desc, number, &part)', check)
+        for gate in ('ret ||', 'strcmp(', 'part.start != start', 'part.size != size', 'part.size < 1048576'):
+            self.assertIn(gate, check)
         env = source.split('static int recovery_profile_env(', 1)[1].split('\n}', 1)[0]
         self.assertLess(env.index('recovery_verify_appsblenv_crc('), env.index('ENV_PREFLIGHT_BOOT'))
         self.assertIn('strcmp(marker, source)', env)
@@ -558,8 +589,11 @@ class PublishTests(unittest.TestCase):
         preflight = run.split('Tftp.BootAsync(')[0]
         self.assertIn('Recovery.CheckFolder(target, full)', preflight)
         self.assertIn('Images.AdjacentFirmware(', preflight)
-        self.assertIn('Images.Firmware(path!, AppContext.BaseDirectory)', preflight)
-        self.assertIn('Images.Firmware(path!)', preflight)
+        self.assertIn('Images.Firmware(path!, automatic ? AppContext.BaseDirectory : null, token)', preflight)
+        failure = preflight.split('Images.Firmware(')[1].split('WaitForFirmware();')[0]
+        self.assertIn('return;', failure.split('if (automatic)')[1].split('}')[0])
+        stopped = source.split('void ReturnToSetup(')[1].split('SetRetry(atPage);')[0]
+        self.assertIn('return;', stopped.split('if (outcome == Outcome.Incompatible)')[1])
         selection = source.split('void PickBackup(')[1].split('void SetFolder(')[0]
         self.assertIn('SetFolder("")', selection.split('catch (Exception ex)')[1])
         self.assertIn('if (checkingFolder) SetFolder("");', run)

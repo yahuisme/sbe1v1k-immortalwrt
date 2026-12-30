@@ -257,16 +257,30 @@ function checkNativeLayouts() {
   // A loose profile probe is not proof that p30 is empty. Never hide an actual p30.
   const slot = source.indexOf('if (ret && active_sbe1v1k_layout == RECOVERY_SBE1V1K_LAYOUT_EXPANDED && number == 30)');
   assert.ok(source.indexOf('part_get_info(desc, number, &part)') > 0 && slot > source.indexOf('part_get_info(desc, number, &part)'));
-  assert.match(source.slice(slot), /recovery_read_sbe1v1k_map\(active_sbe1v1k_layout, &device, &buf, false\)[\s\S]*return ret \|\| device != desc \? -EIO : -ENOENT;/);
+  assert.match(source.slice(slot), /return recovery_check_empty_p30\(desc\);/);
+  const hole = src.split('static int recovery_check_empty_p30(')[1].split('\n}')[0];
+  assert.match(hole, /recovery_read_primary_gpt\(false, &device, &buf\)[\s\S]*device != desc[\s\S]*memchr_inv\(&entries\[29\], 0, sizeof\(\*entries\)\)[\s\S]*-EIO : -ENOENT/);
+  assert.doesNotMatch(hole, /recovery_read_sbe1v1k_map|blk_dwrite|blk_derase/);
+  const primary = src.split('static int recovery_read_primary_gpt(')[1].split('\n}')[0];
+  assert.match(primary, /blk_dread\(desc, 0, 34, buf\) != 34[\s\S]*slots > 128[\s\S]*is_valid_gpt_buf\(desc, buf\)/);
+  assert.match(hole, /le32_to_cpu\(header->num_partition_entries\) <\s+recovery_partition_count\(RECOVERY_SBE1V1K_LAYOUT_EXPANDED\)/);
+  assert.match(hole, /if \(ret\)\s*return -EIO;[\s\S]*free\(buf\);\s*return ret;/);
+  const strict = src.split('static int recovery_read_sbe1v1k_map(')[1].split('\n}')[0];
+  assert.match(strict, /recovery_read_primary_gpt\(factory,[\s\S]*expanded && slot == 29[\s\S]*memchr_inv\(entry, 0,[\s\S]*entry->partition_name\[j\].*!= name\[j\]/);
   assert.match(source, /part_get_info\([\s\S]*if \(ret \|\| !part.size\)\s*return number <= recovery_partition_count\(active_sbe1v1k_layout\) \? -EIO : -ENOENT;/);
   const count = src.split('static int recovery_partition_count(')[1].split('\n}')[0];
   for (const layout of ['mainline', 'large']) {
     const cases = count.split(`case RECOVERY_SBE1V1K_LAYOUT_${layout.toUpperCase()}:`)[1];
     assert.equal(cases.split('return ')[1].split(';')[0], `26 + ARRAY_SIZE(sbe1v1k_${layout}_tail)`);
   }
-  assert.match(src, /recovery_backup_source_from_partition\(desc, p, source\);\s*if \(!ret\)\s*return 1;\s*if \(ret != -ENOENT\)\s*return ret;/);
+  assert.match(src, /recovery_backup_source_from_partition\(desc, p, source, factory\);\s*if \(!ret\)\s*return 1;\s*if \(ret != -ENOENT\)\s*return ret;/);
   const list = src.split('static int recovery_open_partitions(')[1].split('\n}')[0];
   assert.match(list, /recovery_backup_next_source[\s\S]*EMMC_HWPART_DEFAULT[\s\S]*if \(ret < 0\)\s*return recovery_http_error\(file, "503 Service Unavailable"[\s\S]*200 OK/);
+  const download = src.split('static int recovery_open_backup(')[1].split('\n}')[0];
+  for (const route of [list, download])
+    assert.match(route, /u8 \*factory = NULL;[\s\S]*&factory\)[\s\S]*free\(factory\);/);
+  assert.match(source, /if \(!\*factory\) \{\s*ret = recovery_read_sbe1v1k_map\(active_sbe1v1k_layout, &device, factory, false\);\s*if \(ret \|\| device != desc\)\s*return -EIO;/);
+  assert.equal(source.match(/recovery_read_sbe1v1k_map\(/g).length, 1);
   assert.match(src, /recv_off != recv_total[\s\S]*flash_request = -1;/);
   const macros = new Map([...src.matchAll(/^#define (RECOVERY_\w+)\s+(\S+)/gm)].map(m => [m[1], m[2]]));
   const value = key => parseInt(macros.get(key) || key, 10);
@@ -326,6 +340,16 @@ async function checkExpanded() {
   ctx.firmwareInfo.root--;
   ctx.selectedFile.size++;
   assert.ok(ctx.fileError() && !wide.posts.length);
+  // A renamed P41 locks writes, not a read-only P40 download past the P30 hole.
+  const locked = await page({...info, install_block:'gpt', boot_ready:0, firmware_locked:1},
+    expandedRows().map(p => p.number === 41 ? {...p, name:'vendor_tail'} : p));
+  const picker = locked.visible('partition-select'), urls = [], doc = locked.context.document;
+  picker.value = 'partition-40'; picker.emit('change');
+  doc.body = {appendChild() {}, removeChild() {}};
+  doc.createElement = () => ({style: {}, click() { urls.push(this.href); }});
+  locked.visible('backup-button').emit('click');
+  assert.deepEqual(urls, ['/backup/partition-40.bin']);
+  assert.ok(locked.get('upload-button').disabled && !locked.posts.length);
   const stale = expandedRows();
   stale.splice(stale.findIndex(p => p.number === 31), 0, partitions().find(p => p.number === 30));
   for (const parts of [partitions(), largeRows(), stale,
@@ -464,6 +488,35 @@ async function checkSafety() {
   assert.deepEqual(failures, [], 'unsafe files/maps must not enable or submit either action');
 }
 
+// Ambiguous activity blocks a clean refusal, but is not measured progress.
+async function checkFirstSample(p, erase, digest = '') {
+  await flush();
+  const count = digest ? 1 : 2;
+  assert.equal(p.posts.length, count);
+  const xhr = p.posts[count - 1], size = p.context.selectedFile.size;
+  xhr.upload.emit('progress', {lengthComputable: true, loaded: 1, total: 4});
+  const detail = p.get('progress-detail').textContent, deadline = [...p.deadlines];
+  await p.advance(80000);
+  const valid = {update_sha256: digest, prepared: 0, phase: 1, in_progress: 1, write_total: size,
+    erase_total: erase, total: erase + size, erase_done: 10, done: 10};
+  for (const fault of [{erase_total: erase + 1}, {done: 11}, {phase: 2}, {reboot: 1}]) {
+    Object.assign(p.status, valid, fault);
+    await p.timers[500](); await flush();
+    assert.equal(p.get('upload-percent').textContent, '25%');
+    assert.equal(p.get('progress-detail').textContent, detail);
+    assert.deepEqual([...p.deadlines], deadline);
+  }
+  xhr.upload.emit('progress', {lengthComputable: true, loaded: 2, total: 4});
+  await p.advance(11000);
+  assert.equal(p.get('upload-percent').textContent, '50%');
+  Object.assign(p.status, valid, {reboot: 0});
+  await p.timers[500](); await flush();
+  assert.equal(p.get('upload-percent').textContent, '100%');
+  assert.equal(p.get('progress-detail').textContent, '');
+  assert.equal(p.get('state').textContent, '擦除中');
+  assert.equal(p.posts.length, count);
+}
+
 // Exercise the exact published FIT in staging. Tiny headers only cover the browser preflight.
 async function checkUpdate() {
   const name = 'SBE1V1K-Web-U-Boot.itb';
@@ -478,6 +531,9 @@ async function checkUpdate() {
     await p.select(new Blob([data]), name);
     return p.visible('upload-button');
   }
+  const partial = await page(ready, partitions(), '#uboot');
+  (await select(partial)).emit('click'); partial.get('confirm-write').emit('click');
+  await checkFirstSample(partial, 1000, digest);
   const old = Buffer.from(bytes);
   const capability = old.subarray(0, 4096).indexOf('expanded-v1\0');
   assert.ok(capability > 0);
@@ -1232,6 +1288,11 @@ async function main() {
     assert.equal(p.get('view-title').textContent, reply ? '写入结果未确认' : '固件写入完成');
     assert.equal(p.posts.length, 2);
   }
+
+  const partial = await page();
+  await partial.select(image()); flashFirmware(partial);
+  partial.prepared(); partial.posts[0].emit('load');
+  await checkFirstSample(partial, 3000);
 
   // A broken /status sample must neither extend the deadline nor certify a failed write.
   for (const fault of ['wrongPlan', 'rewind', 'sum']) {

@@ -67,9 +67,16 @@ internal static class LeaseChecks
         check(AdapterLease.AfterChange(true, true, [], false, true) == AdapterLease.State.Dhcp &&
             AdapterLease.AfterChange(true, true, [manual], false, true) != AdapterLease.State.Dhcp,
             "verify the temporary address is gone");
+        var recoveryLease = stale with { Address = Link.Boot };
+        check(AdapterLease.AfterChange(false, true, [recoveryLease], false, true) == AdapterLease.State.Dhcp &&
+            AdapterLease.AfterChange(true, true, [recoveryLease], false, true) == AdapterLease.State.Dhcp &&
+            AdapterLease.AfterChange(false, true, [recoveryLease], false, false) == AdapterLease.State.Other &&
+            AdapterLease.AfterChange(false, false, [recoveryLease], false, true) != AdapterLease.State.Dhcp &&
+            !AdapterLease.Owned([recoveryLease]), "only verified DHCP restoration accepts a new lease at the boot IP");
         foreach (Link.IPv4[] invalid in new Link.IPv4[][] { [manual, cached], [manual with { PrefixLength = 24 }],
             [manual with { Address = local.Address }], [cached with { PrefixLength = 24 }],
-            [manual with { Address = Link.Peer }], [stale with { Address = Link.Boot }] })
+            [manual with { Address = Link.Peer }], [recoveryLease with { Prefix = PrefixOrigin.Manual }],
+            [recoveryLease with { Suffix = SuffixOrigin.Manual }], [manual, recoveryLease] })
             check(AdapterLease.AfterChange(true, true, invalid, false, true) == AdapterLease.State.Other,
                 "conflicting address cannot confirm restoration");
         check(AdapterLease.AfterChange(true, false, [manual], false, false) == AdapterLease.State.Temporary &&

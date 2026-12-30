@@ -186,6 +186,15 @@ ubus() { echo "$*"; }
                     install(tree, PAYLOAD)
                 self.assertFalse(path.exists())
                 path.write_bytes(original)
+            for folder, module in [(k, 'edma_tx.c'), (k, 'ppe_port.c'),
+                                   (tree / 'target/linux/generic/pending-6.18', 'edma_cfg_rx.c')]:
+                foreign = folder / '0800-new-ppe.patch'
+                foreign.write_text(f'+++ b/drivers/net/ethernet/qualcomm/ppe/{module}\n')
+                with self.assertRaisesRegex(ValueError, 'EDMA'):
+                    install(tree, PAYLOAD)
+                self.assertFalse(list(k.glob('09*.patch')))
+                self.assertFalse(list(d.glob('9*.patch')))
+                foreign.unlink()
             before = native_state()
             upstream = tree / 'target/linux/generic/pending-6.18/744-qca807x.patch'
             upstream.write_text('+++ b/drivers/net/phy/qcom/qca807x.c\n')

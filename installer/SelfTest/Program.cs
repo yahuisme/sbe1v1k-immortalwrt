@@ -357,6 +357,16 @@ try
         Check(!snapshot.Device.Paired && !snapshot.CanMainline && device.Calls == routes.Length, "locked critical backup only");
         Directory.Delete(snapshot.Folder, true);
     }
+    // Stream across 4 GiB without materializing a partition or writing it to disk.
+    var big = all.Images[43] with { Size = (1L << 32) + 512 };
+    using (var client = new HttpClient(new FullDevice([big], false)) { BaseAddress = new Uri(Recovery.Home) })
+    {
+        long measured = 0;
+        var meter = new Recovery.ByteProgress(big.Size, (n, _) => measured = n);
+        string digest = await Recovery.Download(client, Stream.Null, big, new byte[131072], CancellationToken.None, progress: meter);
+        meter.Finish();
+        Check(measured == big.Size && digest.Length == 64, "stream beyond 4 GiB without wrapping");
+    }
     // Keep every full-layout route and filename, but serve one sector per image.
     foreach (var (layout, profile, table) in new[] { (all, about, json), (fullExpanded, expandedAbout, expandedJson),
         (fullLarge, InstallChecks.Large(about), largeJson) })
@@ -546,6 +556,19 @@ try
 finally { sandbox.Delete(true); }
 Console.WriteLine($"{count} offline checks passed");
 
+sealed class ZeroPartition(long length) : MemoryStream
+{
+    long remaining = length;
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        int n = (int)Math.Min(remaining, buffer.Length);
+        buffer.Span[..n].Clear();
+        remaining -= n;
+        return ValueTask.FromResult(n);
+    }
+}
+
 sealed class FullDevice(BackupImage[] images, bool truncate) : HttpMessageHandler
 {
     public int Calls { get; private set; }
@@ -556,8 +579,8 @@ sealed class FullDevice(BackupImage[] images, bool truncate) : HttpMessageHandle
             throw new Exception("Unexpected full backup operation");
         var body = new byte[truncate && Calls == images.Length ? 511 : 512];
         body[0] = (byte)Calls;
-        var content = new ByteArrayContent(body);
-        content.Headers.ContentLength = 512;
+        HttpContent content = item.Size > uint.MaxValue ? new StreamContent(new ZeroPartition(item.Size)) : new ByteArrayContent(body);
+        content.Headers.ContentLength = item.Size;
         content.Headers.ContentType = new("application/octet-stream");
         content.Headers.ContentDisposition = new("attachment") { FileName = "sbe1v1k-" + item.FileName };
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });

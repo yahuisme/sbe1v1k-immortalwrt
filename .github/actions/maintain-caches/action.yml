@@ -34,12 +34,13 @@ runs:
         if [ "$change" = save=true ]; then
           pack_cache dl /dlcache dlarchive unused || status=$?
         fi
+        # A cold toolchain and the compiler cache have disjoint inputs and outputs.
+        if [ "$status" = 0 ] && [ '${{ env.TC_HIT }}' != true ] && [ '${{ env.TC_POISONED }}' != true ]; then
+          pack_cache toolchain "$DK_OPENWRT" tcarchive '${{ env.TC_KEY }}' || status=$?
+        fi
         wait "$cc_pid" || status=$?
         [ "$status" = 0 ] || exit "$status"
         echo "dl_$change" >> "$GITHUB_OUTPUT"
-        if [ '${{ env.TC_HIT }}' != true ] && [ '${{ env.TC_POISONED }}' != true ]; then
-          pack_cache toolchain "$DK_OPENWRT" tcarchive '${{ env.TC_KEY }}'
-        fi
         sudo chown -R "$(id -u):$(id -g)" tcarchive ccarchive dlarchive
         # Retire confirmed rolling compiler generations before admitting toolchain.
         python3 scripts/cache_helper.py admit '${{ env.CC_PREFIX }}' ccarchive/ccache.tar.zst '${{ env.CC_KEY }}'

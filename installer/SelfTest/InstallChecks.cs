@@ -74,7 +74,18 @@ internal static class InstallChecks
         return metadata == null ? bytes : Append(bytes, 1, [.. new byte[8], .. Encoding.UTF8.GetBytes(metadata)]);
     }
 
-    static void CheckArchive(Action<bool, string> check)
+    sealed class StopReading(CancellationTokenSource stop) : MemoryStream(new byte[2 << 20])
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            if (token != stop.Token) throw new Exception("read did not receive Stop token");
+            if (Position == 0) return base.ReadAsync(buffer, token);
+            stop.Cancel();
+            return ValueTask.FromCanceled<int>(token);
+        }
+    }
+
+    static async Task CheckArchive(Action<bool, string> check)
     {
         void Reject(Action probe, string label)
         {
@@ -88,6 +99,17 @@ internal static class InstallChecks
             string manual = Path.Combine(temp.FullName, "任意文件名");
             File.WriteAllBytes(manual, archive);
             check(Images.AdjacentFirmware(temp.FullName) == null, "do not guess another file");
+            using var stopped = new CancellationTokenSource();
+            using var stream = new StopReading(stopped);
+            try { await Images.ReadFirmware(stream, stopped.Token); throw new Exception("read ignored Stop"); }
+            catch (OperationCanceledException ex) when (ex.CancellationToken == stopped.Token)
+            { check(stream.Position > 0 && stream.Position < stream.Length, "cancel in-flight firmware read"); }
+            try { Images.VerifyFirmware(archive, new string('0', 64), stopped.Token); throw new Exception("SHA ignored Stop"); }
+            catch (OperationCanceledException ex) when (ex.CancellationToken == stopped.Token)
+            { check(true, "cancel firmware hashing"); }
+            try { Images.Inspect(archive, stopped.Token); throw new Exception("CRC ignored Stop"); }
+            catch (OperationCanceledException ex) when (ex.CancellationToken == stopped.Token)
+            { check(true, "cancel firmware inspection"); }
             var manualPackage = Images.Firmware(manual);
             manualPackage.Recheck("expanded");
             check(manualPackage.Info.Layout == Images.Mark.Dual, "manual without a pin or extension");
@@ -97,7 +119,7 @@ internal static class InstallChecks
             Reject(() => Images.Firmware(path, temp.FullName), "missing automatic pin");
             string folder = temp.CreateSubdirectory("boot").FullName;
             File.WriteAllText(Path.Combine(folder, "firmware.sha256"), Convert.ToHexString(SHA256.HashData(archive)) + "\n");
-            var held = Images.Firmware(path, temp.FullName);
+            var held = await Images.Firmware(path, temp.FullName, CancellationToken.None);
             File.WriteAllBytes(path, Archive(""));
             check(held.Bytes.SequenceEqual(archive), "keep the checked bytes");
             Reject(() => Images.Firmware(path, temp.FullName), "wrong adjacent release");
@@ -311,7 +333,7 @@ internal static class InstallChecks
     public static async Task Run(Recovery.Backup saved, Maps maps, string about, Action<bool, string> check)
     {
         string origin = saved.Device.Profile;
-        if (origin == "mainline") CheckArchive(check);
+        if (origin == "mainline") await CheckArchive(check);
         if (origin == "large")
         {
             // Exercise the parser and actual migration with a tar that fits only expanded.
@@ -357,13 +379,14 @@ internal static class InstallChecks
             ("lostWrongId",4), ("lostShort",4), ("shortErase",4), ("wrongProgress",4),
             ("unexpectedErase",1), ("webId",4), ("wrongPlan",4), ("progress",4),
             ("bootPartialErase",3), ("bootPlanReset",3), ("emptyWrite",4),
-            ("webWrite",4), ("lostStatus",4), ("stalledStatus",4), ("transient",4), ("cancelRead",4), ("status400",4),
+            ("webWrite",4), ("lostStatus",4), ("stalledStatus",4), ("stalledAck",4), ("slowUpload",4), ("transient",4), ("cancelRead",4), ("status400",4),
             ("earlyFailure",4), ("staleFailure",4), ("failedWrite",4), ("badFailureCount",4),
             ("busyFailure",4), ("rebootFailure",4), ("webFailure",4),
             ("stale",4), ("shortWrite",4), ("wrongTotal",4), ("refuseCommit",4) })
         {
             bool keep = plan == Recovery.Plan.SystemOnly;
-            if (fault == "stalledStatus" && (origin != "mainline" || !keep)) continue;
+            bool timed = fault is "stalledStatus" or "stalledAck" or "slowUpload";
+            if (timed && (origin != "mainline" || plan == Recovery.Plan.Expanded || fault == "slowUpload" && !keep)) continue;
             if (keep && (step == 3 || fault is "initial" or "validation" or "commit" or "refuseCommit")) continue;
             if (!keep && fault is "afterErase" or "afterEraseLoss") continue;
             int expected = keep && step == 4 ? 2 : step;
@@ -382,6 +405,7 @@ internal static class InstallChecks
             bool success = false, refused = false, failed = false, cancelled = false;
             int uploadSamples = 0;
             var phases = new List<Recovery.Phase>();
+            var storage = new List<(Recovery.Phase, long, long)>();
             try
             {
                 var bytes = fault == "wrongTarget" ? Archive(target == "large" ? "SBE1V1K_LAYOUT=mainline\n" : "SBE1V1K_LAYOUT=large\n") : upload;
@@ -393,6 +417,13 @@ internal static class InstallChecks
                 }
                 await Recovery.Install(client, source, package, plan, (phase, n, total) =>
                 {
+                    if (phase is Recovery.Phase.EraseBoot or Recovery.Phase.WriteBoot or
+                        Recovery.Phase.EraseFirmware or Recovery.Phase.WriteFirmware)
+                    {
+                        storage.Add((phase, n, total));
+                        return;
+                    }
+                    if (phase == Recovery.Phase.Commit) check(!keep && fake.Posts == 3, "announce commit before POST");
                     if (total != 0)
                     {
                         if (++uploadSamples > 1 || phases.Last() != phase || fake.Posts != 2 || n != upload.Length || total != n)
@@ -402,21 +433,31 @@ internal static class InstallChecks
                     if (phase is Recovery.Phase.UploadAndWrite or Recovery.Phase.Repartition)
                         check(fake.Posts == (keep ? 1 : 2), "lock immediately before first possible write");
                     phases.Add(phase);
-                }, limit.Token);
+                }, limit.Token, pollMs: timed ? 350 : 0);
                 success = true;
             }
             catch (Recovery.Refused) { refused = true; }
             catch (Recovery.WriteFailed) { failed = true; }
             catch (OperationCanceledException) when (limit.IsCancellationRequested) { cancelled = true; }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
-            bool recovered = fault is "commit" or "emptyAck" or "lostAck" ||
+            bool recovered = fault is "stalledAck" or "commit" or "emptyAck" or "lostAck" ||
                 keep && fault is "upload" or "post503" or "rejected";
-            check(success == (initial || legacyOnly || recovered || fault is "" or "transient" or "progress" or "stalledStatus") && fake.Posts == expected &&
+            check(success == (initial || legacyOnly || recovered || fault is "" or "transient" or "progress" or "stalledStatus" or "slowUpload") && fake.Posts == expected &&
                 failed == (fault is "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
                 refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot" or "refuseBootPlanned") &&
                 uploadSamples == (expected >= 2 && fault != "beforeBody" ? 1 : 0) &&
                 phases.Contains(Recovery.Phase.UploadAndWrite) == (keep && expected >= 2) &&
                 phases.Contains(Recovery.Phase.Repartition) == (expected >= 3), $"{origin} {plan} {fault}: POST sequence");
+            if (fault == "progress")
+            {
+                int bootBytes = BootPins.SecondSize + 262144;
+                var samples = new List<(Recovery.Phase, long, long)>();
+                if (!keep) samples.AddRange([(Recovery.Phase.EraseBoot, 125, 1000), (Recovery.Phase.WriteBoot, BootPins.SecondSize, bootBytes)]);
+                samples.AddRange([(Recovery.Phase.EraseFirmware, 10, 3000), (Recovery.Phase.WriteFirmware, 512, upload.Length)]);
+                check(storage.SequenceEqual(samples), "only validated eMMC samples, never RAM or zero boot plan");
+            }
+            if (fault is "wrongPlan" or "emptyWrite" or "bootPartialErase" or "lostPlan")
+                check(storage.Count == 0, "invalid progress reached UI");
             if (fault == "afterErase") check(fake.FinalReads == 2, "refusal after erase indication remains unsafe");
             if (fault == "afterEraseLoss") check(fake.FinalReads == 3, "lost GET must not reset erase evidence");
             if (fault == "transient") check(fake.Interrupted.Count == 4 && fake.ArtInterrupted, "retry status, identity and partial ART");
@@ -425,6 +466,7 @@ internal static class InstallChecks
                     phases.Contains(Recovery.Phase.AwaitWrite) == recovered, "verify final upload without replay");
             if (step == 4 || legacyOnly)
             {
+                check(phases.Contains(Recovery.Phase.Commit) == !keep, "commit only after boot verification");
                 bool acknowledged = fault is not ("lostWrongId" or "lostShort");
                 int reads = fault == "progress" ? 4 : fault is "lostStatus" or "transient" ? 3 : fault == "stalledStatus" ? 2 : 1;
                 check(phases.Contains(Recovery.Phase.Reconcile) == (recovered || !acknowledged), "lost receipt must only read status");
@@ -454,6 +496,7 @@ internal static class InstallChecks
         public bool ArtInterrupted { get; private set; }
         readonly HashSet<(int, string)> identityReads = new();
         int bootReads, prepareReads, uploadReads;
+        long rebootAt = long.MaxValue;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             string path = req.RequestUri!.PathAndQuery;
@@ -482,8 +525,17 @@ internal static class InstallChecks
                     if (writeId.Length != 16 || !writeId.All(char.IsAsciiHexDigitLower)) throw new Exception("bad write ID");
                     url += "&id=" + writeId;
                 }
+                if (Posts == 4 && (req.Content!.Headers.ContentLength != payload.Length ||
+                    req.Content.Headers.ContentType?.MediaType != "text/plain" || req.Headers.TransferEncodingChunked == true))
+                    throw new Exception("incorrect commit framing");
+                if (Step == 4 && fault == "slowUpload") await Task.Delay(1500, ct);
                 if (path != url || !(await req.Content!.ReadAsByteArrayAsync(ct)).SequenceEqual(payload))
                     throw new Exception("incorrect POST");
+                if (Step == 4 && fault is "stalledStatus" or "stalledAck")
+                {
+                    rebootAt = Environment.TickCount64 + 3000;
+                    if (fault == "stalledAck") await Task.Delay(Timeout.Infinite, ct);
+                }
                 if (Step == 4 && fault == "emptyAck") return Text("");
                 if (Step == 4 && fault is "lostAck" or "lostWrongId" or "lostShort") throw new IOException("lost receipt");
                 if (Posts == 1 && fault == "prepare" || Posts == 2 && fault == "upload" ||
@@ -556,6 +608,7 @@ internal static class InstallChecks
             if (Step == 4)
             {
                 FinalReads++;
+                if (Environment.TickCount64 >= rebootAt) throw new HttpRequestException("already rebooted");
                 if (fault == "cancelRead") { cancel(); ct.ThrowIfCancellationRequested(); }
                 if (fault == "stalledStatus" && FinalReads == 1)
                     await Task.Delay(Timeout.Infinite, ct);
@@ -588,6 +641,8 @@ internal static class InstallChecks
                 if (Step == 1 && prepareReads == 1 || Step == 3 && bootReads == 1) return Pending(0);
                 if (Step == 2 && uploadReads == 1) return Pending(2, file.Length);
                 if (Step == 3 && bootReads == 2) return Pending(2, BootPins.SecondSize + 262144, 1000);
+                if (Step == 3 && bootReads == 3) return Pending(1, BootPins.SecondSize + 262144, 1000, 125);
+                if (Step == 3 && bootReads == 4) return Pending(2, BootPins.SecondSize + 262144, 1000, 1000, BootPins.SecondSize);
                 if (FinalReads == 1) return Pending(2, keep ? file.Length : 0);
                 if (FinalReads == 2) return Pending(1, file.Length, 3000, 10);
                 if (FinalReads == 3) return Pending(2, file.Length, 3000, 3000, 512);

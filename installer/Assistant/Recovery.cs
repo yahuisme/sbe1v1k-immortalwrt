@@ -259,7 +259,7 @@ internal static partial class Recovery
 
     // One counter per transfer, across partition boundaries. Report the first chunk
     // promptly and the final count only after the caller has finished the stream.
-    sealed class ByteProgress(long total, Action<long, long>? report)
+    internal sealed class ByteProgress(long total, Action<long, long>? report)
     {
         long bytes, next;
 
@@ -322,7 +322,7 @@ internal static partial class Recovery
         return backup with { Folder = final };
     }
 
-    static async Task<string> Download(HttpClient client, Stream file, BackupImage item, byte[] buffer, CancellationToken token,
+    internal static async Task<string> Download(HttpClient client, Stream file, BackupImage item, byte[] buffer, CancellationToken token,
         bool install = false, ByteProgress? progress = null)
     {
         using var response = await client.GetAsync(item.Route, HttpCompletionOption.ResponseHeadersRead, token);

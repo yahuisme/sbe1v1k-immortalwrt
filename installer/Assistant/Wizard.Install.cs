@@ -111,8 +111,17 @@ public partial class Wizard
 
     void ReportInstall(Recovery.Phase phase, long bytes = 0, long total = 0)
     {
-        if (total != 0) TransferProgress(bytes, total, upload: true);
-        else Dispatcher.Invoke(() => InstallStage(phase));
+        if (total == 0) Dispatcher.Invoke(() => InstallStage(phase));
+        else if (phase is Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite)
+            TransferProgress(bytes, total, upload: true);
+        else Dispatcher.Invoke(() =>
+        {
+            if (installPhase != phase) InstallStage(phase);
+            Activity.IsIndeterminate = false;
+            Activity.Maximum = total;
+            Activity.Value = bytes;
+            Caption(ProgressLabel, $"{bytes * 100 / total}%");
+        });
     }
 
     void InstallStage(Recovery.Phase phase)
@@ -126,6 +135,11 @@ public partial class Wizard
         {
             Recovery.Phase.Check => new UiText("正在复核安装条件", "Checking installation requirements"),
             Recovery.Phase.Repartition => new UiText("正在安装 Web U-Boot", "Installing Web U-Boot"),
+            Recovery.Phase.EraseBoot => new UiText("正在擦除引导分区", "Erasing boot partition"),
+            Recovery.Phase.WriteBoot => new UiText("正在写入引导与启动设置", "Writing bootloader and settings"),
+            Recovery.Phase.Commit => new UiText("正在提交固件写入请求", "Submitting firmware write request"),
+            Recovery.Phase.EraseFirmware => new UiText("正在擦除系统分区", "Erasing system partitions"),
+            Recovery.Phase.WriteFirmware => new UiText("正在写入固件", "Writing firmware"),
             Recovery.Phase.Confirm => new UiText("正在核对分区与写入权限", "Checking partitions and write access"),
             Recovery.Phase.Prepare => new UiText("设备准备接收固件", "Preparing the router for upload"),
             Recovery.Phase.Upload or Recovery.Phase.UploadAndWrite => new UiText("正在上传固件", "Uploading firmware"),

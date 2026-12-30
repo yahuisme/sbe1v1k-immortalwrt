@@ -9,9 +9,15 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Assistant;
 
+internal interface IAdapterLease
+{
+    Link Adapter { get; }
+    Task Finish(bool restore);
+}
+
 // The ordinary wizard owns this connection for one session. The elevated mode
 // has no UI, firmware access, script interpreter or generic command interface.
-internal sealed class AdapterLease
+internal sealed class AdapterLease : IAdapterLease
 {
     internal const byte Start = 1, Restore = 2, Keep = 3;
     const byte Ready = 4;
@@ -164,12 +170,14 @@ internal sealed class AdapterLease
     internal static bool SimpleDhcp(bool dhcp, Link.IPv4[] addresses) =>
         dhcp && AutomaticSnapshot(addresses, allowLinkLocal: true);
 
-    static bool AutomaticSnapshot(Link.IPv4[] addresses, bool allowLinkLocal)
+    static bool AutomaticSnapshot(Link.IPv4[] addresses, bool allowLinkLocal, bool restoreSucceeded = false)
     {
         if (addresses.Length == 0) return true;
         if (addresses.Length != 1) return false;
         var a = addresses[0];
-        if (a.Address.Equals(Link.Boot)) return false;
+        // Recovery DHCP can issue the same address. Only a successful restore
+        // followed by both DHCP origins can accept it, never initial setup.
+        if (!restoreSucceeded && a.Address.Equals(Link.Boot)) return false;
         if (a.Prefix == PrefixOrigin.Dhcp && a.Suffix == SuffixOrigin.OriginDhcp) return true;
         // Only restoration requires active APIPA. Never infer it from 169.254 alone.
         return allowLinkLocal && a.Prefix == PrefixOrigin.WellKnown &&
@@ -231,7 +239,7 @@ internal sealed class AdapterLease
         // restore, verify DHCP and removal of the static address without waiting for a lease.
         if (down && !restoreSucceeded)
             return AutomaticSnapshot(addresses, allowLinkLocal: true) ? State.Offline : State.Other;
-        if (!AutomaticSnapshot(addresses, autoPrivate)) return State.Other;
+        if (!AutomaticSnapshot(addresses, autoPrivate, restoreSucceeded)) return State.Other;
         // Carrier can return before Windows republishes the adapter's IPv4 state.
         if (!restoreSucceeded && !dhcp && addresses.Length == 0) return State.Offline;
         return dhcp ? State.Dhcp : State.Other;

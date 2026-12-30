@@ -48,6 +48,8 @@ ImmortalWrt 已包含 EDMA `0371`、`0372`，只校验，不重复安装。`0901
 | --- | --- | --- |
 | EDMA `0371` | 修正 PPE 收包缓冲区的生命周期 | [OpenWrt 7b2457e9](https://github.com/openwrt/openwrt/commit/7b2457e9caeb8ec9d79c289e1fac507e88bc7076) |
 | EDMA `0372` | 将 EDMA 发送完成中断分配到不同 CPU 核心 | [OpenWrt d523a7b3](https://github.com/openwrt/openwrt/commit/d523a7b32b861a76295e75938f2de95724a4433e) |
+| PPE `0902`、`0903` | 避免重复停用 NAPI；网口初始化失败时按顺序释放已创建的端口和时钟 | [OpenWrt PR 25569](https://github.com/openwrt/openwrt/pull/25569)（`c897c0c201` 的 `0363`、`0364`，不重复引入收包修复） |
+| EDMA `0904` | 修正发送队列停止与唤醒的竞态，区分描述符不足和 DMA 映射失败 | [OpenWrt PR 27227](https://github.com/openwrt/openwrt/pull/27227)（`23cf1268cd`，原编号 `0371`，不同于上面的收包修复） |
 | QCA8075 `0901` | 主机配置后，在首个千兆 PHY 启动时复位共享 QSGMII 收发器，避免连通却不转发 | [OpenWrt PR 26007 提案](https://github.com/openwrt/openwrt/commit/746738909f9a1170fa0c2a9d22e31abff44abb7e)，本项目补充复位寄存器读取错误检查 |
 | 风扇 `0900` | SBE1V1K 风扇模式切换，保留原生温控阈值 | 本项目（Linux 6.18.67） |
 

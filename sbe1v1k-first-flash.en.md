@@ -69,9 +69,9 @@ On Windows x64 you need only the [Assistant ZIP](#files). Confirm no write has s
 | Router state | Connection | Start backup |
 | --- | --- | --- |
 | Powered off, original low-level bootloader intact | Follow [step 01](#connect) without the `.bin` | Click **Boot & Back Up** and follow [step 03](#hold) |
-| Already in recovery | **Keep power and LAN1 connected. Don't press Reset.** Extract the entire ZIP, disable other networks and [run the Assistant](#network). If it reports a DHCP-assigned address, use manual setup | Choose **Back Up Only (Already in Recovery)** |
+| Already in recovery | **Keep power and LAN1 connected. Don't press Reset.** Disable other networks, extract the ZIP and follow [manual setup](#network). Enter the IPv4 address and mask; leave the gateway and DNS blank. | Choose **Back Up Only (Already in Recovery)** |
 
-At **Backup Complete**, click **Open Backup Folder** to check the files. Click **Finish** to exit. Automatic setup restores DHCP. For manual setup, [restore the adapter settings](#adapter) yourself. **Stop here.**
+At **Backup Complete**, click **Open Backup Folder** to check the files. Click **Finish** to exit. Automatic setup restores DHCP. For manual setup, restore your original adapter settings. Follow [Exit after backup only](#backup-exit).
 
 <a id="hold"></a>
 
@@ -113,13 +113,13 @@ Wait for **Firmware written**, not just upload completion. Keep power and Ethern
 <a id="adapter"></a>
 
 - **Automatic setup:** Click **Finish** once to restore DHCP and exit. No second prompt or wait for a new IP address.
-- **Manual setup:** After exiting, restore the original adapter settings, including DNS.
+- **Manual setup:** Restore the original adapter settings, including DNS, after exiting. If your static IP is on another subnet, use DHCP until you finish [first login](#login), then restore your settings.
 
 <a id="login"></a>
 
 #### First login (this firmware)
 
-1. If your static address is on another subnet, use DHCP temporarily. With DHCP, wait for a new address.
+1. If using DHCP, wait for the PC to get a new address.
 2. Open [192.168.8.1](http://192.168.8.1/). Sign in as `root` with a blank password. Check the model and version, set an administrator password and change the Wi-Fi password.
 3. Reboot to confirm the router starts on its own. Restore the PC's original settings and reconnect to the internet.
 
@@ -155,8 +155,12 @@ No IP? Set the PC to `172.16.252.252`, mask `255.255.0.0`. Leave gateway and DNS
 
 **Don't flash if the page or layout differs or writes are locked.** For QWRT, [check risks and authorization](#qwrt) first.
 
-- Backup only: In **Partition Backup**, select a partition and click **Download Partition**. Wait for the download, verify its size and restore the adapter settings.
+- Backup only: In **Partition Backup**, select a partition and click **Download Partition**. Wait for the download, verify its size and restore the adapter settings. Follow [Exit after backup only](#backup-exit).
 - Bootloader only: Skip to [Update Web U-Boot](#web-uboot).
+
+<a id="backup-exit"></a>
+
+**Exit after backup only:** Only after verifying the backup, with no write requested and no operation pending or unconfirmed, close the page or exit the Assistant. Power the router off and back on without pressing Reset.
 
 <a id="restore"></a>
 
@@ -189,12 +193,15 @@ Only the bootloader changes. The partition table, boot settings, system and conf
 
 <a id="write-error"></a>
 
-**Write errors or unknown status?** The Assistant won't restore DHCP automatically. Keep power and Ethernet connected. Leave the window and error visible. Don't exit, change network settings, refresh, reboot or resubmit. Rebooting can't undo partition changes.
+**Write errors or unknown status?** Keep power and Ethernet connected. Leave the window and error visible. Don't exit, change network settings, refresh, reboot or resubmit. Rebooting can't undo partition changes.
 
-- **Device reports a write failure** or **Final write request unconfirmed**: Keep your backup. In **Activity Log**, click **Copy Diagnostic Summary**. Send the summary, not partition backups, to the maintainer. A reported write failure won't trigger a reboot.
-- **Write result unconfirmed**: Exit only if the Assistant says **Final write request acknowledged** and the router has rebooted automatically. Then restore the adapter manually and [verify the version](#login). Exiting doesn't mean success.
-- **Preparation Request Unconfirmed**: Wait for the automatic check. Retry only if the page shows **Stopped** and explicitly allows a retry. Check the file first.
-- **Preparation Status Unconfirmed**: No firmware was uploaded, but the device may still be busy. Keep power and Ethernet connected. Don't refresh or retry.
+- **Web only:** If a write fails or its result is unknown, capture the page error and contact the maintainer. Don't start the Assistant or follow its exit instructions.
+- **Assistant:** DHCP won't be restored automatically. Follow the Assistant messages.
+
+  - **Device reports a write failure** or **Final write request unconfirmed**: Keep your backup. In **Activity Log**, click **Copy Diagnostic Summary**. Send the summary, not partition backups, to the maintainer. A reported write failure won't trigger a reboot.
+  - **Write result unconfirmed**: Exit only if the Assistant says **Final write request acknowledged** and the router has rebooted automatically. Then restore the adapter manually and [verify the version](#login). Exiting doesn't mean success.
+- Web: **Preparation Request Unconfirmed**: Wait for the automatic check. Retry only if the page shows **Stopped** and explicitly allows a retry. Check the file first.
+- Web: **Preparation Status Unconfirmed**: No firmware was uploaded, but the device may still be busy. Keep power and Ethernet connected. Don't refresh or retry.
 
 | Problem | Action |
 | --- | --- |

@@ -16,7 +16,7 @@ public partial class Wizard : Window
     Link? current;
     Recovery.Backup? backup;
     bool closeAfterStop;
-    AdapterLease? temporary;
+    IAdapterLease? temporary;
     bool changingAddress, addressPending;
     bool updatingIp, autoAvailable, waitingForIsolation;
     Link? manualChoice, unverifiedSetup;
@@ -200,7 +200,7 @@ public partial class Wizard : Window
         // Base breakpoints on the available pane, including the activity log.
         double height = e.NewSize.Height;
         bool shortPane = height < 440;
-        ConnectionArt.Visibility = height < 560 ? Visibility.Collapsed : Visibility.Visible;
+        FolderArt.Visibility = ConnectionArt.Visibility = height < 560 ? Visibility.Collapsed : Visibility.Visible;
         CompletionArt.Visibility = shortPane ? Visibility.Collapsed : Visibility.Visible;
         ConnectTitle.Margin = CompleteTitle.Margin = new Thickness(0, shortPane ? 0 : 16, 0, shortPane ? 4 : 6);
         AdapterRow.Margin = new Thickness(0, shortPane ? 8 : 16, 0, 0);
@@ -224,7 +224,7 @@ public partial class Wizard : Window
         {
             refreshing = NetworkInterface.GetAllNetworkInterfaces();
             ListAdapters(Link.List(refreshing).ToArray());
-            if (Adapters.Items.Count == 0) Notify(new UiText("未找到有线网卡，请接入后刷新。", "Connect an Ethernet adapter, then click Refresh."));
+            if (temporary == null && Adapters.Items.Count == 0) Notify(new UiText("未找到有线网卡，请接入后刷新。", "Connect an Ethernet adapter, then click Refresh."));
         }
         catch (Exception ex)
         {
@@ -237,14 +237,18 @@ public partial class Wizard : Window
 
     void ListAdapters(Link[] links)
     {
-        var previous = Adapters.SelectedItem as Link;
+        var previous = temporary?.Adapter ?? Adapters.SelectedItem as Link;
+        Adapters.IsEnabled = temporary == null;
         Confirmed.IsChecked = false;
         Adapters.SelectedIndex = -1;
         Adapters.ItemsSource = links;
         if (previous != null)
         {
             Adapters.SelectedItem = links.SingleOrDefault(previous.SameAdapter);
-            if (Adapters.SelectedItem == null && links.Length != 0) Notify(new UiText("原网卡已变化，请重新选择。", "The adapter has changed. Select it again."));
+            if (Adapters.SelectedItem == null && temporary != null)
+                Notify(new UiText("原网卡已断开。重新连接后刷新，或退出助手检查网卡设置。",
+                    "Reconnect the original adapter and refresh, or exit and check adapter settings."));
+            else if (Adapters.SelectedItem == null && links.Length != 0) Notify(new UiText("原网卡已变化，请重新选择。", "The adapter has changed. Select it again."));
             return;
         }
         if (links.Length == 1) { Adapters.SelectedIndex = 0; return; }
@@ -294,7 +298,7 @@ public partial class Wizard : Window
     {
         var (error, pending, block) = inspectNetwork(link, !retryBackup);
         if (temporary != null && !temporary.Adapter.SameAdapter(link))
-            error = new UiText("请选回本次自动设置的网卡。", "Select the adapter configured for this session.");
+            error = new UiText("原网卡已变化，请退出助手检查网卡设置。", "Adapter changed. Exit and check adapter settings.");
         bool candidate = error == null && temporary == null && !retryBackup && pending;
         var reason = candidate ? block : null;
         bool enabled = candidate && reason == null;
@@ -333,6 +337,8 @@ public partial class Wizard : Window
         if (recheck && pending && error == null && !auto)
             Caption(NetworkHint, new UiText("请核对 IP 和掩码，退出后手动恢复原设置。",
                 "Check the IP and mask below. Restore your original settings after exit."));
+        if (temporary != null && error == null)
+            Caption(NetworkHint, (pending ? PowerOnCheck : IpVerified) + new UiText("更换网卡前请先退出助手。", " Exit before switching adapters."));
         if (Automatic && error == null)
             Caption(NetworkHint, new UiText("点击「继续」，授权助手临时设置 IP。", "Continue to authorize temporary IP setup."));
     }
@@ -373,7 +379,8 @@ public partial class Wizard : Window
 
     async void ContinueSetup(object sender, RoutedEventArgs e)
     {
-        if (changingAddress || active != null || !Connected || Adapters.SelectedItem is not Link link || !CheckNetwork(link)) return;
+        if (Connection.Visibility != Visibility.Visible || changingAddress || active != null ||
+            !Connected || Adapters.SelectedItem is not Link link || !CheckNetwork(link)) return;
         if (Automatic && temporary == null)
         {
             changingAddress = true;
@@ -399,6 +406,7 @@ public partial class Wizard : Window
             }
             finally { changingAddress = false; Connection.IsEnabled = true; }
             unverifiedSetup = null;
+            Adapters.IsEnabled = false;
             SetAuto(false, true);
             Caption(RestoreTip, new UiText("点击「完成」后，助手会恢复自动获取 IP。", "Click Finish to restore DHCP."));
         }
@@ -415,11 +423,12 @@ public partial class Wizard : Window
 
     void GoBack(object sender, RoutedEventArgs e)
     {
-        if (active != null) return;
+        if (active != null || Destination.Visibility != Visibility.Visible) return;
         Confirmed.IsChecked = false;
         Navigate(Connection);
         if (Adapters.SelectedItem is Link selected) CheckNetwork(selected);
-        Adapters.Focus();
+        if (temporary == null) Adapters.Focus();
+        else RefreshButton.Focus();
     }
 
     bool BackupMode => retryBackup || BackupOnly.IsChecked == true;
@@ -652,10 +661,10 @@ public partial class Wizard : Window
                 "profile" => new UiText("启动设置与分区布局不符。", "Boot settings do not match the partition layout. "),
                 _ => saved.Device.Paired ? new UiText("缺少已校验的固件。", "No verified firmware. ") : new UiText("恢复环境与助手不匹配。", "Recovery environment does not match the assistant. ")
             }) + new UiText("仅可备份，请勿刷写。", "Backup only. Do not flash.")
-            : incompatible ? new UiText("固件与可用布局不符。请保留备份并更换固件。", "No compatible layout. Keep your backup and choose different firmware.")
-            : backupOnly && temporary != null ? new UiText("未刷入固件。点「完成」恢复自动获取 IP。", "No firmware written. Click Finish to restore DHCP.")
-            : backupOnly ? new UiText("未刷入固件。退出后请手动恢复网卡原设置。", "No firmware written. Restore adapter settings after exit.")
+            : incompatible ? new UiText("固件与可用布局不符。请保留备份，退出后另选固件。", "No compatible layout. Keep the backup. Exit before choosing other firmware.")
+            : backupOnly ? new UiText("未刷入固件。", "No firmware written.")
             : new UiText("当前布局：", "Current layout: ") + layout + " · " + (saved.Device.Ready ? new UiText("已识别 Web U-Boot", "Web U-Boot detected") : new UiText("需安装 Web U-Boot", "Web U-Boot required"));
+        if (backupOnly) hint += ExitNetworkHint();
         if (blocked) Log(layout + new UiText("：", ": ") + hint);
         Present(Check, backupOnly ? new UiText("备份完成", "Backup Complete") : new UiText("备份已完成", "Backup Complete"), hint);
         Activity.IsIndeterminate = false;
@@ -691,8 +700,26 @@ public partial class Wizard : Window
     UiText StopMessage(UiText message) => resetPrompted && message.Zh.Length != 0
         ? new UiText("若仍按住 Reset，请松手。", "Release Reset if still holding it. ") + message : message;
 
+    UiText ExitNetworkHint() => temporary != null
+        ? new UiText("\n退出时将恢复自动获取 IP。", "\nExiting restores DHCP.")
+        : new UiText("\n退出后请手动恢复网卡原设置。", "\nRestore adapter settings after exit.");
+
     void ReturnToSetup(Link link, UiText message, bool retry, bool atPage)
     {
+        if (outcome == Outcome.Incompatible)
+        {
+            Confirmed.IsChecked = false;
+            Confirmed.IsEnabled = false;
+            Log(message);
+            Present("M48,25 V54 M48,68 V70", new UiText("已停止", "Stopped"), message + ExitNetworkHint());
+            Symbol.Stroke = Brushes.Firebrick;
+            Halo.Fill = Brushes.MistyRose;
+            Activity.Visibility = Visibility.Collapsed;
+            Caption(ProgressLabel, "");
+            Caption(Stop, new UiText("退出助手", "Exit Assistant"));
+            Stop.IsEnabled = true;
+            return;
+        }
         Destination.IsEnabled = true;
         SetRetry(atPage);
         bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected) && selected.SameAdapter(link);
@@ -751,13 +778,21 @@ public partial class Wizard : Window
                     VerifyFirmware();
                     try
                     {
-                        firmware = await Task.Run(() => automatic
-                            ? Images.Firmware(path!, AppContext.BaseDirectory) : Images.Firmware(path!), token);
+                        firmware = await Task.Run(() =>
+                            Images.Firmware(path!, automatic ? AppContext.BaseDirectory : null, token), token);
                         break;
                     }
                     catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
                     {
                         token.ThrowIfCancellationRequested();
+                        if (automatic)
+                        {
+                            outcome = Outcome.Failed;
+                            message = UiText.Error(ex) + new UiText(" 请重新下载同一版本的助手和固件。",
+                                " Download the assistant and firmware again from the same release.");
+                            retry = true;
+                            return;
+                        }
                         Log(UiText.Error(ex));
                         WaitForFirmware();
                         if (MessageBox.Show(this, UiText.Error(ex).Get(english) + T("\n请选择可信的 sysupgrade 固件。要重新选择吗？", "\nUse a trusted sysupgrade image. Choose another file?"), T("固件校验失败", "Firmware Verification Failed"),
@@ -799,12 +834,12 @@ public partial class Wizard : Window
             outcome = Outcome.Incompatible;
             atPage = false;
             if (ex.InnerException != null) Log(UiText.Error(ex.InnerException));
-            message = new UiText("已停止：", "Stopped: ") + UiText.Error(ex) + new UiText(" 请勿刷写或重试。", " Do not flash or retry.");
+            message = UiText.Error(ex) + new UiText(" 请勿刷写或重试。", " Do not flash or retry.");
         }
         catch (OperationCanceledException)
         {
             outcome = cts.IsCancellationRequested ? Outcome.Stopped : Outcome.Timeout;
-            retry = !cts.IsCancellationRequested && atPage;
+            retry = atPage || operation == Operation.Firmware;
             message = cts.IsCancellationRequested
                 ? atPage ? new UiText("备份已停止。保持供电和连接。", "Backup stopped. Keep power and Ethernet connected.") : new UiText("已停止。", "Stopped.")
                 : atPage ? new UiText("恢复或备份超时。保持供电，检查 LAN1 和备份盘。", "Recovery or backup timed out. Keep power connected. Check LAN1 and the backup drive.")
@@ -879,7 +914,7 @@ public partial class Wizard : Window
             closeAfterStop = true;
             done.TrySetResult(true);
         }
-        else if (done != null) Close();
+        else if (done != null || (active == null && outcome == Outcome.Incompatible)) Close();
         else RequestStop();
     }
     static readonly UiText Restoring = new("正在恢复自动获取 IP…", "Restoring DHCP…");

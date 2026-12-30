@@ -358,7 +358,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261230-r2</span>
+      <span id="tool-version">20261230-r3</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -1213,7 +1213,7 @@ function missingAck(xhr){
 
 // Only forward progress extends the wait, not repeated or stale status replies.
 var noUpload=["固件未上传、未写入。","Firmware not uploaded. Nothing written. "];
-var resultTimer,lastDone,writeSeen,checkingPrepare;
+var resultTimer,lastDone,possibleWrite,writeSeen,checkingPrepare;
 const RESULT_TIMEOUT_MS=90000;
 function waitForResult(){
   clearTimeout(resultTimer);
@@ -1308,18 +1308,15 @@ async function pollStatus(epoch){
     if(epoch!==pollEpoch||pollOutcome!==0)return;
     if(!uploadStarted)return await pollPreparation(data,epoch);
     if(data.update_sha256!==updateDigest||data.update_id!==updateId)return;
-    if(!writeSeen&&(data.phase===1||data.done>0||data.erase_done>0||data.write_done>0)){
-      writeSeen=true;
-      setProgress("upload",100,"complete");
-      document.getElementById("progress-detail").textContent="";
-    }
+    // Contradictory activity rules out a clean refusal, not a partial upload.
+    if(data.phase===1||data.done>0||data.erase_done>0||data.write_done>0)possibleWrite=true;
     var sizeMatches=selectedFile&&data.write_total===selectedFile.size;
     var eraseSteps=updateMode?1000:3000;
     var planned=sizeMatches&&data.erase_total===eraseSteps&&data.total===eraseSteps+data.write_total;
     var consistent=planned&&Number.isSafeInteger(data.erase_done)&&Number.isSafeInteger(data.write_done)&&
       data.erase_done>=0&&data.erase_done<=eraseSteps&&data.write_done>=0&&data.write_done<=data.write_total&&
       (data.write_done===0||data.erase_done===eraseSteps)&&data.done===data.erase_done+data.write_done&&data.done>=lastDone;
-    if(data.phase===-2&&!writeSeen&&data.error===1&&data.in_progress===0&&data.ok===0&&data.reboot===0&&
+    if(data.phase===-2&&!possibleWrite&&data.error===1&&data.in_progress===0&&data.ok===0&&data.reboot===0&&
        data.prepared===0&&data.done===0&&data.write_done===0&&data.erase_done===0&&
        ((data.erase_total===0&&data.total===0&&data.write_total===(updateMode?0:selectedFile.size))||
         planned)){
@@ -1344,13 +1341,17 @@ async function pollStatus(epoch){
         return;
       }
       if(!(data.phase===1&&data.write_done===0||data.phase===2&&data.write_done>0))return;
+      if(!writeSeen){
+        writeSeen=true;
+        uploadComplete();
+      }
       if(data.done>lastDone){lastDone=data.done;waitForResult()}
       updateServerProgress(data);
     }else if(idle&&consistent&&data.phase===3&&data.ok===1&&data.prepared===0&&data.reboot===1&&data.done===data.total){
       // A receipt alone is not a verified write.
       pollOutcome=1;
       stopPolling();
-      setProgress("upload",100,"complete");
+      uploadComplete();
       setProgress("erase",100,"complete");
       setProgress("write",100,"complete");
       finishWrite();
@@ -1373,6 +1374,11 @@ function startPolling(){
   pollStatus(epoch);
 }
 
+function uploadComplete(){
+  setProgress("upload",100,"complete");
+  document.getElementById("progress-detail").textContent="";
+}
+
 function sendUpload(){
   if(!busy||!canUpload()||uploadStarted||pollOutcome!==0)return;
   uploadStarted=true;
@@ -1393,8 +1399,7 @@ function sendUpload(){
     if(!writeSeen){
       if(accepted){
         sent=selectedFile.size;
-        setProgress("upload",100,"complete");
-        document.getElementById("progress-detail").textContent="";
+        uploadComplete();
         receiving();
       }else{
         setState(["等待结果","Waiting"],"working",["正在核对写入结果，勿重试。","Checking the write result. Do not retry."]);
@@ -1438,6 +1443,7 @@ function startWrite(){
   var epoch=++pollEpoch;
   pollOutcome=0;
   lastDone=0;
+  possibleWrite=false;
   writeSeen=false;
   checkingPrepare=false;
   // Bind even a lost receipt to this write, not a previous upload of the same size.

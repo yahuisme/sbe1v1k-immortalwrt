@@ -26,11 +26,17 @@ internal static class Images
                 $"{name}: SHA-256 mismatch. Download and extract the assistant ZIP again.").Invalid();
     }
 
-    internal static void VerifyFirmware(byte[] bytes, string pin)
+    internal static void VerifyFirmware(byte[] bytes, string pin, CancellationToken token = default)
     {
-        if (pin.Length != 64 || !string.Equals(pin, Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
-            throw new UiText("同目录固件的 SHA-256 不符，请下载与助手同一版本的固件。",
-                "SHA-256 mismatch. Download the firmware from the same release as the Assistant.").Invalid();
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        for (int offset = 0; offset < bytes.Length; offset += Chunk)
+        {
+            token.ThrowIfCancellationRequested();
+            hash.AppendData(bytes, offset, Math.Min(Chunk, bytes.Length - offset));
+        }
+        if (pin.Length != 64 || !string.Equals(pin, Convert.ToHexString(hash.GetHashAndReset()), StringComparison.OrdinalIgnoreCase))
+            throw new UiText("同目录固件的 SHA-256 不符。",
+                "Adjacent firmware SHA-256 mismatch.").Invalid();
     }
 
     // Only the published basename beside the executable, never the working directory or a wildcard.
@@ -77,9 +83,31 @@ internal static class Images
         }
     }
 
-    // Only automatic selection supplies the release directory. Never reopen the picker path for upload.
-    internal static Package Firmware(string path, string? directory = null)
+    const int Chunk = 1 << 20;
+
+    internal static async Task<byte[]> ReadFirmware(Stream input, CancellationToken token)
     {
+        long size = input.Length;
+        CheckSize(size);
+        token.ThrowIfCancellationRequested();
+        var bytes = new byte[(int)size];
+        for (int offset = 0; offset < bytes.Length; offset += Chunk)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = Math.Min(Chunk, bytes.Length - offset);
+            await input.ReadExactlyAsync(bytes.AsMemory(offset, count), token).ConfigureAwait(false);
+        }
+        token.ThrowIfCancellationRequested();
+        return bytes;
+    }
+
+    // Only automatic selection supplies the release directory. Never reopen the picker path for upload.
+    internal static Package Firmware(string path, string? directory = null) =>
+        Firmware(path, directory, CancellationToken.None).GetAwaiter().GetResult();
+
+    internal static async Task<Package> Firmware(string path, string? directory, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         string? pin = null;
         if (directory != null)
         {
@@ -89,12 +117,11 @@ internal static class Images
                     "Missing or invalid firmware checksum for this release.").Invalid();
             pin = File.ReadAllText(file).TrimEnd('\r', '\n');
         }
-        using var input = File.OpenRead(path);
-        CheckSize(input.Length);
-        byte[] bytes = new byte[(int)input.Length];
-        input.ReadExactly(bytes);
-        if (pin != null) VerifyFirmware(bytes, pin);
-        return new(bytes, Inspect(bytes), pin);
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        byte[] bytes = await ReadFirmware(input, token).ConfigureAwait(false);
+        if (pin != null) VerifyFirmware(bytes, pin, token);
+        return new(bytes, Inspect(bytes, token), pin);
     }
 
     static void CheckSize(long size)
@@ -116,7 +143,7 @@ internal static class Images
         return (int)value;
     }
 
-    internal static Contents Inspect(byte[] bytes)
+    internal static Contents Inspect(byte[] bytes, CancellationToken token = default)
     {
         CheckSize(bytes.Length);
         const string askey = "sysupgrade-askey_sbe1v1k/", spectrum = "sysupgrade-spectrum_sbe1v1k/";
@@ -193,7 +220,7 @@ internal static class Images
         var info = new Contents(layout, kernel.Length, root.Length, bytes.Length, hasFwtool);
         if (!info.Accepts("mainline") && !info.Accepts("expanded") && !info.Accepts("large") && !info.Accepts("qwrt"))
             throw new UiText("固件超过声明布局的容量。", "Firmware exceeds the declared layout’s capacity.").Invalid();
-        if (hasFwtool) CheckFwtool(bytes, offset, isSpectrum);
+        if (hasFwtool) CheckFwtool(bytes, offset, isSpectrum, token);
         return info;
     }
 
@@ -204,7 +231,7 @@ internal static class Images
         return v;
     }).ToArray();
 
-    static void CheckFwtool(byte[] bytes, int tarEnd, bool spectrum)
+    static void CheckFwtool(byte[] bytes, int tarEnd, bool spectrum, CancellationToken token)
     {
         static InvalidDataException Bad() => new UiText("固件 fwtool 信息或 CRC32 校验不符。",
         "Invalid fwtool metadata or CRC32 checksum.").Invalid();
@@ -230,7 +257,12 @@ internal static class Images
         void CheckCrc(int stop)
         {
             // fwtool stores the running CRC without the final inversion.
-            while (offset < stop) crc = (crc >> 8) ^ CrcTable[(crc ^ bytes[offset++]) & 255];
+            while (offset < stop)
+            {
+                token.ThrowIfCancellationRequested();
+                int limit = Math.Min(stop, offset + Chunk);
+                while (offset < limit) crc = (crc >> 8) ^ CrcTable[(crc ^ bytes[offset++]) & 255];
+            }
             if (crc != ReadUInt32BigEndian(bytes.AsSpan(stop + 4))) throw Bad();
         }
         CheckCrc(metadata);
