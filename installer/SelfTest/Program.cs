@@ -300,6 +300,22 @@ try
     missing.Delete();
     try { Recovery.CheckFolder(missing.FullName); throw new Exception("recreated missing destination"); }
     catch (IOException) { Check(!Directory.Exists(missing.FullName), "directory disappeared before boot"); }
+    var removed = sandbox.CreateSubdirectory("removed-after-identification");
+    Recovery.CheckFolder(removed.FullName);
+    var probe = new FakeDevice(about, json, routes, names, "");
+    using (var client = new HttpClient(probe) { BaseAddress = new Uri(Recovery.Home) })
+    {
+        try
+        {
+            await Recovery.Save(client, removed.FullName, _ => { }, () => removed.Delete(), (_, _) => { }, CancellationToken.None);
+            throw new Exception("accepted a destination removed after identification");
+        }
+        catch (Recovery.FolderUnavailable ex)
+        {
+            Check(ex.InnerException is IOException && probe.Calls == 2 && !Directory.Exists(removed.FullName),
+                "report invalid destination after inventory, before any partition download");
+        }
+    }
     foreach (string fault in new[] { "old-page", "inventory" })
     {
         var device = new FakeDevice(about, json, routes, names, fault);

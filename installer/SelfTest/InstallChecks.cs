@@ -437,13 +437,17 @@ internal static class InstallChecks
                 success = true;
             }
             catch (Recovery.Refused) { refused = true; }
-            catch (Recovery.WriteFailed) { failed = true; }
+            catch (Recovery.WriteFailed ex)
+            {
+                failed = true;
+                check(ex.Title.Zh.Contains("矛盾") == (fault == "refuseCommit"), "distinguish conflicting commit status from write failure");
+            }
             catch (OperationCanceledException) when (limit.IsCancellationRequested) { cancelled = true; }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
             bool recovered = fault is "stalledAck" or "commit" or "emptyAck" or "lostAck" ||
                 keep && fault is "upload" or "post503" or "rejected";
             check(success == (initial || legacyOnly || recovered || fault is "" or "transient" or "progress" or "stalledStatus" or "slowUpload") && fake.Posts == expected &&
-                failed == (fault is "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
+                failed == (fault is "refuseCommit" or "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
                 refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot" or "refuseBootPlanned") &&
                 uploadSamples == (expected >= 2 && fault != "beforeBody" ? 1 : 0) &&
                 phases.Contains(Recovery.Phase.UploadAndWrite) == (keep && expected >= 2) &&

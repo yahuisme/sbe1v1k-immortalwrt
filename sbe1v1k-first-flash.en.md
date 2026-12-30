@@ -97,7 +97,7 @@ One image supports Mainline (default) and Expanded. With only one option, the bu
 | First install or default layout | Full Install · Mainline | 512 MiB for settings and packages |
 | More space with firmware that supports Expanded | Full Install · Expanded | 1 GiB for settings and packages |
 
-Full Install updates Web U-Boot and boot settings. It can switch layouts in either direction. Expand **Partition details** for sizes.
+Full Install updates Web U-Boot and boot settings. It can switch layouts in either direction. [Check the size limits for each layout](#compatibility).
 
 - [Rebuilding the partition table](#partitions) **erases the system, settings and user data**, even on Mainline. Stop unless you've backed up your data separately.
 - QWRT may erase CDT and prevent booting. [Check backups and authorization](#qwrt) first.

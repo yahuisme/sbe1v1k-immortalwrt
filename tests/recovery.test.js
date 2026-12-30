@@ -762,6 +762,21 @@ async function checkPreparation() {
     p.posts[1].emit('load'); await flush();
     assert.equal(p.posts[2].body, snapshot);
   }
+  // Browser history can move even though the busy panel rejects navigation.
+  for (const hash of ['#backup', '#uboot']) {
+    const p = await begin(), snapshot = p.context.selectedFile;
+    p.context.location.hash = hash;
+    p.context.window.emit('hashchange');
+    assert.equal(p.context.activeView, 'firmware');
+    Object.assign(p.status, {phase: -2, error: 1});
+    p.posts[0].emit('error'); await flush();
+    await p.timers[1000]();
+    assert.equal(p.context.location.hash, '#firmware');
+    assert.equal(p.context.activeView, 'firmware');
+    assert.equal(p.context.selectedFile, snapshot);
+    assert.match(p.visible('status-message').textContent, /未上传.*未写入.*重试/);
+    assert.equal(p.posts.length, 1);
+  }
   // A device can become backup-only while reconciling a lost prepare response.
   const stopped = await begin();
   Object.assign(stopped.info, {install_block: 'env_crc', firmware_locked: 1, boot_ready: 0});

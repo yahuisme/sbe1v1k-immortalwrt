@@ -20,7 +20,9 @@ public partial class Wizard : Window
     bool changingAddress, addressPending;
     bool updatingIp, autoAvailable, waitingForIsolation;
     Link? manualChoice, unverifiedSetup;
-    bool retryBackup;
+    Link? retryAdapter;
+    bool retryBackup => retryAdapter != null;
+    Link? PinnedAdapter => temporary?.Adapter ?? retryAdapter;
     bool resetPrompted;
     bool installing, attempted, writeRequestConfirmed, writeFailed, completed;
     Images.Package? firmware;
@@ -210,10 +212,12 @@ public partial class Wizard : Window
 
     void OnNetworkChange(object? sender, EventArgs e) => Dispatcher.InvokeAsync(RecheckIsolation);
 
+    bool CanRecheckIsolation => waitingForIsolation && Connection.Visibility == Visibility.Visible &&
+        !changingAddress && active == null;
+
     void RecheckIsolation()
     {
-        if (!waitingForIsolation || !IsLoaded || !Connection.IsVisible ||
-            changingAddress || active != null || temporary != null || retryBackup) return;
+        if (!CanRecheckIsolation || !IsLoaded || !Connection.IsVisible) return;
         Refresh(this, new RoutedEventArgs());
     }
 
@@ -224,7 +228,7 @@ public partial class Wizard : Window
         {
             refreshing = NetworkInterface.GetAllNetworkInterfaces();
             ListAdapters(Link.List(refreshing).ToArray());
-            if (temporary == null && Adapters.Items.Count == 0) Notify(new UiText("未找到有线网卡，请接入后刷新。", "Connect an Ethernet adapter, then click Refresh."));
+            if (PinnedAdapter == null && Adapters.Items.Count == 0) Notify(new UiText("未找到有线网卡，请接入后刷新。", "Connect an Ethernet adapter, then click Refresh."));
         }
         catch (Exception ex)
         {
@@ -237,15 +241,15 @@ public partial class Wizard : Window
 
     void ListAdapters(Link[] links)
     {
-        var previous = temporary?.Adapter ?? Adapters.SelectedItem as Link;
-        Adapters.IsEnabled = temporary == null;
+        var previous = PinnedAdapter ?? Adapters.SelectedItem as Link;
+        Adapters.IsEnabled = PinnedAdapter == null;
         Confirmed.IsChecked = false;
         Adapters.SelectedIndex = -1;
         Adapters.ItemsSource = links;
         if (previous != null)
         {
             Adapters.SelectedItem = links.SingleOrDefault(previous.SameAdapter);
-            if (Adapters.SelectedItem == null && temporary != null)
+            if (Adapters.SelectedItem == null && PinnedAdapter != null)
                 Notify(new UiText("原网卡已断开。重新连接后刷新，或退出助手检查网卡设置。",
                     "Reconnect the original adapter and refresh, or exit and check adapter settings."));
             else if (Adapters.SelectedItem == null && links.Length != 0) Notify(new UiText("原网卡已变化，请重新选择。", "The adapter has changed. Select it again."));
@@ -297,7 +301,7 @@ public partial class Wizard : Window
     bool CheckNetwork(Link link, bool selectDefault = false)
     {
         var (error, pending, block) = inspectNetwork(link, !retryBackup);
-        if (temporary != null && !temporary.Adapter.SameAdapter(link))
+        if (PinnedAdapter is { } pinned && !pinned.SameAdapter(link))
             error = new UiText("原网卡已变化，请退出助手检查网卡设置。", "Adapter changed. Exit and check adapter settings.");
         bool candidate = error == null && temporary == null && !retryBackup && pending;
         var reason = candidate ? block : null;
@@ -429,15 +433,17 @@ public partial class Wizard : Window
         Confirmed.IsChecked = false;
         Navigate(Connection);
         if (Adapters.SelectedItem is Link selected) CheckNetwork(selected);
-        if (temporary == null) Adapters.Focus();
+        if (PinnedAdapter == null) Adapters.Focus();
         else RefreshButton.Focus();
     }
 
     bool BackupMode => retryBackup || BackupOnly.IsChecked == true;
 
-    void SetRetry(bool retry)
+    void SetRetry(Link? adapter)
     {
-        retryBackup = retry;
+        retryAdapter = adapter;
+        Adapters.IsEnabled = PinnedAdapter == null;
+        bool retry = retryBackup;
         BackupOnly.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
         Resume.Style = (Style)FindResource(retry ? "Primary" : "Plain");
         Caption(Resume, retry ? new UiText("重新备份", "Retry Backup") : new UiText("仅备份（已在恢复页）", "Back Up Only (Already in Recovery)"));
@@ -451,7 +457,10 @@ public partial class Wizard : Window
             ? Visibility.Visible : Visibility.Collapsed;
         Caption(PrepTitle, BackupMode ? new UiText("备份准备", "Backup Preparation") : new UiText("安装准备", "Preparation"));
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
+        UpdateResume();
         Caption(BootHint, retryBackup ? new UiText("保持供电和连接。", "Keep power and Ethernet connected.")
+            : BackupMode && addressPending ? new UiText("未连接 LAN1。已在恢复页请返回检查连接，否则选「引导并备份」。",
+                "LAN1 offline. If already in recovery, go back and check the link. Otherwise select Boot & Back Up.")
             : BackupMode ? new UiText("已在恢复页：保持供电，选「仅备份（已在恢复页）」。否则选「引导并备份」。", "In recovery, keep power on and select Back Up Only (Already in Recovery). Otherwise select Boot & Back Up.")
             : new UiText("请等助手提示后再给路由器通电。", "Leave the router off until prompted."));
         if (Destination.Visibility == Visibility.Visible) Step(2, BackupMode);
@@ -483,18 +492,29 @@ public partial class Wizard : Window
         }
         catch (Exception ex)
         {
-            SetFolder("");
-            Notify(new UiText("目录不可用，请重新选择：", "Folder unavailable. Choose another: ") + UiText.Error(ex));
+            Notify(RejectFolder(ex));
         }
     }
+
+    UiText RejectFolder(Exception ex)
+    {
+        SetFolder("");
+        return FolderError(ex);
+    }
+
+    static UiText FolderError(Exception ex) =>
+        new UiText("目录不可用，请重新选择：", "Folder unavailable. Choose another: ") + UiText.Error(ex);
 
     void SetFolder(string folder)
     {
         Output.Text = folder;
         bool selected = folder.Length != 0;
         EmptyPath.Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
-        Start.IsEnabled = ChooseImage.IsEnabled = Resume.IsEnabled = selected;
+        Start.IsEnabled = ChooseImage.IsEnabled = selected;
+        UpdateResume();
     }
+
+    void UpdateResume() => Resume.IsEnabled = BackupMode && !addressPending && Output.Text.Length != 0;
 
     const string Power = "M48,24 V48 M35,31 A22,22 0 1 0 61,31";
     const string Release = "M48,56 V23 M34,37 L48,23 62,37 M32,65 H64";
@@ -706,7 +726,7 @@ public partial class Wizard : Window
         ? new UiText("\n退出时将恢复自动获取 IP。", "\nExiting restores DHCP.")
         : new UiText("\n退出后请手动恢复网卡原设置。", "\nRestore adapter settings after exit.");
 
-    void ReturnToSetup(Link link, UiText message, bool retry, bool atPage)
+    void ReturnToSetup(Link link, UiText message, bool retry, bool identified)
     {
         if (outcome == Outcome.Incompatible)
         {
@@ -723,12 +743,13 @@ public partial class Wizard : Window
             return;
         }
         Destination.IsEnabled = true;
+        var atPage = identified ? link : null;
         SetRetry(atPage);
         bool valid = Adapters.SelectedItem is Link selected && CheckNetwork(selected) && selected.SameAdapter(link);
         if (retry && valid && Connected)
         {
             ChooseDestination();
-            if (atPage && Resume.IsEnabled) message += new UiText(" 仅在恢复页且未写入时重新备份。", " Retry only in recovery, before any write.");
+            if (retryBackup && Resume.IsEnabled) message += new UiText(" 仅在恢复页且未写入时重新备份。", " Retry only in recovery, before any write.");
         }
         else
         {
@@ -744,6 +765,7 @@ public partial class Wizard : Window
         bool backupOnly = BackupMode;
         if (active != null || Destination.Visibility != Visibility.Visible ||
             (resume ? !backupOnly : retryBackup)) return;
+        if (resume && addressPending) return;
         if (Adapters.SelectedItem is not Link link || !Connected || Output.Text.Length == 0)
         {
             Notify(new UiText("请检查接线、网卡和备份目录。", "Check the cable, adapter and backup folder."));
@@ -755,7 +777,8 @@ public partial class Wizard : Window
         var token = cts.Token;
         PrepareRun();
         UiText message = "";
-        bool checkingFolder = true, atPage = resume, retry = false;
+        // Only a recognized recovery page (including a previous attempt) locks out boot.
+        bool checkingFolder = true, atPage = retryBackup, retry = false;
         try
         {
             await Task.Run(() => Recovery.CheckFolder(target, full), token);
@@ -847,6 +870,13 @@ public partial class Wizard : Window
                 : atPage ? new UiText("恢复或备份超时。保持供电，检查 LAN1 和备份盘。", "Recovery or backup timed out. Keep power connected. Check LAN1 and the backup drive.")
                 : new UiText("超时，请检查 LAN1、设备和防火墙入站规则。", "Timed out. Check LAN1, the device and inbound firewall rules.");
         }
+        catch (Recovery.FolderUnavailable ex)
+        {
+            outcome = Outcome.Failed;
+            operation = Operation.Folder;
+            message = RejectFolder(ex);
+            retry = true;
+        }
         catch (Exception ex)
         {
             outcome = Outcome.Failed;
@@ -859,7 +889,7 @@ public partial class Wizard : Window
                 message = new UiText("恢复页通信中断。保持供电，检查 LAN1 和网卡设置。",
                     "Lost contact with recovery. Keep power connected. Check LAN1 and the adapter settings.");
             }
-            else message = (checkingFolder ? new UiText("目录不可用，请重新选择：", "Folder unavailable. Choose another: ") : new UiText("未完成：", "Incomplete: ")) + UiText.Error(ex);
+            else message = checkingFolder ? FolderError(ex) : new UiText("未完成：", "Incomplete: ") + UiText.Error(ex);
         }
         finally
         {
@@ -884,10 +914,24 @@ public partial class Wizard : Window
 
     void OpenBackup(object sender, RoutedEventArgs e)
     {
-        if (done == null || done.Task.IsCompleted || backup == null) return;
+        if (installing || attempted || done == null || done.Task.IsCompleted || backup == null) return;
         try
         {
-            if (!Directory.Exists(backup.Folder)) throw new UiText("找不到备份文件夹，请核对备份，勿刷写。", "Backup folder missing. Verify your backup. Do not flash.").Io();
+            if (!Directory.Exists(backup.Folder))
+            {
+                // Revoke this installation, even if the path reappears or the layout changes.
+                firmware = null;
+                outcome = Outcome.Blocked;
+                Write.IsEnabled = false;
+                InstallOptions.Visibility = Visibility.Collapsed;
+                Stop.Visibility = Visibility.Visible;
+                Stop.IsEnabled = true;
+                Caption(Stop, new UiText("退出助手", "Exit Assistant"));
+                Caption(Status, new UiText("找不到备份文件夹", "Backup folder missing"));
+                Caption(Cue, ExitNetworkHint());
+                Notify(new UiText("请核对备份，勿刷写。", "Verify your backup. Do not flash."));
+                return;
+            }
             Process.Start(new ProcessStartInfo(backup.Folder) { UseShellExecute = true });
         }
         catch (Exception ex) { Notify(UiText.Error(ex)); }

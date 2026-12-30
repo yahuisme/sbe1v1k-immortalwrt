@@ -275,16 +275,26 @@ internal static partial class Recovery
         public void Finish() => report?.Invoke(bytes, total);
     }
 
+    internal sealed class FolderUnavailable(Exception cause) : UiException(UiText.Error(cause), cause) { }
+
     internal static async Task<Backup> SavePartitions(HttpClient client, string folder, Action<UiText> log,
         CancellationToken token, Action<long, long>? progress, bool full, IReadOnlyList<BackupImage> images,
         (string About, string Json, Device Device, bool CanMainline) inventory)
     {
         token.ThrowIfCancellationRequested();
         long total = images.Sum(item => item.Size);
-        CheckFolder(folder, full, total + (64L << 20));
-        string scope = full ? "Partitions" : "Critical";
-        string final = Path.Combine(folder, $"SBE1V1K-{scope}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
-        string temp = Directory.CreateDirectory(final + ".partial").FullName;
+        string final, temp;
+        try
+        {
+            CheckFolder(folder, full, total + (64L << 20));
+            string scope = full ? "Partitions" : "Critical";
+            final = Path.Combine(folder, $"SBE1V1K-{scope}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
+            temp = Directory.CreateDirectory(final + ".partial").FullName;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            throw new FolderUnavailable(ex);
+        }
         var sums = new List<(string FileName, long Size, string Digest)>();
         async Task SaveText(string name, string text)
         {

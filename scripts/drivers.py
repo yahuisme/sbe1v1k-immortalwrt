@@ -74,6 +74,10 @@ PAYLOAD = {
         'c1a357f4e0bff6a7a6d3dcca0e80872631575a4106fa9b1247ebdd0f63c2e8cd',
     'ath12k/970-sbe1v1k-dfs-state.patch':
         'a628e42986018491c789c924e61fdff9ad9b39051a898c57d12b89ba3b31b0cc',
+    'ath12k/971-sbe1v1k-tx-retries.patch':
+        '8dcf94720a0d1147a9c295ff050d6d20f530a89a74a17d4ffe967ad3bbf6536b',
+    'ath12k/972-sbe1v1k-tx-failed.patch':
+        '8f033194b0c9e10fbc0e8e3d487329187e9623ab3d067b45ecaa3e21b4ffb422',
     FAN_PATCH: '3637af7ed6050cb3cd5fd4731387e87eb19b7f05a58827b96b6a1ea77e6b3a76',
     PHY_PATCH: '6a40c2bdabad2278133745537be43bc51e463431c5b66a7a1f74ed5e9e1033b1',
 }
@@ -121,7 +125,7 @@ def install(root, source):
 
     fresh = any(p.parent == wireless for p, _ in pending)
     text = makefile.read_bytes()
-    native = text if fresh else text.replace(b'PKG_RELEASE:=32\n', b'PKG_RELEASE:=24\n')
+    native = text if fresh else text.replace(b'PKG_RELEASE:=33\n', b'PKG_RELEASE:=24\n')
     if sha256(native).hexdigest() != MAC_RECIPE or (not fresh and native == text):
         raise ValueError('Review mac80211 recipe, backports version and local release')
     entries = {}
@@ -171,7 +175,7 @@ def install(root, source):
             out.write(data)
         print('Installed', path.name)
     if fresh:
-        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=32\n'))
+        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=33\n'))
 
 
 if __name__ == '__main__':

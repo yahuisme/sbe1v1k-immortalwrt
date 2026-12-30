@@ -27,9 +27,14 @@ internal static partial class Recovery
         Confirm, Commit, Reconcile, AwaitWrite, EraseFirmware, WriteFirmware }
     internal sealed class Refused() : UiException(new UiText("设备拒绝了本次操作，未写入。",
         "The device rejected the request. Nothing was written.")) { }
-    internal sealed class WriteFailed(bool boot = false) : UiException(boot
-        ? new UiText("设备报告分区表或引导写入失败，未提交固件。", "Partition table or bootloader write failed. Firmware not submitted.")
-        : new UiText("设备报告固件写入失败，未安排自动重启。", "Firmware write failed. No automatic reboot scheduled.")) { }
+    internal sealed class WriteFailed(bool boot = false, bool conflict = false) : UiException(conflict
+        ? new UiText("已写入引导，但设备返回了未写入状态。", "Bootloader installed, but the device reported no write.")
+        : boot ? new UiText("设备报告分区表或引导写入失败，未提交固件。", "Partition table or bootloader write failed. Firmware not submitted.")
+        : new UiText("设备报告固件写入失败，未安排自动重启。", "Firmware write failed. No automatic reboot scheduled."))
+    {
+        public UiText Title { get; } = conflict ? new UiText("设备写入状态矛盾", "Conflicting device write status")
+            : new UiText("设备报告写入失败", "Device reports a write failure");
+    }
 
     static bool TransientRead(Exception ex) => ex switch
     {
@@ -211,6 +216,9 @@ internal static partial class Recovery
                 // A later refusal cannot undo a previous GPT/boot installation.
                 if (phase == 1 || done != 0 || erased != 0 || written != 0)
                     canRefuse = false;
+                // API 4 keeps storage_touched set across commit. Even an OK receipt
+                // cannot turn a contradictory no-write status into a reboot promise.
+                if (bootInstalled && reboot == 1 && phase == -2) throw new WriteFailed(conflict: true);
                 if (canRefuse && phase == -2 && Field("error") == 1 &&
                     (!planSeen && totals == (0, reserved, 0) || complete && totals == (erase, bytes, progress)) &&
                     Field("in_progress") == 0 && Field("prepared") == 0 && Field("ok") == 0 && Field("reboot") == 0)

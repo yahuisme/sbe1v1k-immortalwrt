@@ -19,7 +19,7 @@ public partial class Wizard
             address = address with { Prefix = PrefixOrigin.Dhcp, Suffix = SuffixOrigin.OriginDhcp };
         try
         {
-            bool pending = Link.CheckAddress(link.Index == 3 ? OperationalStatus.Down : OperationalStatus.Up,
+            bool pending = Link.CheckAddress(link.Index == 3 || link.Label == "Offline" ? OperationalStatus.Down : OperationalStatus.Up,
                 allowDown, true, link.Label == "Multiple" ? [address, CachedApipa] : [address]);
             int? stored = link.Label == "Auto" ? 1 : null;
             return (null, pending, pending ? AdapterLease.SetupReason(stored, true, [address]) : null);
@@ -251,6 +251,19 @@ public partial class Wizard
         finally { copyText = Clipboard.SetText; }
         Confirmed.IsChecked = true;
         if (!Next.IsEnabled) throw new InvalidOperationException("Missing next action");
+        ContinueSetup(Next, new RoutedEventArgs());
+        BackupOnly.IsChecked = true;
+        SetFolder(AppContext.BaseDirectory);
+        if (Destination.Visibility != Visibility.Visible || !Start.IsEnabled || Resume.IsEnabled ||
+            Resume.Visibility != Visibility.Visible || !BootHint.Text.Contains("返回"))
+            throw new InvalidOperationException("Offline preparation must allow boot, not recovery-only backup");
+        Run(Resume, new RoutedEventArgs());
+        if (active != null || retryBackup || !Start.IsEnabled)
+            throw new InvalidOperationException("Offline resume started a run or locked the route");
+        BackupOnly.IsChecked = false;
+        SetFolder("");
+        GoBack(Back, new RoutedEventArgs());
+        Confirmed.IsChecked = true;
         var renamed = pending with { Label = "LAN1" };
         ListAdapters([renamed, valid]);
         if (!ReferenceEquals(Adapters.SelectedItem, renamed) || Next.IsEnabled || Confirmed.IsChecked == true)
@@ -321,6 +334,16 @@ public partial class Wizard
             Destination.Visibility != Visibility.Visible || Output.Text != AppContext.BaseDirectory)
             throw new InvalidOperationException("Cancelling the picker should return quietly");
         CheckViewport(Start, "preparation");
+        BackupOnly.IsChecked = true;
+        if (!Resume.IsEnabled) throw new InvalidOperationException("Live recovery backup unavailable");
+        StartSession(true);
+        outcome = Outcome.Timeout;
+        ReturnToSetup(valid, "超时", false, retryBackup);
+        if (retryBackup || Connection.Visibility != Visibility.Visible || !Adapters.IsEnabled || Next.IsEnabled)
+            throw new InvalidOperationException("Choosing resume is not page identification");
+        Confirmed.IsChecked = true;
+        ContinueSetup(Next, new RoutedEventArgs());
+        BackupOnly.IsChecked = false;
         StartSession(false);
         outcome = Outcome.Stopped;
         ReturnToSetup(valid, "已停止。", true, true);
@@ -331,11 +354,18 @@ public partial class Wizard
         GoBack(Back, new RoutedEventArgs());
         if (Connection.Visibility != Visibility.Visible || Next.IsEnabled || !retryBackup)
             throw new InvalidOperationException("Cancelled backup lost the recovery page");
-        ListAdapters([invalid, valid, pending]);
-        Adapters.SelectedItem = pending;
+        ListAdapters([valid with { Label = "Other network" }]);
+        if (!CanRecheckIsolation || Adapters.IsEnabled || AutoIp.IsEnabled || Confirmed.IsEnabled)
+            throw new InvalidOperationException("Isolation recheck disabled during backup retry");
+        ListAdapters([pending, valid with { Index = 2 }]);
+        if (Adapters.SelectedItem != null || Next.IsEnabled || Adapters.IsEnabled)
+            throw new InvalidOperationException("Backup retry switched adapters on removal");
+        ListAdapters([valid with { Label = "Offline" }]);
         if (Confirmed.IsEnabled || Next.IsEnabled || NetworkHint.Text.Contains("通电后"))
             throw new InvalidOperationException("Recovery retry needs a live link");
-        Adapters.SelectedItem = valid;
+        ListAdapters([invalid, valid, pending]);
+        if (!ReferenceEquals(Adapters.SelectedItem, valid) || !Confirmed.IsEnabled || Automatic || Next.IsEnabled)
+            throw new InvalidOperationException("Recovery retry did not recheck the original adapter");
         Confirmed.IsChecked = true;
         ContinueSetup(Next, new RoutedEventArgs());
         if (Start.Visibility == Visibility.Visible || Resume.Visibility != Visibility.Visible || !Resume.IsEnabled)
@@ -364,6 +394,14 @@ public partial class Wizard
         CheckSteps(3, true);
         PageReady(true);
         if (resetPrompted || Status.Text != "正在备份") throw new InvalidOperationException("Retry requested Reset");
+        var unavailable = new Recovery.FolderUnavailable(new System.IO.IOException("offline"));
+        ReturnToSetup(valid, RejectFolder(unavailable), true, true);
+        if (!retryBackup || Output.Text.Length != 0 || Resume.IsEnabled || Start.Visibility != Visibility.Collapsed ||
+            !Notice.Text.Contains("重新选择") || Notice.Text.Contains("重新备份") || !Pick.IsEnabled)
+            throw new InvalidOperationException("Late destination failure must require reselection before retry");
+        SetFolder(AppContext.BaseDirectory);
+        if (!Resume.IsEnabled || Start.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("Folder reselection lost the recovery-only route");
         ReturnToSetup(valid, "目录不可用", true, false);
         CheckSteps(2);
         if (Destination.Visibility != Visibility.Visible || !Connected || Output.Text != AppContext.BaseDirectory ||
@@ -430,7 +468,7 @@ public partial class Wizard
         outcome = Outcome.Incompatible;
         ReturnToSetup(valid, StopMessage("不兼容，已停止。"), false, false);
         if (!Cue.Text.Contains("若仍按住 Reset，请松手")) throw new InvalidOperationException("Missing release on failure");
-        SetRetry(false);
+        SetRetry(null);
         StartSession(true);
         PageReady(true);
         if (StopMessage("已停止。").Zh != "已停止。") throw new InvalidOperationException("Unexpected Reset cue");
@@ -647,6 +685,20 @@ public partial class Wizard
         active = null;
         done = null;
         StartSession(false);
+        firmware = sample;
+        var missingBackup = Published(valid, saved with { Folder = System.IO.Path.Combine(saved.Folder, Guid.NewGuid().ToString("N")) }, false);
+        if (!Write.IsEnabled) throw new InvalidOperationException("Missing writable control case");
+        ShowBackup.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Expanded.IsChecked = true;
+        if (Write.IsEnabled || firmware != null || InstallOptions.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("Missing backup did not revoke write access");
+        Write.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        if (attempted || installing || !Notice.Text.Contains("勿刷写") ||
+            Notice.Visibility != Visibility.Visible || !Stop.IsEnabled || Stop.Visibility != Visibility.Visible ||
+            !RequestStop() || !missingBackup.IsCompletedSuccessfully)
+            throw new InvalidOperationException("Layout change bypassed missing backup lock or blocked safe exit");
+        done = null;
+        StartSession(false);
         firmware = sample with { Pin = new string('a', 64), Info = sample.Info with { Layout = Images.Mark.Dual } };
         imageName = BootPins.FirmwareName;
         var automatic = Published(valid, saved, false);
@@ -766,23 +818,26 @@ public partial class Wizard
             firmware = sample;
             automatic = Published(valid, saved, false);
         }
-        var failure = RunInstall(() =>
+        foreach (bool conflict in new[] { false, true })
         {
-            foreach (var phase in full) ReportInstall(phase);
-            return Task.FromException(new Recovery.WriteFailed());
-        });
-        await failure;
-        CheckViewport(Stop, "failed-exit");
-        if (!attempted || !writeRequestConfirmed || !writeFailed || completed || installing ||
-            Status.Text != "设备报告写入失败" || Cue.Text.Contains("自动重启") || !Cue.Text.Contains("保持供电") ||
-            Cue.Text.Contains("恢复网卡") ||
-            !Equals(Stop.Content, "退出说明") || InstallOptions.Visibility != Visibility.Collapsed)
-            throw new InvalidOperationException("Device failure must not await reboot or allow retry");
-        done = null;
-        StartSession(false);
-        if (writeFailed) throw new InvalidOperationException("Stale write failure");
-        firmware = sample;
-        automatic = Published(valid, saved, false);
+            await RunInstall(() =>
+            {
+                foreach (var phase in full) ReportInstall(phase);
+                return Task.FromException(new Recovery.WriteFailed(conflict: conflict));
+            });
+            CheckViewport(Stop, "failed-exit");
+            if (!attempted || !writeRequestConfirmed || !writeFailed || completed || installing || firmware != null ||
+                AdapterLease.RestoreAllowed(attempted, writeRequestConfirmed, completed, writeFailed) ||
+                Status.Text != (conflict ? "设备写入状态矛盾" : "设备报告写入失败") ||
+                Cue.Text.Contains("自动重启") || !Cue.Text.Contains("保持供电") || Cue.Text.Contains("恢复网卡") ||
+                !Equals(Stop.Content, "退出说明") || InstallOptions.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Device failure must not await reboot or allow retry or restore");
+            done = null;
+            StartSession(false);
+            if (writeFailed) throw new InvalidOperationException("Stale write failure");
+            firmware = sample;
+            automatic = Published(valid, saved, false);
+        }
         Notify("stale notice");
         await RunInstall(() =>
         {
@@ -869,8 +924,12 @@ public partial class Wizard
             !exit.NetworkHint.Text.Contains("IPv4") || !exit.NetworkHint.Text.Contains("退出"))
             throw new InvalidOperationException("Missing address guidance for a temporary adapter");
         exit.ListAdapters([valid with { Label = "Other network" }]);
-        if (exit.ManualAddress.Visibility != Visibility.Collapsed || !exit.NetworkHint.Text.Contains("VPN"))
+        if (!exit.CanRecheckIsolation || exit.ManualAddress.Visibility != Visibility.Collapsed || !exit.NetworkHint.Text.Contains("VPN"))
             throw new InvalidOperationException("Isolation failure prompted manual IP changes");
+        exit.ListAdapters([invalid, valid]);
+        if (exit.CanRecheckIsolation || exit.Adapters.IsEnabled || exit.AutoIp.IsEnabled || exit.Next.IsEnabled ||
+            !exit.Confirmed.IsEnabled || exit.temporary != lease || lease.Requests.Count != 0)
+            throw new InvalidOperationException("Isolation recovery changed temporary lease or consent");
         exit.ListAdapters([invalid]);
         if (exit.Adapters.SelectedItem != null || exit.Next.IsEnabled || !exit.Notice.Text.Contains("退出"))
             throw new InvalidOperationException("Switched away from missing temporary adapter");

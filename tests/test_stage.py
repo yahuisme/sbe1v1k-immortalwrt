@@ -76,16 +76,28 @@ class PublishTests(unittest.TestCase):
         self.assertFalse(spec['concurrency']['cancel-in-progress'])
         for name in ('firmware', 'installer'):
             self.assertEqual(jobs[name].get('permissions', spec['permissions'])['contents'], 'read')
-            self.assertIn('${{ needs.' + name + '.outputs.artifact }}',
-                          [s.get('with', {}).get('artifact-ids') for s in jobs['release']['steps']])
+        download, = [s['with'] for s in steps if 'artifact-ids' in s.get('with', {})]
+        self.assertEqual(download['artifact-ids'].split(','), [
+            '${{ needs.firmware.outputs.artifact }}', '${{ needs.installer.outputs.artifact }}'])
+        self.assertEqual(download['path'], 'inputs')
+        self.assertFalse(download.get('merge-multiple', False))
+        self.assertEqual(download['digest-mismatch'], 'error')
 
     def test_release_source(self):
         jobs = yaml.safe_load(Path('.github/workflows/SBE1V1K.yaml').read_text())['jobs']
         block = jobs['release']['steps'][-2]['run']
+        prepare = block[:block.index('python3 scripts/stage.py')]
         script = block[block.index('core=$('):block.index('echo "acceptance=')]
         with tempfile.TemporaryDirectory() as tmp:
+            # Partial reruns can pair artifacts from different attempts.
+            Path(tmp, 'inputs/firmware-1').mkdir(parents=True)
+            self.assertNotEqual(subprocess.run(['bash', '-ec', prepare], cwd=tmp, capture_output=True).returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ('firmware-1', 'assistant-2'):
+                Path(tmp, 'inputs', name).mkdir(parents=True)
+            subprocess.run(['bash', '-ec', prepare], cwd=tmp, check=True)
+            self.assertTrue(Path(tmp, 'inputs/installer').is_dir())
             inputs = Path(tmp, 'inputs/firmware')
-            inputs.mkdir(parents=True)
             output = Path(tmp, 'firmware')
             output.mkdir()
             core = 'abcdef12' * 5
@@ -271,7 +283,8 @@ class PublishTests(unittest.TestCase):
         layout = checks.split('void LayoutPage()', 1)[1].split('void CheckSteps(', 1)[0]
         self.assertIn('Shell.UpdateLayout();', layout)
         self.assertLess(layout.index('Shell.Arrange('), layout.index('Shell.UpdateLayout();'))
-        success = checks.split('await RunInstall(', 1)[1].split('done = null;', 1)[0]
+        success, = (block.split('done = null;', 1)[0] for block in checks.split('await RunInstall(')[1:]
+                    if 'return Task.CompletedTask;' in block.split('});', 1)[0])
         self.assertLess(success.index('LayoutPage();'), success.index('FinishInstall.ActualWidth <= 0'))
         self.assertIn('FinishInstall.ActualWidth > Success.ActualWidth', success)
         self.assertIn('Success.ActualWidth > Viewport.ActualWidth', success)

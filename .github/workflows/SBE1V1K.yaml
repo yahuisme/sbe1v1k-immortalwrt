@@ -452,19 +452,11 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         persist-credentials: false
-    - name: Download firmware
+    - name: Download firmware and assistant
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
       with:
-        artifact-ids: ${{ needs.firmware.outputs.artifact }}
-        path: inputs/firmware
-        merge-multiple: true
-        digest-mismatch: error
-    - name: Download assistant
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-      with:
-        artifact-ids: ${{ needs.installer.outputs.artifact }}
-        path: inputs/installer
-        merge-multiple: true
+        artifact-ids: ${{ needs.firmware.outputs.artifact }},${{ needs.installer.outputs.artifact }}
+        path: inputs
         digest-mismatch: error
     - name: Validate and stage firmware and assistant
       id: stage
@@ -473,6 +465,9 @@ jobs:
         ZIP_SHA: ${{ needs.installer.outputs.sha256 }}
         BOOT_SHA: ${{ needs.installer.outputs.binding }}
       run: |
+        # Partial reruns can pair artifacts from different attempts.
+        mv -T inputs/firmware-* inputs/firmware
+        mv -T inputs/assistant-* inputs/installer
         python3 scripts/stage.py
         node tests/recovery.test.js firmware/recovery.html firmware/immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin
         acceptance=$(sha256sum firmware/accepted-images.json)

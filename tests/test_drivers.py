@@ -76,7 +76,9 @@ class Drivers(unittest.TestCase):
                                       'rhashtable_destroy(rhash_addr_tbl);',
                                       'return cmd == SET_KEY ? -ENOLINK : 0;',
                                       'ieee80211_report_low_ack(sta, 1);',
-                                      'if (!keep_dfs) {'], strict=True):
+                                      'if (!keep_dfs) {',
+                                      'peer->tx_retries += ath12k_htt_ppdu_get_unacked_mpdus(usr_stats);',
+                                      'peer->tx_failed++;'], strict=True):
             added = [line for line in p.read_text().splitlines() if line.startswith('+')]
             self.assertTrue(any(token in line for line in added), p.name)
         self.assertIn('HAL_DESC_REO_NON_QOS_TID', patches[2].read_text())
@@ -273,7 +275,7 @@ ubus() { echo "$*"; }
                             else:
                                 bad.unlink()
                 install(tree, PAYLOAD)
-                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=32\n'))
+                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=33\n'))
             self.check_hotplug(trigger)
             scan = tree / 'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/iwinfo.uc'
             code = scan.read_text()
@@ -299,6 +301,6 @@ for (let dev, iface in [{}, {radio:{radio:-1}}, {radio:{radio:'-1'}},
             for group, target in [('ath12k', d), ('qualcommbe', k), ('uci', series.parent), ('iwinfo', iw)]:
                 for p in (PAYLOAD / group).glob('*.patch'):
                     self.assertEqual(p.read_bytes(), (target / p.name).read_bytes())
-            (d / '970-sbe1v1k-dfs-state.patch').unlink()
+            (d / '972-sbe1v1k-tx-failed.patch').unlink()
             with self.assertRaises(ValueError):
                 install(tree, PAYLOAD)
