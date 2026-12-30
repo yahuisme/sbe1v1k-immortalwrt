@@ -176,7 +176,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261231-r1" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261231-r2" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -391,11 +391,18 @@
      <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="14" AutomationProperties.LiveSetting="Polite"/>
      <StackPanel x:Name="InstallOptions" Visibility="Collapsed" Margin="0,16,0,0">
       <TextBlock x:Name="CheckedFile" Style="{StaticResource Note}" TextAlignment="Left" FontSize="13"/>
-      <WrapPanel Margin="0,8,0,4">
-       <RadioButton x:Name="KeepBoot" GroupName="Layout" Margin="0,6,20,6" Visibility="Collapsed">仅重装系统</RadioButton>
-       <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True" Margin="0,6,20,6">完整安装 · 默认布局</RadioButton>
-       <RadioButton x:Name="Expanded" GroupName="Layout" Margin="0,6,20,6">完整安装 · 大分区（expanded）</RadioButton>
-       <RadioButton x:Name="Qwrt" GroupName="Layout" Margin="0,6,0,6" Visibility="Collapsed">完整安装 · QWRT</RadioButton>
+      <WrapPanel Margin="0,8,0,0">
+       <WrapPanel.Resources>
+        <Style TargetType="RadioButton">
+         <Setter Property="MinWidth" Value="224"/>
+         <Setter Property="MinHeight" Value="32"/>
+         <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+       </WrapPanel.Resources>
+       <RadioButton x:Name="KeepBoot" GroupName="Layout" Visibility="Collapsed">仅重装系统</RadioButton>
+       <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True">完整安装 · 默认布局</RadioButton>
+       <RadioButton x:Name="Expanded" GroupName="Layout">完整安装 · 大分区</RadioButton>
+       <RadioButton x:Name="Qwrt" GroupName="Layout" Visibility="Collapsed">完整安装 · QWRT</RadioButton>
       </WrapPanel>
       <Border Background="{StaticResource Soft}" CornerRadius="8" Padding="12,8" Margin="0,8,0,0">
        <StackPanel>

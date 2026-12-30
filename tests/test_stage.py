@@ -494,6 +494,8 @@ class PublishTests(unittest.TestCase):
         _, nodes = self.wizard_nodes()
         self.assertEqual(nodes['KeepBoot'].get('GroupName'), nodes['Expanded'].get('GroupName'))
         self.assertEqual(nodes['KeepBoot'].get('Visibility'), 'Collapsed')
+        self.assertEqual(nodes['Expanded'].text, '完整安装 · 大分区')
+        self.assertIn(f"| {nodes['Expanded'].text} |", Path(GUIDE).read_text())
         self.assertNotIn('原厂机', Path('installer/Assistant/Wizard.Install.cs').read_text())
         source = Path('uboot/files/net/lwip/httpd_recovery.c').read_text()
         route = source.split('recovery_change_sbe1v1k_profile(', 1)[1].split('\n}', 1)[0]

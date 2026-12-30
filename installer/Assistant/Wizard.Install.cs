@@ -13,7 +13,7 @@ public partial class Wizard
     {
         "factory" => new("原厂布局", "Stock layout"),
         "mainline" => new("默认布局", "Mainline"),
-        "expanded" => new("大分区（expanded）", "Expanded"),
+        "expanded" => new("大分区", "Expanded"),
         "large" => new("旧版大分区（large）", "Legacy Large"),
         "qwrt" => new UiText("QWRT", "QWRT"),
         _ => throw new InvalidOperationException()

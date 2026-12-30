@@ -518,6 +518,7 @@ public partial class Wizard
             LayoutPage();
             if (Selection != Recovery.Plan.SystemOnly || KeepBoot.Visibility != Visibility.Visible ||
                 Standard.Visibility != Visibility.Visible || Expanded.Visibility != Visibility.Visible || Qwrt.Visibility != Visibility.Collapsed ||
+                !Equals(Expanded.Content, "完整安装 · 大分区") ||
                 Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth || Session.ActualWidth > Viewport.ActualWidth)
                 throw new InvalidOperationException("Unsafe reinstall default or narrow layout");
             bool targetShown = profile == "expanded"
@@ -596,7 +597,7 @@ public partial class Wizard
         LayoutPage();
         if (Selection != Recovery.Plan.Expanded || KeepBoot.Visibility != Visibility.Collapsed || Standard.Visibility != Visibility.Collapsed ||
             Expanded.Visibility != Visibility.Collapsed || Qwrt.Visibility != Visibility.Collapsed || !Write.IsEnabled ||
-            !Write.Content.ToString()!.Contains("expanded") || !PartitionInfo.Text.Contains("改名") || !PartitionInfo.Text.Contains("不保证") ||
+            !Equals(Write.Content, "完整安装 · 大分区") || !PartitionInfo.Text.Contains("改名") || !PartitionInfo.Text.Contains("不保证") ||
             !FirmwareHint.Text.Contains("内核") || !PartitionInfo.Text.Contains("p28 0:HLOS"))
             throw new InvalidOperationException("Oversized mainline pin must offer only expanded and warn about p25");
         Verified(saved with { Device = new("expanded", true, true) }, false);
