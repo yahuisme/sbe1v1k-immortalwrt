@@ -1689,6 +1689,47 @@ async function main() {
     await p.timers[1000]();
     assert.ok(!p.get('upload-button').disabled && !p.get('partition-select').disabled && !p.posts.length);
   }
+  // A switch can also occur between the initial /partitions and /about reads.
+  const initialRows = partitions();
+  const raced = await page(expandedInfo, initialRows, '#backup');
+  assert.ok(raced.visible('partition-select').disabled, 'discard a stale initial map');
+  assert.equal(raced.context.partitions.length, 0);
+  initialRows.splice(0, initialRows.length, ...expandedRows());
+  const beforeRetry = raced.context.fetch;
+  let resumeAbout;
+  raced.context.fetch = url => url === '/about'
+    ? new Promise(resolve => { resumeAbout = () => resolve(beforeRetry(url)); }) : beforeRetry(url);
+  const retrying = raced.timers[1000]();
+  await flush();
+  assert.ok(raced.visible('partition-select').disabled, 'wait for the matching device info');
+  resumeAbout();
+  await retrying;
+  assert.equal(raced.visible('partition-select').disabled, false);
+  assert.equal(raced.context.partitionLayout, 'expanded');
+  assert.ok(raced.visible('backup-button').disabled && raced.context.partitionMismatch);
+  // The device can publish a new GPT without a failed /about poll in between.
+  const switched = await page({}, partitions(), '#backup');
+  const picker = switched.visible('partition-select'), download = switched.visible('backup-button');
+  picker.value = 'partition-28'; picker.emit('change');
+  assert.match(switched.visible('target-value').textContent, /P28.*rootfs_1/);
+  assert.equal(download.disabled, false);
+  const fetchBefore = switched.context.fetch;
+  switched.context.fetch = async url => url === '/partitions'
+    ? {ok: true, json: async () => ({partitions: expandedRows()})} : fetchBefore(url);
+  Object.assign(switched.info, expandedInfo);
+  await switched.timers[1000]();
+  assert.equal(switched.context.selectedPartition(), null, 'discard old backup targets on a live GPT switch');
+  assert.ok(download.disabled && picker.disabled);
+  await switched.timers[1000]();
+  assert.equal(picker.disabled, false);
+  assert.ok(download.disabled, 'do not reselect the same number on a different map');
+  picker.value = 'partition-28'; picker.emit('change');
+  assert.match(switched.visible('target-value').textContent, /P28.*0:HLOS/);
+  assert.ok(!download.disabled && !switched.context.partitions.some(p => p.number === 30));
+  switched.context.setView('firmware');
+  await switched.select(image());
+  flashFirmware(switched);
+  assert.ok(switched.get('upload-button').disabled && !switched.posts.length);
   const steady = await page();
   const initial = steady.reads.length;
   steady.context.matchesRows = () => assert.fail('unchanged partition map rescanned');

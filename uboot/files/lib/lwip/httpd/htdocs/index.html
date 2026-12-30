@@ -377,7 +377,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261230-r8</span>
+      <span id="tool-version">20261231-r1</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -666,7 +666,7 @@ var state=document.getElementById("state");
 var statusMessage=document.getElementById("status-message");
 var partitions=[];
 var partitionsLoaded=false;
-var partitionLayout="",partitionMismatch=false;
+var partitionLayout="",partitionProfile=null,partitionMismatch=false;
 
 
 function formatBytes(bytes){
@@ -1096,8 +1096,8 @@ function showBackupProgress(){
 function updateBackupSelection(){
   if(busy||activeView!=="backup")return;
   var part=selectedPartition();
-  partitionSelect.disabled=backupActive||!partitions.length;
-  backupButton.disabled=backupActive||!part;
+  partitionSelect.disabled=backupActive||partitionProfile===null;
+  backupButton.disabled=partitionSelect.disabled||!part;
   show("target-value",part?(part.kind==="hardware"?part.name:"P"+part.number+" / "+part.name):"—");
   show("limit-value",part?formatBytes(part.size):"—");
   backupHelp.hidden=partitionsLoaded&&(!part||backupActive);
@@ -1126,6 +1126,7 @@ async function readJSON(url){
 }
 
 function clearOptions(){
+  partitionSelect.value="";
   labels.delete(partitionSelect.firstElementChild);
   partitionSelect.textContent="";
 }
@@ -1154,8 +1155,7 @@ async function loadPartitions(){
     partitionLayout=matchesRows(mainlineRows)?"mainline":matchesRows(expandedRows)?"expanded":matchesRows(largeRows)?"large":"";
     if(!partitionLayout)partitionMismatch=true;
     partitionsLoaded=true;
-    partitionSelect.disabled=busy;
-    if(activeView==="backup")updateBackupSelection();
+    partitionSelect.disabled=backupButton.disabled=true;
   }catch(error){
     invalidatePartitions();
   }
@@ -1164,6 +1164,7 @@ async function loadPartitions(){
 function invalidatePartitions(){
   partitionsLoaded=false;
   partitionLayout="";
+  partitionProfile=null;
   partitions=[];
   clearOptions();
   var failed=document.createElement("option");
@@ -1507,7 +1508,7 @@ function startWrite(){
 
 function downloadBackup(){
   var part=selectedPartition();
-  if(!part||busy||backupActive||!partitionsLoaded||
+  if(!part||busy||backupActive||partitionProfile===null||
      (activeView==="uboot"?writeLock():activeView!=="backup"))return;
   // Ignore polls started before the browser hands the request to the device.
   ++pollEpoch;
@@ -1593,6 +1594,18 @@ async function refreshAbout(){
   if(!data||!data.u_boot){
     data=null;
     if(partitionsLoaded)invalidatePartitions();
+  }else if(partitionsLoaded){
+    // A GPT switch can reuse the same partition number for a different payload.
+    var profile=data.layout==="factory"?"factory:"+data.factory_source:diskLayout(data.layout);
+    if((partitionProfile!==null&&partitionProfile!==profile)||
+       (partitionLayout&&["mainline","expanded","large"].includes(profile)&&partitionLayout!==profile)){
+      partitionMismatch=true;
+      invalidatePartitions();
+    }else if(partitionProfile===null){
+      partitionProfile=profile;
+      partitionSelect.disabled=busy||data.backup_active!==0;
+      updateBackupSelection();
+    }
   }
   configureActiveLayout(data);
 }

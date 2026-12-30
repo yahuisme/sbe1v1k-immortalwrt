@@ -26,7 +26,8 @@
  
 @@ -55,61 +64,68 @@
  		const offset_tbl = chan_analysis.offset_tbl;
- 		const height = chan_analysis.graph.offsetHeight - 2;
+-		const height = chan_analysis.graph.offsetHeight - 2;
++		const height = chan_analysis.height;
  		const step = chan_analysis.col_width;
 -		const height_diff = (height-(height-(res.signal*-4)));
 -
@@ -415,7 +416,7 @@
  					bands[freq.band].channels.push(freq.channel);
  			});
  
-@@ -466,36 +494,65 @@
+@@ -466,36 +494,66 @@
  						E('th', { 'class': 'th col-3 middle left hide-xs' }, _('BSSID'))
  					])
  				]),
@@ -452,6 +453,7 @@
 +					const width = csvg.offsetWidth;
 +					if (width === graph_data.width || (!width && graph_data.col_width))
 +						return;
++					graph_data.height = csvg.offsetHeight - 2;
 +					if (graph_data.col_width)
 +						csvg.replaceChildren(svg.firstElementChild.cloneNode(true));
 +					graph_data.width = width;

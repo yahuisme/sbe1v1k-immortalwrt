@@ -142,6 +142,21 @@ async function render(...args) {
     assert.deepEqual(calls, [0, 0, 1, 1, 1]);
     console.log('Channel analysis: shared PHY, band mapping, initial scan, refresh, deduplication and retry OK');
 })();
+async function hiddenScan() {
+    const scan = async () => [{band:5, channel:36, bssid:'11:22:33:44:55:66', signal:-50}];
+    const { view } = await page([{band:'5g', radio:'0', scan}]);
+    view.active_tab = 'radio05';
+    const el = view.radios.radio05.graph.graph;
+    let visible = true;
+    Object.defineProperty(el, 'offsetWidth', {get: () => visible ? 642 : 0});
+    Object.defineProperty(el, 'offsetHeight', {get: () => visible ? 400 : 0});
+    const pending = view.handleScanRefresh();
+    visible = false;
+    await pending;
+    visible = true;
+    view.radios.radio05.layout();
+    assert.match(el.querySelector('g polyline').getAttribute('points'), /,398$/);
+}
 async function geometry() {
     const f = [36,40,44,48,52,56,60,64,100,104,108,112].map(channel => ({band:5, channel, mhz:5000+5*channel}));
     const op = {channel_width:80, center_freq_1:42};
@@ -178,5 +193,5 @@ async function channel2() {
     assert.equal(graph.offset_tbl[3], (graph.offset_tbl[1] + graph.offset_tbl[5]) / 2);
     console.log('OK: 5935 MHz precedes 5955 MHz');
 }
-for (const test of [geometry, channel2])
+for (const test of [hiddenScan, geometry, channel2])
     test().catch(e => { console.error(e); process.exitCode = 1; });
