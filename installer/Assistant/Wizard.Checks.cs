@@ -21,7 +21,7 @@ public partial class Wizard
         {
             bool pending = Link.CheckAddress(link.Index == 3 || link.Label == "Offline" ? OperationalStatus.Down : OperationalStatus.Up,
                 allowDown, true, link.Label == "Multiple" ? [address, CachedApipa] : [address]);
-            int? stored = link.Label == "Auto" ? 1 : null;
+            int? stored = link.Label is "Auto" or "Boot lease" ? 1 : null;
             return (null, pending, pending ? AdapterLease.SetupReason(stored, true, [address]) : null);
         }
         catch (System.IO.IOException ex) { return (UiText.Error(ex), false, null); }
@@ -186,6 +186,14 @@ public partial class Wizard
             !NetworkHint.Text.Contains("VPN") || ManualAddress.Visibility != Visibility.Collapsed || Confirmed.IsEnabled)
             throw new InvalidOperationException("Isolation failure hid automatic setup or prompted manual configuration");
         CheckViewport(Next, "isolation");
+        ListAdapters([invalid, pending with { Label = "Boot lease" }]);
+        foreach (bool en in new[] { true, false })
+        {
+            SetLanguage(en);
+            if (Automatic || AutoIp.IsEnabled || !Confirmed.IsEnabled || ManualAddress.Visibility != Visibility.Visible ||
+                !NetworkHint.Text.Contains(en ? "DHCP lease" : "DHCP 租约") || !NetworkHint.Text.Contains(en ? "manually" : "手动"))
+                throw new InvalidOperationException("Boot-address lease must require manual setup");
+        }
         ListAdapters([invalid, pending with { Label = "Auto" }]);
         LayoutPage();
         if (waitingForIsolation || !AutoIp.IsEnabled || !Automatic || ManualAddress.Visibility != Visibility.Collapsed || Next.IsEnabled ||
@@ -362,7 +370,8 @@ public partial class Wizard
         outcome = Outcome.Stopped;
         ReturnToSetup(valid, "已停止。", true, true);
         if (Destination.Visibility != Visibility.Visible || !Connected || !retryBackup || !Resume.IsEnabled ||
-            Output.Text != AppContext.BaseDirectory || Start.Visibility == Visibility.Visible)
+            Output.Text != AppContext.BaseDirectory || Start.Visibility == Visibility.Visible ||
+            !BootHint.Text.Contains("仅备份") || !BootHint.Text.Contains("重新开始"))
             throw new InvalidOperationException("Stop should keep only the recovery backup retry");
         CheckViewport(Resume, "stopped-backup");
         GoBack(Back, new RoutedEventArgs());
@@ -509,6 +518,31 @@ public partial class Wizard
         imageName = new string('W', 200);
         var saved = new Recovery.Backup(System.IO.Path.Combine(AppContext.BaseDirectory, "boot"),
             [(Images.First, BootPins.FirstSize, BootPins.FirstSha)], new("mainline", false, true));
+        SetRetry(valid);
+        StartSession(true);
+        Verified(saved, true);
+        if (InstallOptions.Visibility != Visibility.Collapsed || !Cue.Text.Contains("仅备份") || !Cue.Text.Contains("重新开始"))
+            throw new InvalidOperationException("Backup retry implied installation could resume");
+        SetFolder("");
+        FullBackup.IsChecked = true;
+        criticalRetry = true;
+        Destination.IsEnabled = true;
+        SetRetry(valid);
+        ChooseDestination();
+        SetFolder(AppContext.BaseDirectory);
+        if (FullBackup.IsEnabled || Resume.IsEnabled || Start.Visibility != Visibility.Collapsed ||
+            !BootHint.Text.Contains("关键分区") || !BootHint.Text.Contains("勿刷写"))
+            throw new InvalidOperationException("Full backup retry unlocked before scope change");
+        SetFolder("");
+        CriticalBackup.IsChecked = true;
+        SetFolder(AppContext.BaseDirectory);
+        if (!Resume.IsEnabled || !BackupMode || ChooseImage.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("Missing critical-only retry");
+        StartSession(true);
+        Verified(saved with { Device = new("mainline", false, false, Block: "gpt") }, true);
+        if (InstallOptions.Visibility != Visibility.Collapsed || !Cue.Text.Contains("请勿刷写") || Cue.Text.Contains("重新开始"))
+            throw new InvalidOperationException("GPT lock lost after critical backup");
+        SetRetry(null);
         foreach (string profile in new[] { "mainline", "expanded", "large" })
         {
             bool large = profile == "large";
@@ -516,7 +550,7 @@ public partial class Wizard
             firmware = sample;
             Verified(saved with { Device = new(profile, true, true) }, false);
             LayoutPage();
-            if (Selection != Recovery.Plan.SystemOnly || KeepBoot.Visibility != Visibility.Visible ||
+            if (!Cue.Text.Contains(ExitNetworkHint().Zh) || Selection != Recovery.Plan.SystemOnly || KeepBoot.Visibility != Visibility.Visible ||
                 Standard.Visibility != Visibility.Visible || Expanded.Visibility != Visibility.Visible || Qwrt.Visibility != Visibility.Collapsed ||
                 !Equals(Expanded.Content, "完整安装 · 大分区") ||
                 Write.ActualWidth <= 0 || Write.ActualWidth > Session.ActualWidth || Session.ActualWidth > Viewport.ActualWidth)
@@ -833,11 +867,29 @@ public partial class Wizard
             firmware = sample;
             automatic = Published(valid, saved, false);
         }
+        await RunInstall(() =>
+        {
+            ReportInstall(Recovery.Phase.UploadAndWrite);
+            ReportInstall(Recovery.Phase.Reconcile);
+            ReportInstall(Recovery.Phase.EraseFirmware, 10, 3000);
+            return Task.FromException(new Recovery.FirmwareInterrupted(new TimeoutException()));
+        });
+        if (outcome != Outcome.FirmwareInterrupted || !attempted || writeRequestConfirmed || completed || writeFailed ||
+            AdapterLease.RestoreAllowed(attempted, writeRequestConfirmed, completed, writeFailed) ||
+            !Cue.Text.Contains("已开始擦写") || !Cue.Text.Contains("自动重启") || !Cue.Text.Contains("手动恢复") ||
+            Status.Text != "写入结果未确认" || InstallOptions.Visibility == Visibility.Visible || !Equals(Stop.Content, "退出说明"))
+            throw new InvalidOperationException("Lost status after erase is neither success nor an unconfirmed request");
+        CheckViewport(Stop, "interrupted-exit");
+        done = null;
+        StartSession(false);
+        firmware = sample;
+        automatic = Published(valid, saved, false);
         foreach (bool conflict in new[] { false, true })
         {
             await RunInstall(() =>
             {
-                foreach (var phase in full) ReportInstall(phase);
+                foreach (var phase in conflict ? system : full) ReportInstall(phase);
+                if (conflict) ReportInstall(Recovery.Phase.EraseFirmware, 10, 3000);
                 return Task.FromException(new Recovery.WriteFailed(conflict: conflict));
             });
             CheckViewport(Stop, "failed-exit");

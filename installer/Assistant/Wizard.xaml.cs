@@ -22,6 +22,10 @@ public partial class Wizard : Window
     Link? manualChoice, unverifiedSetup;
     Link? retryAdapter;
     bool retryBackup => retryAdapter != null;
+    bool criticalRetry;
+    bool InstallBackupRetry => retryBackup && BackupOnly.IsChecked != true;
+    static readonly UiText RetryOnly = new("本次仅备份，安装需退出后重新开始。",
+        "Backup only. Exit and start over to install.");
     Link? PinnedAdapter => temporary?.Adapter ?? retryAdapter;
     bool resetPrompted;
     bool installing, attempted, writeRequestConfirmed, writeFailed, completed;
@@ -118,7 +122,7 @@ public partial class Wizard : Window
     int copySequence;
 
     // A closed vocabulary for sharing. Never parse the activity log or copy device strings.
-    enum Outcome { Pending, Running, Stopped, Timeout, Incompatible, Failed, Verified, Blocked, Locked, Refused, Unconfirmed, WriteFailed, Written }
+    enum Outcome { Pending, Running, Stopped, Timeout, Incompatible, Failed, Verified, Blocked, Locked, Refused, Unconfirmed, FirmwareInterrupted, WriteFailed, Written }
     Outcome outcome;
     enum Operation { Network, Folder, Firmware, Boot, RecoveryPage, Backup, VerifyBackup }
     Operation operation;
@@ -452,6 +456,8 @@ public partial class Wizard : Window
         retryAdapter = adapter;
         Adapters.IsEnabled = PinnedAdapter == null;
         bool retry = retryBackup;
+        if (!retry) criticalRetry = false;
+        FullBackup.IsEnabled = !criticalRetry;
         BackupOnly.Visibility = Start.Visibility = retry ? Visibility.Collapsed : Visibility.Visible;
         Resume.Style = (Style)FindResource(retry ? "Primary" : "Plain");
         Caption(Resume, retry ? new UiText("重新备份", "Retry Backup") : new UiText("仅备份（已在恢复页）", "Back Up Only (Already in Recovery)"));
@@ -466,7 +472,8 @@ public partial class Wizard : Window
         Caption(PrepTitle, BackupMode ? new UiText("备份准备", "Backup Preparation") : new UiText("安装准备", "Preparation"));
         Resume.Visibility = BackupMode ? Visibility.Visible : Visibility.Collapsed;
         UpdateResume();
-        Caption(BootHint, retryBackup ? new UiText("保持供电和连接。", "Keep power and Ethernet connected.")
+        Caption(BootHint, criticalRetry ? new UiText("保持供电和连接。仅可备份关键分区，勿刷写。", "Stay connected. Back up critical partitions only. Do not flash.")
+            : retryBackup ? new UiText("保持供电和连接。", "Keep power and Ethernet connected.") + (InstallBackupRetry ? "\n" + RetryOnly : "")
             : BackupMode && addressPending ? new UiText("LAN1 未连接，已在恢复页请返回检查连接\n否则选「引导并备份」",
                 "LAN1 offline. In recovery, go back and check the cable.\nOtherwise, select Boot & Back Up.")
             : BackupMode ? new UiText("已在恢复页：保持供电，选「仅备份（已在恢复页）」\n否则选「引导并备份」", "In recovery, keep power on and select Back Up Only (Already in Recovery).\nOtherwise, select Boot & Back Up.")
@@ -522,7 +529,8 @@ public partial class Wizard : Window
         UpdateResume();
     }
 
-    void UpdateResume() => Resume.IsEnabled = BackupMode && !addressPending && Output.Text.Length != 0;
+    bool CanResume => !addressPending && (!criticalRetry || CriticalBackup.IsChecked == true);
+    void UpdateResume() => Resume.IsEnabled = BackupMode && CanResume && Output.Text.Length != 0;
 
     const string Power = "M48,24 V48 M35,31 A22,22 0 1 0 61,31";
     const string Release = "M48,56 V23 M34,37 L48,23 62,37 M32,65 H64";
@@ -694,7 +702,9 @@ public partial class Wizard : Window
             : incompatible ? new UiText("固件与可用布局不符。请保留备份，退出后另选固件。", "No compatible layout. Keep the backup. Exit before choosing other firmware.")
             : backupOnly ? new UiText("未刷入固件。", "No firmware written.")
             : new UiText("当前布局：", "Current layout: ") + layout + " · " + (saved.Device.Ready ? new UiText("已识别 Web U-Boot", "Web U-Boot detected") : new UiText("需安装 Web U-Boot", "Web U-Boot required"));
-        if (backupOnly) hint += ExitNetworkHint();
+        if (!blocked && criticalRetry) hint = new UiText("仅备份了关键分区，请勿刷写。", "Critical partitions backed up. Do not flash.");
+        else if (!blocked && InstallBackupRetry) hint = RetryOnly;
+        if (backupOnly || temporary == null) hint += ExitNetworkHint();
         if (blocked) Log(layout + new UiText("：", ": ") + hint);
         Present(Check, backupOnly ? new UiText("备份完成", "Backup Complete") : new UiText("备份已完成", "Backup Complete"), hint);
         Activity.IsIndeterminate = false;
@@ -773,7 +783,7 @@ public partial class Wizard : Window
         bool backupOnly = BackupMode;
         if (active != null || Destination.Visibility != Visibility.Visible ||
             (resume ? !backupOnly : retryBackup)) return;
-        if (resume && addressPending) return;
+        if (resume && !CanResume) return;
         if (Adapters.SelectedItem is not Link link || !Connected || Output.Text.Length == 0)
         {
             Notify(new UiText("请检查接线、网卡和备份目录", "Check the cable, adapter and backup folder."));
@@ -861,6 +871,13 @@ public partial class Wizard : Window
                 }, BackupProgress, token, full);
             }, token);
             await Published(link, saved, backupOnly);
+        }
+        catch (Recovery.CriticalOnly ex) when (atPage && full)
+        {
+            outcome = Outcome.Blocked;
+            criticalRetry = true;
+            retry = true;
+            message = ex.Text;
         }
         catch (Recovery.Incompatible ex)
         {

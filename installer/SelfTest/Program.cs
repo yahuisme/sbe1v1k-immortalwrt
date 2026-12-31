@@ -367,6 +367,27 @@ try
         Reject(() => Layout.Parse(changedTail, full: true, criticalOnly: true), "changed full backup map");
         Reject(() => Layout.Parse(changedTail.Replace("rsvd_2", "other"), criticalOnly: true), "changed boot partition");
         Reject(() => Layout.Parse(changedTail.Replace("\"start\":5201954,", "\"start\":5201953,"), criticalOnly: true), "shifted boot partition");
+        foreach (var (profile, table, offerCritical) in new[] {
+            (locked, changedTail, true), (about, changedTail, false),
+            (locked.Replace("gpt", "env_crc"), changedTail, false),
+            (locked, changedTail.Replace("rsvd_2", "other"), false),
+            (locked, changedTail.Replace("partition-42.bin", "other.bin"), false),
+            (locked, changedTail.Replace("0:ART", "other"), false) })
+        {
+            var fullProbe = new FakeDevice(profile, table, routes, names, "");
+            using var http = new HttpClient(fullProbe) { BaseAddress = new Uri(Recovery.Home) };
+            try
+            {
+                await Recovery.SaveCritical(http, sandbox.FullName, _ => { }, CancellationToken.None, full: true);
+                throw new Exception("silently downgraded a full backup");
+            }
+            catch (Recovery.CriticalOnly ex) when (offerCritical)
+            {
+                Check(ex.Text.Zh.Contains("关键分区") && ex.Text.En.Contains("Critical partitions"), "offer critical backup only");
+            }
+            catch (Recovery.Incompatible) when (!offerCritical) { }
+            Check(fullProbe.Calls == 2 && !sandbox.EnumerateFileSystemInfos().Any(), "no download before explicit scope change");
+        }
         var device = new FakeDevice(locked, changedTail, routes, names, "");
         using var client = new HttpClient(device) { BaseAddress = new Uri(Recovery.Home) };
         var snapshot = await Recovery.SaveCritical(client, sandbox.FullName, _ => { }, CancellationToken.None);

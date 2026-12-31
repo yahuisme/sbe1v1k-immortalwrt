@@ -377,7 +377,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261231-r2</span>
+      <span id="tool-version">20261231-r3</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -695,52 +695,67 @@ function tarOctal(bytes,offset,length){
 
 // fwtool covers everything before each FWx0 trailer, including the metadata.
 // It starts with all bits set and stores the CRC without final inversion.
-function checkFwtool(buffer,tarEnd,spectrum){
-  var bytes=new Uint8Array(buffer),view=new DataView(buffer);
+async function checkFwtool(file,tarEnd,spectrum,epoch){
+  // At most two 64 KiB records. Keep the CRC offsets absolute.
+  var base=Math.max(tarEnd,file.size-2*65536);
+  var bytes=new Uint8Array(await file.slice(base).arrayBuffer()),view=new DataView(bytes.buffer);
   var end=bytes.length,checks=[];
+  async function zeroPadding(stop){
+    for(var start=tarEnd;start<stop;start+=chunkSize){
+      if(epoch!==fileInspection)throw new Error();
+      var block=await file.slice(start,Math.min(stop,start+chunkSize)).arrayBuffer();
+      if(new Uint8Array(block).some(b=>b!==0))return false;
+    }
+    return true;
+  }
   function invalid(){throw new FileError("固件 fwtool 信息缺失或 CRC32 校验失败，请重新下载","Missing fwtool data or CRC32 mismatch. Download again.");}
   // Only a bare, block-padded Spectrum tar may omit fwtool entirely.
-  if(spectrum&&end%512===0&&!bytes.subarray(tarEnd).some(b=>b!==0))return false;
+  if(spectrum&&file.size%512===0&&await zeroPadding(file.size))return false;
   function trailer(type){
     var pos=end-16;
-    if(pos<tarEnd||view.getUint32(pos)!==0x46577830||view.getUint32(pos+8)!==type*0x1000000)invalid();
+    if(pos<0||view.getUint32(pos)!==0x46577830||view.getUint32(pos+8)!==type*0x1000000)invalid();
     var size=view.getUint32(pos+12);
-    if(size<=(type===1?24:16)||size>65536||size>end-tarEnd)invalid();
+    if(size<=(type===1?24:16)||size>65536||size>end)invalid();
     checks.unshift(pos);
     end-=size;
   }
-  if(end>=tarEnd+16&&bytes[end-8]===0)trailer(0); // optional signature, not authenticated here
+  if(end>=16&&bytes[end-8]===0)trailer(0); // optional signature, not authenticated here
   trailer(1);
-  if(end%512)invalid();
-  for(var i=tarEnd;i<end+8;i++)if(bytes[i])invalid();
+  if((base+end)%512||!await zeroPadding(base+end+8))invalid();
   var info;
   try{info=JSON.parse(tarText(bytes.subarray(end+8,checks[0])))}catch(e){invalid()}
   if(!info||![info.supported_devices,info.new_supported_devices].some(function(list){
     return Array.isArray(list)&&(list.includes("askey,sbe1v1k")||spectrum&&list.includes("spectrum,sbe1v1k"));
   }))throw new FileError("固件元数据与 SBE1V1K 不符","Firmware metadata does not match SBE1V1K.");
   var table=new Uint32Array(256);
-  for(i=0;i<256;i++){
+  for(var i=0;i<256;i++){
     var v=i;
     for(var bit=0;bit<8;bit++)v=(v>>>1)^((v&1)?0xedb88320:0);
     table[i]=v;
   }
   var crc=0xffffffff,offset=0;
   for(var stop of checks){
-    while(offset<stop)crc=(crc>>>8)^table[(crc^bytes[offset++])&255];
+    while(offset<base+stop){
+      if(epoch!==fileInspection)throw new Error();
+      var next=Math.min(offset+chunkSize,base+stop);
+      var block=new Uint8Array(await file.slice(offset,next).arrayBuffer());
+      for(var j=0;j<block.length;j++)crc=(crc>>>8)^table[(crc^block[j])&255];
+      offset=next;
+    }
     if((crc>>>0)!==view.getUint32(stop+4))invalid();
   }
   return true;
 }
 
-function inspectSysupgrade(buffer){
+const chunkSize=4*MiB;
+async function inspectSysupgrade(file,epoch){
   var askey="sysupgrade-askey_sbe1v1k/",board="BOARD=askey_sbe1v1k\n";
   var off=0,prefix,order=[],control,kernelSize,rootSize;
-  function read(length){
-    if(off+length>buffer.byteLength)throw new FileError("固件文件不完整","Incomplete firmware file.");
-    return new Uint8Array(buffer,off,length);
+  async function read(length){
+    if(off+length>file.size)throw new FileError("固件文件不完整","Incomplete firmware file.");
+    return file.slice(off,off+length).arrayBuffer();
   }
-  function header(){
-    var bytes=read(512);
+  function header(bytes){
     var sum=0;
     for(var i=0;i<512;i++)sum+=i>=148&&i<156?32:bytes[i];
     var size=tarOctal(bytes,124,12);
@@ -753,8 +768,10 @@ function inspectSysupgrade(buffer){
     return {name:tarField(bytes,0,100),type:bytes[156],size:size};
   }
   // CONTROL can follow either payload. Decide which archive rules apply only after reading it.
-  while(order.length<4&&read(512)[0]){
-    var entry=header();
+  while(order.length<4){
+    var bytes=new Uint8Array(await read(512));
+    if(!bytes[0])break;
+    var entry=header(bytes);
     if(!prefix)prefix=entry.name.slice(0,entry.name.indexOf("/")+1);
     var part=entry.name.slice(prefix.length);
     if((prefix!==askey&&prefix!=="sysupgrade-spectrum_sbe1v1k/")||!entry.name.startsWith(prefix)||
@@ -764,24 +781,24 @@ function inspectSysupgrade(buffer){
     order.push(part);
     if(part==="CONTROL"){
       if(entry.size>256)throw new FileError("CONTROL 过长。","CONTROL is too long.");
-      control=tarText(read(entry.size));
+      control=tarText(new Uint8Array(await read(entry.size)));
     }else if(part==="kernel"){
       kernelSize=entry.size;
       if(kernelSize<512||kernelSize>32*MiB)throw new FileError("内核不完整或超过 32 MiB。","Kernel incomplete or over 32 MiB.");
-      var fit=new DataView(buffer,off,8),total=fit.getUint32(4);
+      var fit=new DataView(await read(8)),total=fit.getUint32(4);
       if(fit.getUint32(0)!==0xd00dfeed||total<40||total>kernelSize)
         throw new FileError("内核 FIT 格式或长度异常。","Invalid kernel FIT format or length.");
     }else if(part==="root"){
       rootSize=entry.size;
       if(rootSize<96||rootSize>1024*MiB)throw new FileError("根文件系统不完整或超过 1024 MiB。","Root filesystem incomplete or over 1024 MiB.");
-      var root=new DataView(buffer,off,48),used=root.getUint32(40,true);
+      var root=new DataView(await read(48)),used=root.getUint32(40,true);
       if(root.getUint32(0,true)!==0x73717368||root.getUint16(28,true)!==4||
          used<96||used>rootSize||root.getUint32(44,true)!==0)
         throw new FileError("根文件系统 SquashFS 格式或长度异常。","Invalid SquashFS format or length.");
     }
     off+=Math.ceil(entry.size/512)*512;
   }
-  if(!control||!kernelSize||!rootSize||read(1024).some(b=>b!==0))
+  if(!control||!kernelSize||!rootSize||new Uint8Array(await read(1024)).some(b=>b!==0))
     throw new FileError("固件包条目缺失或异常。","Missing or invalid firmware entries.");
   var spectrum=/^BOARD=spectrum[_,]sbe1v1k\n(?:SBE1V1K_LAYOUT=(mainline|large|qwrt)\n)?$/.exec(control);
   var layout="unknown";
@@ -794,7 +811,7 @@ function inspectSysupgrade(buffer){
     else if(control===board+"SBE1V1K_LAYOUTS=mainline,large\n")layout="";
     else if(control!==board)throw new FileError("固件板型或布局声明不符。","Wrong board or layout declaration.");
   }
-  var crc=checkFwtool(buffer,off+1024,!!spectrum);
+  var crc=await checkFwtool(file,off+1024,!!spectrum,epoch);
   return {layout:layout,spectrum:!!spectrum,crc:crc,kernel:kernelSize,root:rootSize};
 }
 
@@ -939,10 +956,22 @@ async function inspectSelectedFile(file){
         throw new FileError("整包超过 129 MiB，请核对大分区兼容性。","Image exceeds 129 MiB. Check Expanded support.");
       throw new FileError("固件超过当前容量上限","Firmware exceeds the current size limit.");
     }
-    var bytes=await file.arrayBuffer();
+    // Materialize each slice before validation. A File slice alone still depends on disk.
+    var parts=[],info,bytes;
+    for(var start=0;start<file.size;start+=chunkSize){
+      var end=Math.min(start+chunkSize,file.size);
+      bytes=await (file.size<=chunkSize?file:file.slice(start,end)).arrayBuffer();
+      if(epoch!==fileInspection)return;
+      if(bytes.byteLength!==end-start)throw new Error();
+      if(!start&&bytes.byteLength<512)throw new FileError("文件不完整","Incomplete file.");
+      if(updateMode)info=inspectUpdate(bytes);
+      parts.push(new Blob([bytes]));
+    }
+    var snapshot=parts.length===1?parts[0]:new Blob(parts);
+    if(!updateMode)info=await inspectSysupgrade(snapshot,epoch);
     if(epoch!==fileInspection)return;
-    firmwareInfo=updateMode?inspectUpdate(bytes):inspectSysupgrade(bytes);
-    selectedFile=new Blob([bytes]);
+    firmwareInfo=info;
+    selectedFile=snapshot;
     selectedFile.name=file.name;
     if(updateMode)updateDigest=firmwareInfo.digest;
     selectedFileFormat=updateMode?"itb":"tar";
@@ -1272,6 +1301,7 @@ function finishWrite(){
 
 // After a failed or interrupted write, keep this page locked against resubmission.
 function freezeProgress(){
+  document.getElementById("progress-detail").textContent="";
   for(var name of ["upload","erase","write"])document.getElementById("row-"+name).classList.remove("active");
 }
 

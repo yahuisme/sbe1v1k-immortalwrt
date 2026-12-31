@@ -633,7 +633,8 @@ class PublishTests(unittest.TestCase):
             self.assertIn(check, probe)
         publish = recovery.split('Task<Backup> SaveCritical(')[1]
         self.assertIn('Layout.Parse(value, full, device.Profile, device.Factory,', publish)
-        self.assertIn('criticalOnly: device.Block == "gpt"', publish)
+        self.assertIn('bool gptLocked = device.Block == "gpt" && !device.Paired;', publish)
+        self.assertIn('criticalOnly: gptLocked && !full, checkCriticalRetry: gptLocked && full && device.Factory == ""', publish)
         self.assertIn('if (blocked) Log(', source)
         self.assertIn('progress, full, layout.Images', publish)
         self.assertLess(publish.index('CheckFolder(folder, full,'), publish.index('await Download('))
@@ -854,8 +855,9 @@ class PublishTests(unittest.TestCase):
         install = Path('installer/Assistant/Wizard.Install.cs').read_text()
         confirm = install.split('bool ConfirmReboot()')[1]
         self.assertIn('writeRequestConfirmed |= phase == Recovery.Phase.AwaitWrite;', install)
-        self.assertIn('if (writeFailed || !writeRequestConfirmed)', confirm)
-        guard = confirm.split('if (writeFailed || !writeRequestConfirmed)')[1].split('}')[0]
+        keep_open = 'if (writeFailed || !writeRequestConfirmed && outcome != Outcome.FirmwareInterrupted)'
+        self.assertIn(keep_open, confirm)
+        guard = confirm.split(keep_open)[1].split('}')[0]
         self.assertIn('设备报告写入失败', guard)
         self.assertIn('MessageBoxResult.No', guard)
         self.assertNotIn('自动重启', guard)

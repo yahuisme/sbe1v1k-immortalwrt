@@ -50,7 +50,8 @@ internal sealed class Layout
     static InvalidDataException Bad(UiText what) =>
         (new UiText("备份核对失败：", "Backup verification failed: ") + what).Invalid();
 
-    public static Layout Parse(string json, bool full = false, string profile = "mainline", string factory = "", bool criticalOnly = false)
+    public static Layout Parse(string json, bool full = false, string profile = "mainline", string factory = "", bool criticalOnly = false,
+        bool checkCriticalRetry = false)
     {
         using var doc = JsonDocument.Parse(json);
         Recovery.RequireUniqueFields(doc.RootElement);
@@ -76,6 +77,7 @@ internal sealed class Layout
         var files = new List<BackupImage>();
         long next = 34;
         int previous = 0;
+        bool renamed = false;
         for (int i = 0; i < rows.GetArrayLength(); i++)
         {
             var row = rows[i];
@@ -115,14 +117,24 @@ internal sealed class Layout
             }
             if (omitted == 26 && number == 27) next += Mainline[25].Blocks;
             var expected = map[number - 1];
+            // Defer only a noncritical label mismatch. Still check every row, including later ones.
+            bool changedLabel = full && checkCriticalRetry && number > 26 && number != boot &&
+                !string.IsNullOrWhiteSpace(name) && name != expected.Name;
+            renamed |= changedLabel;
             if (kind != "gpt" || id != $"partition-{actual}" || row.GetProperty("number").GetInt32() != actual ||
-                name != expected.Name || (!criticalOnly && start != next) || (expected.Blocks != 0 && expected.Blocks != blocks))
+                (name != expected.Name && !changedLabel) || (!criticalOnly && start != next) || (expected.Blocks != 0 && expected.Blocks != blocks))
                 throw Bad(new UiText($"p{actual:00} 与预期布局不符，停止安装", $"p{actual:00} does not match the expected layout. Installation stopped."));
             if (start > 16777216 - (factory != "" && number == 43 ? 0 : 33) - blocks || (large && number == 30 && blocks < 1048576))
                 throw Bad(new UiText("分区容量超出支持范围", "unsupported partition size"));
             if (full || number <= 26 || number == boot)
                 files.Add(new(route, $"p{actual:00}-{expected.Name.Replace(':', '_')}.img", size));
             next = start + blocks;
+        }
+        if (renamed)
+        {
+            // Prove the independent critical route against this snapshot. Never return the full list.
+            _ = Parse(json, profile: profile, factory: factory, criticalOnly: true);
+            throw new Recovery.CriticalOnly();
         }
         if (criticalOnly && files.Count != 29) throw Bad(new UiText("缺少关键分区", "missing critical partition"));
         return new Layout(files, criticalOnly ? 0 : next);

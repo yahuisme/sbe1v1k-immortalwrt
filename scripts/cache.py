@@ -96,6 +96,19 @@ def key(root, builder):
             raise ValueError('missing input: ' + name)
         mode = base.lstat().st_mode
         entries = cache_config.tree_entries(base) if stat.S_ISDIR(mode) else [(base, mode)]
+        if name == 'scripts':
+            # Classify generated Kconfig files in one Git call; an error is not a miss.
+            entries = list(entries)
+            prefix = str(base / 'config') + os.sep
+            paths = [os.fsencode(os.path.relpath(path, root)) for path, _ in entries
+                     if path.startswith(prefix) or path == str(base / 'config')]
+            if paths:
+                result = subprocess.run(['git', 'check-ignore', '--stdin', '-z'], cwd=root,
+                                        input=b'\0'.join(paths) + b'\0', stdout=subprocess.PIPE)
+                if result.returncode not in (0, 1):
+                    raise subprocess.CalledProcessError(result.returncode, result.args)
+                ignored = {root / os.fsdecode(path) for path in result.stdout.split(b'\0') if path}
+                entries = [(path, mode) for path, mode in entries if Path(path) not in ignored]
         for path, mode in entries:
             p = Path(path)
             rel = p.relative_to(root)
@@ -114,10 +127,6 @@ def key(root, builder):
                             versioned[1] in ('backport', 'pending', 'hack', 'files') and version_root.is_dir()
                             or versioned[1] in ('config', 'kernel') and version_root.is_file()):
                         continue
-            # Generated Kconfig binaries must not fingerprint the previous host.
-            if rel.parts[:2] == ('scripts', 'config') and subprocess.run(
-                    ['git', 'check-ignore', '-q', str(rel)], cwd=root).returncode == 0:
-                continue
             if stat.S_ISLNK(mode):
                 raise ValueError('unsupported linked input: ' + str(rel))
             if stat.S_ISREG(mode):

@@ -28,13 +28,16 @@ internal static partial class Recovery
     internal sealed class Refused() : UiException(new UiText("设备拒绝了本次操作，未写入。",
         "The device rejected the request. Nothing was written.")) { }
     internal sealed class WriteFailed(bool boot = false, bool conflict = false) : UiException(conflict
-        ? new UiText("已写入引导，但设备返回了未写入状态。", "Bootloader installed, but the device reported no write.")
+        ? new UiText("设备的未写入报告与本次擦写状态矛盾。", "The no-write report conflicts with this operation’s erase or write status.")
         : boot ? new UiText("设备报告分区表或引导写入失败，未提交固件。", "Partition table or bootloader write failed. Firmware not submitted.")
         : new UiText("设备报告固件写入失败，未安排自动重启。", "Firmware write failed. No automatic reboot scheduled."))
     {
         public UiText Title { get; } = conflict ? new UiText("设备写入状态矛盾", "Conflicting device write status")
             : new UiText("设备报告写入失败", "Device reports a write failure");
     }
+
+    internal sealed class FirmwareInterrupted(Exception cause) : UiException(new UiText(
+        "已开始擦写固件，但状态读取中断。", "Firmware flashing started, but status was lost."), cause) { }
 
     static bool TransientRead(Exception ex) => ex switch
     {
@@ -200,8 +203,19 @@ internal static partial class Recovery
             wait.CancelAfter(TimeSpan.FromMinutes(idleMinutes));
             while (true)
             {
-                using var status = JsonDocument.Parse(await InstallRead(
-                    ct => Read(client, "/status", ct, install: true), wait.Token, pollMs, fastPoll: reboot == 1));
+                string json;
+                try
+                {
+                    json = await InstallRead(ct => Read(client, "/status", ct, install: true),
+                        wait.Token, pollMs, fastPoll: reboot == 1);
+                }
+                catch (Exception ex) when (reboot == 1 && !acknowledged && planSeen && lastDone > 0 &&
+                    !wait.IsCancellationRequested && TransientRead(ex))
+                {
+                    // Only a lost read after validated firmware progress, never a malformed or conflicting reply.
+                    throw new FirmwareInterrupted(ex);
+                }
+                using var status = JsonDocument.Parse(json);
                 RequireUniqueFields(status.RootElement);
                 int Field(string name) => status.RootElement.GetProperty(name).GetInt32();
                 if (status.RootElement.GetProperty("update_sha256").GetString() != "" ||
@@ -212,13 +226,11 @@ internal static partial class Recovery
                 int done = Field("done");
                 int erased = Field("erase_done"), written = Field("write_done");
                 var totals = (Field("erase_total"), Field("write_total"), Field("total"));
-                // Only a clean refusal of this POST can disarm the first write.
-                // A later refusal cannot undo a previous GPT/boot installation.
+                // API 4 sets storage_touched on entering erase, even before its first
+                // unit completes, and retains it across commit. An OK cannot undo this.
+                if (phase == -2 && complete && !canRefuse) throw new WriteFailed(conflict: true);
                 if (phase == 1 || done != 0 || erased != 0 || written != 0)
                     canRefuse = false;
-                // API 4 keeps storage_touched set across commit. Even an OK receipt
-                // cannot turn a contradictory no-write status into a reboot promise.
-                if (bootInstalled && reboot == 1 && phase == -2) throw new WriteFailed(conflict: true);
                 if (canRefuse && phase == -2 && Field("error") == 1 &&
                     (!planSeen && totals == (0, reserved, 0) || complete && totals == (erase, bytes, progress)) &&
                     Field("in_progress") == 0 && Field("prepared") == 0 && Field("ok") == 0 && Field("reboot") == 0)

@@ -45,7 +45,9 @@ Run `SBE1V1K-Flash-Assistant.exe` from the extracted folder. Select the LAN1 ada
 | --- | --- | --- |
 | `172.16.252.252` | `255.255.0.0` | Leave blank |
 
-If prompted after approval, compare the IP and mask. No change is needed if they match. Select **IP checked · Direct LAN1 connection** and continue. Restore settings manually after exit.
+If the DHCP lease matches the target IP, you still need to set it manually.
+
+If prompted after approval, compare the IP and mask. No change is needed if the address is static and both values match. Select **IP checked · Direct LAN1 connection** and continue. Restore settings manually after exit.
 
 <a id="scope"></a>
 
@@ -87,7 +89,7 @@ Hold Reset once. **Follow the Assistant, not the router LED or a timer.**
 
 ### 04 Flash Firmware
 
-Skipped steps 01–03? [Connect and back up first](#first). At **Backup Complete**, check the filename and current layout. If only backup is available or the layout is wrong or unknown, stop. Check **Activity Log**. Don't try to flash via the web page.
+Skipped steps 01–03? [Connect and back up first](#first). At **Backup Complete**, check the filename and current layout. If only backup is available or the layout is wrong or unknown, stop. Check **Activity Log**. Don't try to flash via the web page. If you exit here after manual IP setup, restore your original adapter settings.
 
 One image supports Mainline (default) and Expanded. With only one option, the button shows the layout.
 
@@ -198,8 +200,8 @@ Only the bootloader changes. The partition table, boot settings, system and conf
 - **Web only:** If a write fails or its result is unknown, capture the page error and contact the maintainer. Don't start the Assistant or follow its exit instructions.
 - **Assistant:** DHCP won't be restored automatically. Follow the Assistant messages.
 
-  - **Device reports a write failure** or **Final write request unconfirmed**: Keep your backup. In **Activity Log**, click **Copy Diagnostic Summary**. Send the summary, not partition backups, to the maintainer. A reported write failure won't trigger a reboot.
-  - **Write result unconfirmed**: Exit only if the Assistant says **Final write request acknowledged** and the router has rebooted automatically. Then restore the adapter manually and [verify the version](#login). Exiting doesn't mean success.
+  - **Device reports a write failure**, **Conflicting device write status** or **Final write request unconfirmed**: Keep the window open and retain your backup. Don't reboot manually. Use **Activity Log → Copy Diagnostic Summary**. Send the summary, not the backup, to the maintainer.
+  - **Write result unconfirmed**: Exit only if the Assistant says **Final write request acknowledged** or **Firmware flashing started** and you've seen the router reboot automatically. Restore the adapter manually and [verify the version](#login). Exiting doesn't mean success.
 - Web: **Preparation Request Unconfirmed**: Wait for the automatic check. Retry only if the page shows **Stopped** and explicitly allows a retry. Check the file first.
 - Web: **Preparation Status Unconfirmed**: No firmware was uploaded, but the device may still be busy. Keep power and Ethernet connected. Don't refresh or retry.
 
@@ -208,7 +210,8 @@ Only the bootloader changes. The partition table, boot settings, system and conf
 | Can't continue after selecting an adapter | Check [adapter settings](#network), click **Refresh** and reconfirm the connection. If prompted to exit first, confirm no write has started and exit before changing settings manually. |
 | Image next to the EXE fails verification | Keep the router off. Download the matching image again. Don't bypass the check by selecting it manually. |
 | Boot timeout | Release Reset as prompted. Check **Activity Log**, LAN1 and inbound firewall rules. |
-| Backup folder ends in `.partial` | Incomplete backup. Stay connected. Use **Retry Backup** only after fixing the cause, while still in recovery and before any write. |
+| Backup folder ends in `.partial` | Incomplete backup. Stay connected. Use **Retry Backup** only after fixing the cause, while still in recovery and before any write. This only backs up. To install, [exit](#backup-exit) and [start over](#first). |
+| A noncritical partition name differs | Only if the Assistant offers it, select **Critical partitions (recommended)** and click **Retry Backup**. Do not flash. |
 | Request refused. Nothing written. | Check the device, image, backup and adapter. Don't flash if the cause is unclear. |
 | DHCP restoration unverified or unexpected exit | Check the adapter only if no write started or the write succeeded and the router rebooted automatically. Restore manually if the temporary IP remains. |
 | Can't open LuCI after reboot | Check the PC address. If you kept settings, use the previous router address. |

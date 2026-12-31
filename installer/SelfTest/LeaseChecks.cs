@@ -68,6 +68,13 @@ internal static class LeaseChecks
             AdapterLease.AfterChange(true, true, [manual], false, true) != AdapterLease.State.Dhcp,
             "verify the temporary address is gone");
         var recoveryLease = stale with { Address = Link.Boot };
+        var reason = AdapterLease.SetupReason(1, true, [recoveryLease]);
+        check(reason != null && reason.Zh.Contains("DHCP") && reason.Zh.Contains("手动") && !reason.Zh.Contains("来源") &&
+            reason.En.Contains("DHCP") && reason.En.Contains("manually") && !reason.En.Contains("unclear") &&
+            AdapterLease.SetupReason(null, true, [recoveryLease]) == AdapterLease.Unverified &&
+            AdapterLease.SetupReason(1, false, [recoveryLease]) == AdapterLease.Unverified &&
+            AdapterLease.SetupReason(1, true, [recoveryLease with { Suffix = SuffixOrigin.Manual }]) != reason,
+            "a confirmed DHCP lease at the boot address needs manual setup, not an unknown-source warning");
         check(AdapterLease.AfterChange(false, true, [recoveryLease], false, true) == AdapterLease.State.Dhcp &&
             AdapterLease.AfterChange(true, true, [recoveryLease], false, true) == AdapterLease.State.Dhcp &&
             AdapterLease.AfterChange(false, true, [recoveryLease], false, false) == AdapterLease.State.Other &&

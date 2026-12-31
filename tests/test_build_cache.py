@@ -435,6 +435,29 @@ class BuildCache(unittest.TestCase):
         self.assertIn('hit=false', result.getvalue())
         self.assertEqual(list(root.iterdir()), [])
 
+    def test_kconfig_ignore_batch(self):
+        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        (self.root / '.config').write_text('CONFIG_TARGET=y\n')
+        directory = self.root / 'scripts/config'
+        directory.mkdir(parents=True)
+        source = directory / 'source\nname.c'
+        source.write_text('one')
+        with patch.object(cache, 'INPUTS', ('scripts', '.config')):
+            cache.key(self.root, 'builder')  # no ignored paths (Git status 1)
+            (directory / '.gitignore').write_text('/conf\n')
+            binary = directory / 'conf'
+            binary.write_text('generated')
+            with patch.object(subprocess, 'run', wraps=subprocess.run) as git:
+                expected = cache.key(self.root, 'builder')
+                self.assertEqual(git.call_count, 1)
+            binary.write_text('changed')
+            self.assertEqual(cache.key(self.root, 'builder'), expected)
+            source.write_text('two')
+            self.assertNotEqual(cache.key(self.root, 'builder'), expected)
+            (self.root / '.git').rename(self.root / 'not-a-repo')
+            with self.assertRaises(subprocess.CalledProcessError):
+                cache.key(self.root, 'builder')
+
     def test_toolchain_input_lock(self):
         config = self.root / '.config'
         config.write_bytes(b'CONFIG_TARGET=y\n')

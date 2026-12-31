@@ -14,6 +14,10 @@ internal static partial class Recovery
     public const string Home = "http://" + Address + "/";
     internal sealed class Incompatible(UiText message, Exception? cause = null) : UiException(message, cause) { }
 
+    internal sealed class CriticalOnly() : UiException(new UiText(
+        "非关键分区名称不符，无法备份所有分区。请改选「备份关键分区」，勿刷写。",
+        "A noncritical partition name differs. Select Critical partitions instead. Do not flash.")) { }
+
     public static bool IsPage(string html) =>
         (html.Contains("<meta name=\"sbe-recovery\" content=\"SBE1V1K\">", StringComparison.Ordinal) ||
          html.Contains("SBE1V1K 恢复中心", StringComparison.Ordinal)) &&
@@ -251,8 +255,9 @@ internal static partial class Recovery
         string about = await Read(client, "/about", token);
         var device = Validate(new UiText("恢复环境 /about", "Recovery environment /about"), about, value => CheckProfile(value));
         string json = await Read(client, "/partitions", token);
+        bool gptLocked = device.Block == "gpt" && !device.Paired;
         var layout = Validate(new UiText("分区清单 /partitions", "Partition list /partitions"), json, value => Layout.Parse(value, full, device.Profile, device.Factory,
-            criticalOnly: device.Block == "gpt" && !device.Paired && !full));
+            criticalOnly: gptLocked && !full, checkCriticalRetry: gptLocked && full && device.Factory == ""));
         return await SavePartitions(client, folder, log, token, progress, full, layout.Images,
             (about, json, device, layout.CanMainline));
     }

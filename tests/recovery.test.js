@@ -1117,7 +1117,34 @@ async function checkBackupNavigation() {
   assert.ok(hiddenFile.get('upload-button').disabled && !hiddenFile.posts.length);
 }
 
+async function checkChunkedFirmware() {
+  const p = await page();
+  const source = image(board + dual, Buffer.concat([squashfs()], 5 * MiB));
+  let reads = 0;
+  const file = {
+    size: source.size,
+    slice(start, end) {
+      reads++;
+      assert.ok(end - start <= 4 * MiB);
+      return source.slice(start, end);
+    }
+  };
+  await p.select(file);
+  assert.ok(reads > 1 && !p.get('upload-button').disabled, 'bounded firmware snapshot');
+  file.slice = () => assert.fail('must not reopen the original file');
+  flashFirmware(p);
+  p.prepared(); p.posts[0].emit('load'); await flush();
+  assert.deepEqual(Buffer.from(await p.posts[1].body.arrayBuffer()), Buffer.from(await source.arrayBuffer()));
+  const bad = await page();
+  const corrupted = Buffer.from(await source.arrayBuffer());
+  corrupted[4 * MiB] ^= 1;
+  await bad.select(new Blob([corrupted]));
+  assert.match(bad.get('file-help').textContent, /CRC32/);
+  assert.ok(bad.get('upload-button').disabled && !bad.posts.length);
+}
+
 async function main() {
+  await checkChunkedFirmware();
   await checkCompatibility();
   await checkBackupNavigation();
   assert.match(html, /id="status-message"[\s\S]*id="upload-button"/, 'show layout warnings before flash');
@@ -1271,11 +1298,16 @@ async function main() {
       refused.prepared();
       refused.posts[0].emit('load');
       await flush();
+      refused.posts[1].upload.emit('progress', {lengthComputable: true, loaded: 1, total: 4});
+      assert.ok(refused.get('progress-detail').textContent);
     }
     Object.assign(refused.status, {phase: -2, error: 1, prepared: 0, write_done: 0, erase_done: 0});
-    refused.posts[Number(upload)].emit('load');
+    if (upload) refused.timers[500]();
+    else refused.posts[0].emit('load');
     await flush();
     if (upload) {
+      assert.equal(refused.get('progress-detail').textContent, '');
+      assert.equal(refused.get('upload-percent').textContent, '25%');
       assert.match(refused.visible('view-title').textContent, /未写入/);
       assert.match(refused.visible('view-copy').textContent, /核对.*刷新/);
       refused.get('lang-en').emit('click');

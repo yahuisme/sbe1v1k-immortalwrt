@@ -377,6 +377,8 @@ internal static class InstallChecks
             ("map",3), ("noBoot",3), ("shortBoot",3), ("wrongBootTotal",3), ("staleBoot",3),
             ("webBoot",3), ("bootReset",3), ("lostPlan",3), ("commit",4), ("emptyAck",4), ("lostAck",4),
             ("lostWrongId",4), ("lostShort",4), ("shortErase",4), ("wrongProgress",4),
+            ("lostErase",4), ("lostWrite",4), ("lostZero",4), ("lostRam",4), ("lostBoot",4),
+            ("lostRollback",4), ("lostForeign",4), ("lostRefusal",4), ("lostBadPlan",4),
             ("unexpectedErase",1), ("webId",4), ("wrongPlan",4), ("progress",4),
             ("bootPartialErase",3), ("bootPlanReset",3), ("emptyWrite",4),
             ("webWrite",4), ("lostStatus",4), ("stalledStatus",4), ("stalledAck",4), ("slowUpload",4), ("transient",4), ("cancelRead",4), ("status400",4),
@@ -387,7 +389,7 @@ internal static class InstallChecks
             bool keep = plan == Recovery.Plan.SystemOnly;
             bool timed = fault is "stalledStatus" or "stalledAck" or "slowUpload";
             if (timed && (origin != "mainline" || plan == Recovery.Plan.Expanded || fault == "slowUpload" && !keep)) continue;
-            if (keep && (step == 3 || fault is "initial" or "validation" or "commit" or "refuseCommit")) continue;
+            if (keep && (step == 3 || fault is "initial" or "validation" or "commit" or "refuseCommit" or "lostBoot")) continue;
             if (!keep && fault is "afterErase" or "afterEraseLoss") continue;
             int expected = keep && step == 4 ? 2 : step;
             string target = Destination(plan, origin);
@@ -403,6 +405,8 @@ internal static class InstallChecks
             var fake = new Protocol(origin, target, keep, fault, maps, about, upload, limit.Cancel);
             using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
             bool success = false, refused = false, failed = false, cancelled = false;
+            bool interrupted = false;
+            bool conflict = fault is "refuseCommit" or "lateRefusal" or "afterErase" or "afterEraseLoss" or "lostRefusal";
             int uploadSamples = 0;
             var phases = new List<Recovery.Phase>();
             var storage = new List<(Recovery.Phase, long, long)>();
@@ -437,17 +441,19 @@ internal static class InstallChecks
                 success = true;
             }
             catch (Recovery.Refused) { refused = true; }
+            catch (Recovery.FirmwareInterrupted) { interrupted = true; }
             catch (Recovery.WriteFailed ex)
             {
                 failed = true;
-                check(ex.Title.Zh.Contains("矛盾") == (fault == "refuseCommit"), "distinguish conflicting commit status from write failure");
+                check(ex.Title.Zh.Contains("矛盾") == conflict, "distinguish contradictory refusal from write failure");
             }
             catch (OperationCanceledException) when (limit.IsCancellationRequested) { cancelled = true; }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
             bool recovered = fault is "stalledAck" or "commit" or "emptyAck" or "lostAck" ||
                 keep && fault is "upload" or "post503" or "rejected";
             check(success == (initial || legacyOnly || recovered || fault is "" or "transient" or "progress" or "stalledStatus" or "slowUpload") && fake.Posts == expected &&
-                failed == (fault is "refuseCommit" or "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
+                interrupted == (fault is "lostErase" or "lostWrite") &&
+                failed == (conflict || fault is "earlyFailure" or "failedWrite" or "failedBoot" or "failedGpt" || keep && fault == "unsafeError") && cancelled == (fault == "cancelRead") &&
                 refused == (fault is "refusePrepare" or "refuseUpload" or "refuseBoot" or "refuseBootPlanned") &&
                 uploadSamples == (expected >= 2 && fault != "beforeBody" ? 1 : 0) &&
                 phases.Contains(Recovery.Phase.UploadAndWrite) == (keep && expected >= 2) &&
@@ -462,8 +468,9 @@ internal static class InstallChecks
             }
             if (fault is "wrongPlan" or "emptyWrite" or "bootPartialErase" or "lostPlan")
                 check(storage.Count == 0, "invalid progress reached UI");
-            if (fault == "afterErase") check(fake.FinalReads == 2, "refusal after erase indication remains unsafe");
-            if (fault == "afterEraseLoss") check(fake.FinalReads == 3, "lost GET must not reset erase evidence");
+            if (fault is "afterErase" or "afterEraseLoss")
+                check(failed && !refused && phases.Contains(Recovery.Phase.AwaitWrite) &&
+                    fake.FinalReads == (fault == "afterErase" ? 2 : 3), "even an OK receipt cannot override conflicting erase evidence");
             if (fault == "transient") check(fake.Interrupted.Count == 4 && fake.ArtInterrupted, "retry status, identity and partial ART");
             if (keep && fault is "beforeBody" or "upload" or "post503" or "rejected")
                 check(fake.FinalReads == 1 && phases.Contains(Recovery.Phase.Reconcile) &&
@@ -471,8 +478,15 @@ internal static class InstallChecks
             if (step == 4 || legacyOnly)
             {
                 check(phases.Contains(Recovery.Phase.Commit) == !keep, "commit only after boot verification");
-                bool acknowledged = fault is not ("lostWrongId" or "lostShort");
-                int reads = fault == "progress" ? 4 : fault is "lostStatus" or "transient" ? 3 : fault == "stalledStatus" ? 2 : 1;
+                bool acknowledged = !LostReceipt(fault);
+                int reads = fault switch
+                {
+                    "lostWrite" => 5,
+                    "progress" or "lostErase" or "lostZero" or "lostRam" => 4,
+                    "lostStatus" or "transient" or "lostBoot" => 3,
+                    "stalledStatus" or "lostRollback" or "lostForeign" or "lostRefusal" => 2,
+                    _ => 1
+                };
                 check(phases.Contains(Recovery.Phase.Reconcile) == (recovered || !acknowledged), "lost receipt must only read status");
                 check(phases.Contains(keep ? Recovery.Phase.UploadAndWrite : Recovery.Phase.Upload) &&
                     phases.Contains(Recovery.Phase.AwaitWrite) == acknowledged &&
@@ -482,6 +496,9 @@ internal static class InstallChecks
         // Neither successful migration nor a failed recheck may replace the source inventory.
         await saved.VerifyAsync();
     }
+
+    static bool LostReceipt(string fault) => fault is "lostWrongId" or "lostShort" or "lostErase" or "lostWrite" or
+        "lostZero" or "lostRam" or "lostBoot" or "lostRollback" or "lostForeign" or "lostRefusal" or "lostBadPlan";
 
     sealed class InterruptedArt(byte[] data) : MemoryStream(data)
     {
@@ -541,7 +558,7 @@ internal static class InstallChecks
                     if (fault == "stalledAck") await Task.Delay(Timeout.Infinite, ct);
                 }
                 if (Step == 4 && fault == "emptyAck") return Text("");
-                if (Step == 4 && fault is "lostAck" or "lostWrongId" or "lostShort") throw new IOException("lost receipt");
+                if (Step == 4 && (fault == "lostAck" || LostReceipt(fault))) throw new IOException("lost receipt");
                 if (Posts == 1 && fault == "prepare" || Posts == 2 && fault == "upload" ||
                     Posts == 3 && fault == "migration" || Posts == 4 && fault == "commit")
                     throw new HttpRequestException("ambiguous write");
@@ -632,6 +649,19 @@ internal static class InstallChecks
                     prepared = 0, done = cleared + writtenBytes, total = units == 0 ? 0 : units + bytes,
                     erase_done = cleared, erase_total = units, write_done = writtenBytes,
                     write_total = bytes, update_id = writeId, update_sha256 = "" }));
+            if (Step == 3 && bootReads == 1 && fault == "lostBoot") return Pending(1, BootPins.SecondSize + 262144, 1000, 125);
+            if (Step == 4 && LostReceipt(fault))
+            {
+                if (FinalReads == 1 && fault == "lostRam") return Pending(2, keep ? file.Length : 0);
+                if (FinalReads == 1 && fault == "lostZero") return Pending(1, file.Length, 3000);
+                if (FinalReads == 1 && fault == "lostBadPlan") return Pending(1, file.Length, 1000, 10);
+                if (FinalReads == 1 && fault is "lostErase" or "lostWrite" or "lostRollback" or "lostForeign" or "lostRefusal")
+                    return Pending(1, file.Length, 3000, 10);
+                if (FinalReads == 2 && fault == "lostWrite") return Pending(2, file.Length, 3000, 3000, 512);
+                if (FinalReads == 2 && fault == "lostRollback") return Pending(1, file.Length, 3000, 9);
+                if (fault is "lostErase" or "lostWrite" or "lostZero" or "lostRam" or "lostBoot")
+                    throw new HttpRequestException("lost final status");
+            }
             if (Step == 1 && prepareReads == 1 && fault == "unexpectedErase") return Pending(1);
             if (Step == 3 && bootReads == 2 && fault == "bootReset") return Pending(0);
             if (Step == 3 && bootReads == 1 && fault == "lostPlan") return Pending(2, BootPins.SecondSize + 262144, 1000);
@@ -658,6 +688,7 @@ internal static class InstallChecks
                     (3, "refuseBoot" or "refuseBootPlanned" or "badBootRefusal" or "lostPlan") or (4, "refuseCommit") => -2,
                 (3, "lateRefusal") when bootReads == 2 => -2,
                 (2, "afterErase" or "afterEraseLoss") => FinalReads == 1 ? 1 : -2,
+                (_, "lostRefusal") when Step == 4 => -2,
                 (2, "unsafeError" or "validation") => -1,
                 _ => phase
             };
@@ -678,6 +709,7 @@ internal static class InstallChecks
             if (Step == 3 && fault == "shortBoot" || Step == 4 && fault is "shortWrite" or "lostShort") written--;
             int erase = planned ? (Step == 3 ? 1000 : 3000) : 0;
             int erased = phase == 3 || failed ? erase : 0;
+            if (phase == 1 && fault == "afterErase") erased = 10;
             if (bootFailure && fault != "failedGpt") { erased = erase; written = BootPins.SecondSize; }
             if (bootFailure && fault == "badBootFailure") total--;
             if (Step == 4 && fault == "shortErase") erased--;
@@ -688,7 +720,7 @@ internal static class InstallChecks
                 erase_total = Step == 3 && fault == "badBootRefusal" ? erase - 1 : erase,
                 error = phase < 0 && fault is not ("validation" or "missingError") ? 1 : 0,
                 in_progress = phase is 1 or 2 || failed && fault == "busyFailure" ? 1 : 0,
-                update_id = Step == 4 && fault is "webId" or "lostWrongId" ? "foreign" : writeId,
+                update_id = Step == 4 && fault is "webId" or "lostWrongId" or "lostForeign" ? "foreign" : writeId,
                 update_sha256 = (Step == 0 && fault == "webIdle" || Step == 3 && fault == "webBoot" ||
                     Step == 4 && fault is "webWrite" or "webFailure") ? new string('a', 64) : "",
                 prepared = phase == 4 ? 1 : 0, ok = phase == 3 ? 1 : 0,

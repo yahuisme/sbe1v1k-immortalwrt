@@ -222,6 +222,7 @@ public partial class Wizard
             writeFailed = ex is Recovery.WriteFailed;
             if (refused) attempted = writeRequestConfirmed = false;
             outcome = writeFailed ? Outcome.WriteFailed : refused ? Outcome.Refused :
+                ex is Recovery.FirmwareInterrupted ? Outcome.FirmwareInterrupted :
                 attempted ? Outcome.Unconfirmed : ex is OperationCanceledException or TimeoutException ? Outcome.Timeout : Outcome.Failed;
             if (ex is Recovery.WriteFailed failure)
                 Present("M48,25 V54 M48,68 V70", failure.Title,
@@ -229,7 +230,9 @@ public partial class Wizard
             else Present("M48,25 V54 M48,68 V70", attempted ? new UiText("写入结果未确认", "Write result unconfirmed") : refused ? new UiText("设备已拒绝，未写入", "Request refused. Nothing written.") : new UiText("尚未发起写入", "Write not started"),
                 (attempted ? new UiText("保持供电和网线连接，勿改网卡设置、手动重启或重复提交。", "Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.")
                            : new UiText("可安全退出。请根据「运行记录」排查原因。", "You can exit safely. Check the Activity Log for details.")) +
-                (writeRequestConfirmed ? new UiText("\n设备已接受写入请求。请等待自动重启后再退出核对版本。", "\nFinal write request acknowledged. Wait for the router to reboot automatically, then exit and verify the version.")
+                (outcome == Outcome.FirmwareInterrupted ? new UiText("\n已开始擦写固件。确认设备自动重启后才可退出，手动恢复网卡并核对版本。",
+                    "\nFirmware flashing started. Only after an automatic reboot, exit, restore the adapter manually and verify the version.")
+                    : writeRequestConfirmed ? new UiText("\n设备已接受写入请求。请等待自动重启后再退出核对版本。", "\nFinal write request acknowledged. Wait for the router to reboot automatically, then exit and verify the version.")
                     : attempted ? new UiText("\n未确认最终写入请求，请保留窗口。", "\nFinal write request unconfirmed. Keep this window open.") : "") +
                 (attempted ? new UiText("\n查看「运行记录」。", "\nSee Activity Log.") : ExitNetworkHint()));
             Symbol.Stroke = System.Windows.Media.Brushes.Firebrick;
@@ -259,7 +262,7 @@ public partial class Wizard
 
     bool ConfirmReboot()
     {
-        if (writeFailed || !writeRequestConfirmed)
+        if (writeFailed || !writeRequestConfirmed && outcome != Outcome.FirmwareInterrupted)
         {
             string reason = writeFailed ? T("设备报告写入失败或状态矛盾。", "Write failure or conflicting device status. ") : T("未确认最终写入请求。", "Final write request unconfirmed. ");
             return MessageBox.Show(this, reason + T("请保留窗口、备份和记录。\n保持供电和网线连接，勿改网卡设置、手动重启或重复提交。\n仍要退出？", "Keep this window, backup and log.\nDo not disconnect power or Ethernet, change settings, reboot or resubmit.\nExit anyway?"),
@@ -267,8 +270,8 @@ public partial class Wizard
         }
         return MessageBox.Show(this,
             (completed ? T("设备已自动重启吗？", "Has the router rebooted automatically?") :
-                T("写入结果未确认，退出不代表成功。\n最终写入请求确认后，设备是否已自动重启？", "Write unconfirmed. Exiting does not mean success.\nHas the router rebooted automatically since accepting the final write request?")) +
-            (!completed ? T("\n写入状态不明，助手不会更改网卡设置。", "\nWrite status unknown. Network settings will not be changed.") :
+                T("写入结果未确认，退出不代表成功。\n本次操作后，设备是否已自动重启？", "Write unconfirmed. Exiting does not mean success.\nHas the router rebooted automatically since this operation?")) +
+            (!completed ? T("\n助手不会更改网卡设置。退出后手动恢复网卡并核对版本。", "\nThe assistant will not change network settings. After exit, restore them manually and verify the version.") :
                 temporary != null ? T("\n确认后恢复自动获取 IP 并退出。", "\nConfirm to restore DHCP and exit.") :
                 T("\n退出后请手动恢复原网络设置。", "\nAfter exiting, restore your original network settings.")),
             T("确认自动重启", "Confirm Automatic Reboot"), MessageBoxButton.YesNo,
