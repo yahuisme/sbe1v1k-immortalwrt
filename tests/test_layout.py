@@ -5,11 +5,31 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from scripts.pin_layout import apply, configure_upgrade
+from scripts.pin_layout import apply, configure_luci, configure_upgrade
 from test_image import FIT, ROOTFS, INVALID
 
 
 class LayoutTests(unittest.TestCase):
+    def test_luci_reconnect(self):
+        calls = ["ui.awaitReconnect('192.168.1.1', 'immortalwrt.lan');",
+                 "ui.awaitReconnect(window.location.host, '192.168.1.1', 'immortalwrt.lan');",
+                 'ui.awaitReconnect(window.location.host);',
+                 "ui.awaitReconnect(window.location.host, '192.168.1.1', 'immortalwrt.lan');"]
+        guard = ('if ((!is_valid || is_too_big || res[2].code != 0) && is_forceable) {'
+                 '\n\t\t\t\t\tcntbtn.disabled = true;\n}')
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'flash.js'
+            script.write_text('\n'.join([*calls, guard]))
+            configure_luci(script)
+            result = script.read_text()
+            self.assertEqual(result.splitlines()[:4], [c.replace('192.168.1.1', '192.168.8.1') for c in calls])
+            self.assertIn('cntbtn.disabled = !is_valid || is_too_big || res[2].code != 0;', result)
+            changed = '\n'.join([*calls[:-1], guard])
+            script.write_text(changed)
+            with self.assertRaises(ValueError):
+                configure_luci(script)
+            self.assertEqual(script.read_text(), changed)
+
     def test_target_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

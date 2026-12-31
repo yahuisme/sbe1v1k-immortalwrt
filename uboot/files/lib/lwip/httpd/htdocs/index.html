@@ -377,7 +377,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261231-r4</span>
+      <span id="tool-version">20261231-r5</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -1182,7 +1182,12 @@ async function loadPartitions(){
       partitionSelect.appendChild(option);
     }
     partitionLayout=matchesRows(mainlineRows)?"mainline":matchesRows(expandedRows)?"expanded":matchesRows(largeRows)?"large":"";
-    if(!partitionLayout)partitionMismatch=true;
+    if(!partitionLayout){
+      partitionMismatch=true;
+      // Recognize OEM numbering for backup conflict checks only. Other
+      // unclassified tables must still allow read-only recovery.
+      if(matchesFactoryMenu("compact")||matchesFactoryMenu("gap"))partitionLayout="factory";
+    }
     partitionsLoaded=true;
     partitionSelect.disabled=backupButton.disabled=true;
   }catch(error){

@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -132,6 +133,8 @@ class BuildCache(unittest.TestCase):
         for parent in ('build_dir', 'staging_dir'):
             (root / parent / 'host').mkdir(parents=True)
             (root / parent / 'toolchain-test').mkdir()
+        (root / 'build_dir/toolchain-test/.built').touch()
+        (root / 'build_dir/host/.built').touch()
         self.target_gcc(root)
         tools = root / 'staging_dir/host/bin'
         tools.mkdir()
@@ -573,6 +576,7 @@ class BuildCache(unittest.TestCase):
         for side in ('build_dir', 'staging_dir'):
             for name in ('host', 'toolchain-test'):
                 (root / side / name).mkdir(parents=True)
+                (root / side / name / 'fixture').touch()
         host = root / 'staging_dir/host/bin/ccache'
         host.parent.mkdir()
         host.write_bytes(b'fixture')
@@ -586,6 +590,55 @@ class BuildCache(unittest.TestCase):
             cache.pack(root, self.out, 'toolchain', 'tc')
         self.assertFalse(list(self.out.iterdir()))
 
+    def test_toolchain_health_at_pack_and_restore(self):
+        roots = ('build_dir/host', 'build_dir/toolchain-test', 'staging_dir/host', 'staging_dir/toolchain-test')
+        for bad in (None, *roots, 'missing', 'nonexecutable'):
+            with self.subTest(bad=bad):
+                root = self.root / (bad or 'control')
+                for name in roots:
+                    (root / name).mkdir(parents=True, exist_ok=True)
+                    (root / name / 'fixture').touch()
+                host = root / 'staging_dir/host/bin/ccache'
+                host.parent.mkdir(exist_ok=True)
+                host.write_bytes(b'fixture')
+                host.chmod(0o755)
+                gcc = self.target_gcc(root)
+                if bad in roots:
+                    shutil.rmtree(root / bad)
+                    (root / bad).mkdir()
+                elif bad == 'missing':
+                    gcc.unlink()
+                elif bad == 'nonexecutable':
+                    gcc.chmod(0o644)
+                reason = 'empty toolchain artifact' if bad in roots else 'target gcc'
+                packed = subprocess.run([sys.executable, 'scripts/cache.py', 'toolchain', root, self.out, 'tc'],
+                                        capture_output=True, text=True)
+                with self.subTest(action='pack'):
+                    self.assertEqual(packed.returncode, 42 if bad else 0, packed.stderr)
+                    if bad:
+                        self.assertIn(reason, packed.stderr)
+                        self.assertFalse(list(self.out.iterdir()))
+                if bad:
+                    # Simulate an existing entry from before the pack guard.
+                    (self.out / 'toolchain.tar.zst').unlink(missing_ok=True)
+                    with tarfile.open(self.out / 'toolchain.tar.gz', 'w:gz') as tf:
+                        for name in roots:
+                            tf.add(root / name, arcname=name)
+                    (self.out / 'key').write_text('tc\n')
+                result = subprocess.run([sys.executable, 'scripts/cache_recovery.py', 'restore', 'toolchain',
+                                         root, self.out, 'tc', '--restored', 'tc', '--outcome', 'success'],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if bad:
+                    self.assertEqual(result.stdout, 'hit=false\nmatched-key=\npoisoned=true\n', result.stderr)
+                    self.assertIn(reason, result.stderr)
+                    self.assertNotIn('exact toolchain restored', result.stderr)
+                    self.assertFalse(list(root.iterdir()))
+                else:
+                    self.assertEqual(result.stdout, 'hit=true\nmatched-key=tc\npoisoned=false\n', result.stderr)
+                    self.assertEqual(gcc.read_bytes(), b'fixture')
+                self.assertFalse(list(self.out.iterdir()))
+
     def test_exact_toolchain(self):
         root = self.root / 'tree'
         (root / 'build_dir/host').mkdir(parents=True)
@@ -598,6 +651,7 @@ class BuildCache(unittest.TestCase):
         binary.with_name('alias').symlink_to('ccache')
         for side in ('build_dir', 'staging_dir'):
             (root / side / 'toolchain-test').mkdir()
+        (root / 'build_dir/toolchain-test/.built').touch()
         self.target_gcc(root)
         (root / 'build_dir/host/toolchain').symlink_to('../toolchain-test')
         for restored, expected in [('tc', True), ('other', False)]:

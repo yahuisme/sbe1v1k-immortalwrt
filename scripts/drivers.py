@@ -28,7 +28,7 @@ PAYLOAD = {
     'qualcommbe/0904-edma-tx-queues.patch':
         'b635f61bb183a72a7a9b3f6808f1cf05c6978fdda74c5cf45047c82b579fff7a',
     'iwinfo/998-fix-multi-radio-scan.patch':
-        '102c27c7f074dad4f1874973cab950d2ddd11734995aa76b4ccc4e9246cc7523',
+        'fac4dbe995e7bf939392b0f87bf7c11be94f09740f9769454bffb4021919e121',
     'iwinfo/999-fix-txpower-list.patch':
         '70fb565a2bd4ab12566dfa42b5f7663c9b96fcc270bd156631b4c1588a1d5f96',
     'rpcd/100-iwinfo-scan.patch':

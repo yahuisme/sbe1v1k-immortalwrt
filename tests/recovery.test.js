@@ -1113,25 +1113,31 @@ async function checkBackupNavigation() {
   const gap = partitions().filter(p => p.number !== 26);
   const compact = gap.map(p => p.number >= 27 ? {...p, number: p.number - 1,
     id: `partition-${p.number - 1}`, path: `/backup/partition-${p.number - 1}.bin`} : p);
-  for (const [factory_source, stale, live, boot] of [
-    ['compact', gap, compact, 39], ['gap', compact, gap, 40], ['tail', compact, partitions(), 40]
+  // P39 is rsvd_2 on OEM compact, but rsvd_1 on Mainline and Expanded.
+  for (const [info, stale, live, boot] of [
+    [{factory_source: 'compact'}, gap, compact, 39], [{factory_source: 'gap'}, compact, gap, 40],
+    [{factory_source: 'tail'}, compact, partitions(), 40], [about, compact, partitions(), 40],
+    [expandedInfo, compact, expandedRows(), 40], [largeInfo, gap, largeRows(), 27],
+    [expandedInfo, gap, expandedRows(), 40], [{layout: 'qwrt'}, compact, partitions(), 40]
   ]) {
     const inventory = stale.slice();
-    const p = await page({layout: 'factory', factory_source, boot_ready: 0, firmware_locked: 1,
-      kernel_pad: 0, firmware_max: 0, rootarg: '', uboot_part: ''}, inventory, '#backup');
-    const menu = p.visible('partition-select');
-    assert.ok(menu.disabled && !p.context.partitions.length, `wrong numbering for ${factory_source}`);
+    const p = await page(info.factory_source ? {layout: 'factory', ...info, boot_ready: 0, firmware_locked: 1,
+      kernel_pad: 0, firmware_max: 0, rootarg: '', uboot_part: ''} : info, inventory, '#backup');
+    const menu = p.visible('partition-select'), backup = p.visible('backup-button');
+    assert.ok(menu.disabled && backup.disabled && !p.context.partitions.length, info.factory_source || info.layout);
     inventory.splice(0, inventory.length, ...live);
     await p.timers[1000]();
-    assert.ok(!menu.disabled && p.visible('backup-button').disabled);
+    assert.ok(!menu.disabled && backup.disabled && p.context.partitionMismatch);
     menu.value = `partition-${boot}`; menu.emit('change');
-    assert.match(p.visible('target-value').textContent, /rsvd_2/);
+    const part = live.find(row => row.number === boot);
+    assert.equal(part.name, boot === 27 ? 'chainloader' : 'rsvd_2');
+    assert.ok(p.visible('target-value').textContent.includes(part.name));
     const doc = p.context.document, downloads = [];
     doc.body = {appendChild() {}, removeChild() {}};
     doc.createElement = () => ({style: {}, click() { downloads.push(this.href); }});
-    assert.ok(!p.visible('backup-button').disabled);
-    p.get('backup-button').emit('click');
-    assert.deepEqual(downloads, [`/backup/partition-${boot}.bin`]);
+    assert.ok(!backup.disabled);
+    backup.emit('click');
+    assert.deepEqual(downloads, [part.path]);
     assert.ok(p.get('upload-button').disabled && !p.posts.length);
   }
 

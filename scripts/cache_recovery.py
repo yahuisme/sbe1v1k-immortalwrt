@@ -83,7 +83,6 @@ def restore(kind, root, archive, expected, restored, outcome):
                     if exc.filename not in (str(candidate), str(archive / 'key')):
                         raise
                     raise ValueError(f'exact cache input disappeared: {exc.filename}') from exc
-                toolchain.validate_artifacts(root)
             else:
                 candidate = archive / (kind + '.tar.gz')
                 current = archive / (kind + '.tar.zst')

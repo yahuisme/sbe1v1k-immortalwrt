@@ -50,7 +50,10 @@ def configure_luci(script):
     disable = '\n\t\t\t\t\tcntbtn.disabled = true;'
     if text.count(guard) != 1 or text.count(disable) != 1:
         raise ValueError('Review upstream LuCI upgrade confirmation')
-    text = text.replace(disable, '')
+    # Firstboot, restore and clean upgrades return to the device's LAN default.
+    if text.count("'192.168.1.1'") != 3:
+        raise ValueError('Review upstream LuCI reconnect targets')
+    text = text.replace("'192.168.1.1'", "'192.168.8.1'").replace(disable, '')
     script.write_text(text.replace(guard, f'cntbtn.disabled = {failed};\n\t\t\t\tif (cntbtn.disabled && is_forceable) {{'))
 
 
