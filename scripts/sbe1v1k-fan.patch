@@ -5,11 +5,11 @@
  		pulses-per-revolution = <2>;
  		#cooling-cells = <2>;
 -		cooling-levels = <36 72 128 255>;
-+		cooling-levels = <36 45 54 63 72 86 104 128 255>;
++		cooling-levels = <36 45 54 63 72 86 100 114 128 146 164 182 200 218 236 255>;
  	};
  
  	thermal-zones {
-@@ -125,25 +125,55 @@
+@@ -125,25 +125,97 @@
  					type = "hot";
  				};
  
@@ -21,6 +21,42 @@
  				};
  
 -				cpu_trip_active_med: active-med {
++				cpu_trip_active_78: active-78 {
++					temperature = <78000>;
++					hysteresis = <2000>;
++					type = "active";
++				};
++
++				cpu_trip_active_76: active-76 {
++					temperature = <76000>;
++					hysteresis = <2000>;
++					type = "active";
++				};
++
++				cpu_trip_active_74: active-74 {
++					temperature = <74000>;
++					hysteresis = <2000>;
++					type = "active";
++				};
++
++				cpu_trip_active_72: active-72 {
++					temperature = <72000>;
++					hysteresis = <2000>;
++					type = "active";
++				};
++
++				cpu_trip_active_70: active-70 {
++					temperature = <70000>;
++					hysteresis = <2000>;
++					type = "active";
++				};
++
++				cpu_trip_active_68: active-68 {
++					temperature = <68000>;
++					hysteresis = <2000>;
++					type = "active";
++				};
++
 +				cpu_trip_active_65: active-65 {
  					temperature = <65000>;
  					hysteresis = <1000>;
@@ -30,15 +66,24 @@
 -				cpu_trip_active_low: active-low {
 -					temperature = <50000>;
 -					hysteresis = <1000>;
+-					type = "active";
+-				};
+-
+-				cpu_trip_active_silent: active-silent {
 +				cpu_trip_active_62: active-62 {
 +					temperature = <62000>;
 +					hysteresis = <2000>;
- 					type = "active";
- 				};
- 
--				cpu_trip_active_silent: active-silent {
-+				cpu_trip_active_59: active-59 {
-+					temperature = <59000>;
++					type = "active";
++				};
++
++				cpu_trip_active_60: active-60 {
++					temperature = <60000>;
++					hysteresis = <2000>;
++					type = "active";
++				};
++
++				cpu_trip_active_58: active-58 {
++					temperature = <58000>;
 +					hysteresis = <2000>;
 +					type = "active";
 +				};
@@ -71,29 +116,64 @@
  					temperature = <40000>;
  					hysteresis = <1000>;
  					type = "active";
-@@ -151,24 +181,49 @@
+@@ -151,24 +223,84 @@
  			};
  
  			cooling-maps {
 -				cpu-active-high {
 +				cpu-active-80 {
-+					cooling-device = <&fan 8 8>;
++					cooling-device = <&fan 15 15>;
 +					trip = <&cpu_trip_active_80>;
 +				};
 +
++				cpu-active-78 {
++					cooling-device = <&fan 14 14>;
++					trip = <&cpu_trip_active_78>;
++				};
++
++				cpu-active-76 {
++					cooling-device = <&fan 13 13>;
++					trip = <&cpu_trip_active_76>;
++				};
++
++				cpu-active-74 {
++					cooling-device = <&fan 12 12>;
++					trip = <&cpu_trip_active_74>;
++				};
++
++				cpu-active-72 {
++					cooling-device = <&fan 11 11>;
++					trip = <&cpu_trip_active_72>;
++				};
++
++				cpu-active-70 {
++					cooling-device = <&fan 10 10>;
++					trip = <&cpu_trip_active_70>;
++				};
++
++				cpu-active-68 {
++					cooling-device = <&fan 9 9>;
++					trip = <&cpu_trip_active_68>;
++				};
++
 +				cpu-active-65 {
-+					cooling-device = <&fan 7 7>;
++					cooling-device = <&fan 8 8>;
 +					trip = <&cpu_trip_active_65>;
 +				};
 +
 +				cpu-active-62 {
-+					cooling-device = <&fan 6 6>;
++					cooling-device = <&fan 7 7>;
 +					trip = <&cpu_trip_active_62>;
 +				};
 +
-+				cpu-active-59 {
++				cpu-active-60 {
++					cooling-device = <&fan 6 6>;
++					trip = <&cpu_trip_active_60>;
++				};
++
++				cpu-active-58 {
 +					cooling-device = <&fan 5 5>;
-+					trip = <&cpu_trip_active_59>;
++					trip = <&cpu_trip_active_58>;
 +				};
 +
 +				cpu-active-56 {
