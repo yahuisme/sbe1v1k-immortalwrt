@@ -170,18 +170,13 @@ internal sealed class AdapterLease : IAdapterLease
     internal static bool SimpleDhcp(bool dhcp, Link.IPv4[] addresses) =>
         dhcp && AutomaticSnapshot(addresses, allowLinkLocal: true);
 
-    static bool DhcpLease(Link.IPv4 address) =>
-        address.Prefix == PrefixOrigin.Dhcp && address.Suffix == SuffixOrigin.OriginDhcp;
-
-    static bool AutomaticSnapshot(Link.IPv4[] addresses, bool allowLinkLocal, bool restoreSucceeded = false)
+    static bool AutomaticSnapshot(Link.IPv4[] addresses, bool allowLinkLocal)
     {
         if (addresses.Length == 0) return true;
         if (addresses.Length != 1) return false;
         var a = addresses[0];
-        // Recovery DHCP can issue the same address. Only a successful restore
-        // followed by both DHCP origins can accept it, never initial setup.
-        if (!restoreSucceeded && a.Address.Equals(Link.Boot)) return false;
-        if (DhcpLease(a)) return true;
+        // The previous router may have leased the boot IP. Check both origins.
+        if (a.Prefix == PrefixOrigin.Dhcp && a.Suffix == SuffixOrigin.OriginDhcp) return true;
         // Only restoration requires active APIPA. Never infer it from 169.254 alone.
         return allowLinkLocal && a.Prefix == PrefixOrigin.WellKnown &&
             a.Suffix is (SuffixOrigin.LinkLayerAddress or SuffixOrigin.Random) &&
@@ -238,11 +233,13 @@ internal sealed class AdapterLease : IAdapterLease
     internal static State AfterChange(bool down, bool dhcp, Link.IPv4[] addresses, bool autoPrivate, bool restoreSucceeded)
     {
         if (Owned(addresses)) return State.Temporary;
+        // A retained boot lease cannot prove restoration before the command succeeds.
+        if (!restoreSucceeded && addresses is [var a] && a.Address.Equals(Link.Boot)) return State.Other;
         // A disconnected snapshot alone cannot authorize restoration. After a successful
         // restore, verify DHCP and removal of the static address without waiting for a lease.
         if (down && !restoreSucceeded)
             return AutomaticSnapshot(addresses, allowLinkLocal: true) ? State.Offline : State.Other;
-        if (!AutomaticSnapshot(addresses, autoPrivate, restoreSucceeded)) return State.Other;
+        if (!AutomaticSnapshot(addresses, autoPrivate)) return State.Other;
         // Carrier can return before Windows republishes the adapter's IPv4 state.
         if (!restoreSucceeded && !dhcp && addresses.Length == 0) return State.Offline;
         return dhcp ? State.Dhcp : State.Other;
@@ -263,8 +260,6 @@ internal sealed class AdapterLease : IAdapterLease
         if (stored != 1) return Unverified;
         if (SimpleDhcp(dhcp, addresses)) return null;
         if (addresses.Length > 1) return new UiText("有多个 IPv4 地址，请记录原设置后手动配置。", "Multiple IPv4 addresses. Record the settings before manual setup.");
-        if (dhcp && addresses is [var lease] && lease.Address.Equals(Link.Boot) && DhcpLease(lease))
-            return new UiText("DHCP 租约与目标 IP 相同，请手动设置。", "DHCP lease matches the target IP. Set it manually.");
         return dhcp ? new UiText("无法确认地址来源，请刷新或手动设置。", "Address source unclear. Refresh or set IP manually.") : Unverified;
     }
 

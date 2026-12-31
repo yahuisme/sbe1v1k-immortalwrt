@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZipFile
 import yaml
 from scripts import boot_bundle
 from scripts.stage import stage
-from scripts.verify_staged import ASSETS, ASSISTANT, IMAGE, collect, verify
+from scripts.verify_staged import ASSETS, ASSISTANT, IMAGE, WEB_UBOOT, collect, verify
 
 
 GUIDE = 'sbe1v1k-first-flash.md'
@@ -236,6 +236,12 @@ class PublishTests(unittest.TestCase):
         page = Path('uboot/files/lib/lwip/httpd/htdocs/index.html').read_text()
         sidebar = page.split('<aside class="sidebar">', 1)[1].split('</aside>', 1)[0]
         self.assertIn(f'<span id="tool-version">{version}</span>', sidebar)
+        for doc in ('README.md', 'README.en.md'):
+            rows = Path(doc).read_text().splitlines()
+            for asset in (ASSISTANT, WEB_UBOOT):
+                with self.subTest(doc=doc, asset=asset):
+                    row, = (line for line in rows if line.startswith(f'| `{asset}` |'))
+                    self.assertEqual(row.split('|')[2].strip(), f'`{version}`')
         footer = ET.fromstring(sidebar[sidebar.index('<footer'):])
         links = footer.findall('.//a')
         self.assertEqual([link.get('href') for link in links],
@@ -1034,6 +1040,8 @@ class PublishTests(unittest.TestCase):
         self.assertIn('SimpleDhcp(dhcp, addresses)', initial)
         self.assertIn('dhcp && AutomaticSnapshot(addresses, allowLinkLocal: true)', lease)
         eligibility = lease.split('bool SimpleDhcp(')[1].split('bool Owned(')[0]
+        # The previous router can have issued the target address over DHCP.
+        self.assertNotIn('Link.Boot', eligibility + initial)
         checks = Path('installer/SelfTest/LeaseChecks.cs').read_text()
         for origin in ('SuffixOrigin.Random', 'SuffixOrigin.LinkLayerAddress'):
             self.assertIn(origin, checks)

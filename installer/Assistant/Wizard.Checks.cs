@@ -190,9 +190,10 @@ public partial class Wizard
         foreach (bool en in new[] { true, false })
         {
             SetLanguage(en);
-            if (Automatic || AutoIp.IsEnabled || !Confirmed.IsEnabled || ManualAddress.Visibility != Visibility.Visible ||
-                !NetworkHint.Text.Contains(en ? "DHCP lease" : "DHCP 租约") || !NetworkHint.Text.Contains(en ? "manually" : "手动"))
-                throw new InvalidOperationException("Boot-address lease must require manual setup");
+            if (!Automatic || !AutoIp.IsEnabled || !Confirmed.IsEnabled || Confirmed.IsChecked == true || Next.IsEnabled ||
+                ManualAddress.Visibility != Visibility.Collapsed || !NetworkHint.Text.Contains("LAN1") ||
+                ConfirmLabel.Text != DirectConnection.Get(en))
+                throw new InvalidOperationException("A cached recovery lease must offer automatic setup and require LAN1 confirmation");
         }
         ListAdapters([invalid, pending with { Label = "Auto" }]);
         LayoutPage();

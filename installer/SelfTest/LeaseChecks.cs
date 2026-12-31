@@ -51,9 +51,7 @@ internal static class LeaseChecks
         }
         var stale = cached with { Prefix = PrefixOrigin.Dhcp, Suffix = SuffixOrigin.OriginDhcp,
             Address = Link.Peer };
-        check(AdapterLease.SimpleDhcp(true, [stale]) &&
-            !AdapterLease.SimpleDhcp(true, [stale with { Address = Link.Boot }]),
-            "retained DHCP lease must not already use the target address");
+        check(AdapterLease.SimpleDhcp(true, [stale]), "retained DHCP lease permits automatic setup");
         foreach (bool flag in new[] { false, true })
         {
             foreach (Link.IPv4[] snapshot in new Link.IPv4[][] { [], [cached], [stale] })
@@ -68,16 +66,18 @@ internal static class LeaseChecks
             AdapterLease.AfterChange(true, true, [manual], false, true) != AdapterLease.State.Dhcp,
             "verify the temporary address is gone");
         var recoveryLease = stale with { Address = Link.Boot };
-        var reason = AdapterLease.SetupReason(1, true, [recoveryLease]);
-        check(reason != null && reason.Zh.Contains("DHCP") && reason.Zh.Contains("手动") && !reason.Zh.Contains("来源") &&
-            reason.En.Contains("DHCP") && reason.En.Contains("manually") && !reason.En.Contains("unclear") &&
+        check(AdapterLease.SetupReason(1, true, [recoveryLease]) == null &&
             AdapterLease.SetupReason(null, true, [recoveryLease]) == AdapterLease.Unverified &&
+            AdapterLease.SetupReason(0, true, [recoveryLease]) == AdapterLease.Unverified &&
             AdapterLease.SetupReason(1, false, [recoveryLease]) == AdapterLease.Unverified &&
-            AdapterLease.SetupReason(1, true, [recoveryLease with { Suffix = SuffixOrigin.Manual }]) != reason,
-            "a confirmed DHCP lease at the boot address needs manual setup, not an unknown-source warning");
+            AdapterLease.SetupReason(1, true, [recoveryLease with { Prefix = PrefixOrigin.Manual }]) != null &&
+            AdapterLease.SetupReason(1, true, [recoveryLease with { Suffix = SuffixOrigin.Manual }]) != null &&
+            AdapterLease.SetupReason(1, true, [recoveryLease, manual]) != null,
+            "a previous router's lease permits setup only with one verified DHCP address");
         check(AdapterLease.AfterChange(false, true, [recoveryLease], false, true) == AdapterLease.State.Dhcp &&
             AdapterLease.AfterChange(true, true, [recoveryLease], false, true) == AdapterLease.State.Dhcp &&
             AdapterLease.AfterChange(false, true, [recoveryLease], false, false) == AdapterLease.State.Other &&
+            AdapterLease.AfterChange(true, true, [recoveryLease], false, false) == AdapterLease.State.Other &&
             AdapterLease.AfterChange(false, false, [recoveryLease], false, true) != AdapterLease.State.Dhcp &&
             !AdapterLease.Owned([recoveryLease]), "only verified DHCP restoration accepts a new lease at the boot IP");
         foreach (Link.IPv4[] invalid in new Link.IPv4[][] { [manual, cached], [manual with { PrefixLength = 24 }],

@@ -45,8 +45,6 @@ Run `SBE1V1K-Flash-Assistant.exe` from the extracted folder. Select the LAN1 ada
 | --- | --- | --- |
 | `172.16.252.252` | `255.255.0.0` | Leave blank |
 
-If the DHCP lease matches the target IP, you still need to set it manually.
-
 If prompted after approval, compare the IP and mask. No change is needed if the address is static and both values match. Select **IP checked · Direct LAN1 connection** and continue. Restore settings manually after exit.
 
 <a id="scope"></a>

@@ -8,12 +8,12 @@
 
 [下载最新版](https://github.com/yahuisme/sbe1v1k-immortalwrt/releases/latest) · [按设备状态选择文件](sbe1v1k-first-flash.md#files)
 
-| 文件 | 用途 |
-| --- | --- |
-| `*-squashfs-sysupgrade.bin` | [免拆安装与重装](sbe1v1k-first-flash.md#first)、[日常升级](sbe1v1k-first-flash.md#upgrade)或[通过 Web U-Boot 恢复中心恢复系统](sbe1v1k-first-flash.md#recovery)，无需解压 |
-| `SBE1V1K-Flash-Assistant-win-x64.zip` | 安装、重装或[仅备份](sbe1v1k-first-flash.md#backup)。在 Windows x64 上完整解压，运行 `SBE1V1K-Flash-Assistant.exe` |
-| `SBE1V1K-Web-U-Boot.itb` | 仅用于[更新已安装的 Web U-Boot 恢复中心](sbe1v1k-first-flash.md#web-uboot)，保留系统和配置 |
-| `SHA256SUMS` | 核对上述文件的 SHA-256 |
+| 文件 | 工具版本 | 用途 |
+| --- | --- | --- |
+| `*-squashfs-sysupgrade.bin` | — | [免拆安装与重装](sbe1v1k-first-flash.md#first)、[日常升级](sbe1v1k-first-flash.md#upgrade)或[通过 Web U-Boot 恢复中心恢复系统](sbe1v1k-first-flash.md#recovery)，无需解压 |
+| `SBE1V1K-Flash-Assistant-win-x64.zip` | `20270101-r1` | 安装、重装或[仅备份](sbe1v1k-first-flash.md#backup)。在 Windows x64 上完整解压，运行 `SBE1V1K-Flash-Assistant.exe` |
+| `SBE1V1K-Web-U-Boot.itb` | `20270101-r1` | 仅用于[更新已安装的 Web U-Boot 恢复中心](sbe1v1k-first-flash.md#web-uboot)，保留系统和配置 |
+| `SHA256SUMS` | — | 核对上述文件的 SHA-256 |
 
 **安装、重装和网页恢复会清空系统与配置。** 安装或重装需同版助手和固件。日常升级和网页恢复只需固件，网页恢复须已安装本项目的 Web U-Boot 恢复中心。
 
