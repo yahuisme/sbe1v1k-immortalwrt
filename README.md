@@ -59,6 +59,8 @@ Aurora 主题、配置应用和中文包可通过 [Aurora 项目的签名 APK �
 | 模式 | EHT20 | EHT160 | EHT320 |
 | 发射功率 | 25 dBm | 25 dBm | 25 dBm |
 
+DFS 信道可用性检查（CAC）默认 10 秒；原需更久的信道也缩短到 10 秒。这不满足要求更长检查的地区规定。请使用当地允许的非 DFS 信道和带宽，例如信道 36、80 MHz。[补丁说明](user/sbe1v1k-patches/SOURCES.md#ath12k)
+
 ## 构建与发布
 
 每日构建，也可手动运行 [Actions](https://github.com/yahuisme/sbe1v1k-immortalwrt/actions/workflows/SBE1V1K.yaml)。仅保留最新一版固件，构建记录保留 30 天。

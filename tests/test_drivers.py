@@ -144,7 +144,7 @@ class Drivers(unittest.TestCase):
                                       'ieee80211_report_low_ack(sta, 1);',
                                       'if (!keep_dfs) {',
                                       'peer->tx_retries += ath12k_htt_ppdu_get_unacked_mpdus(usr_stats);',
-                                      'peer->tx_failed++;'], strict=True):
+                                      'peer->tx_failed++;', '#define IEEE80211_DFS_MIN_CAC_TIME_MS\t\t10000'], strict=True):
             added = [line for line in p.read_text().splitlines() if line.startswith('+')]
             self.assertTrue(any(token in line for line in added), p.name)
         self.assertIn('HAL_DESC_REO_NON_QOS_TID', patches[2].read_text())
@@ -348,7 +348,7 @@ ubus() { echo "$*"; }
                             else:
                                 bad.unlink()
                 install(tree, PAYLOAD)
-                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=33\n'))
+                self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=34\n'))
             self.check_hotplug(trigger)
             scan = tree / 'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/iwinfo.uc'
             code = scan.read_text()
@@ -375,6 +375,6 @@ for (let dev, iface in [{}, {radio:{radio:-1}}, {radio:{radio:'-1'}},
                                   ('rpcd', tree / RPCD / 'patches'), ('iwinfo', iw)]:
                 for p in (PAYLOAD / group).glob('*.patch'):
                     self.assertEqual(p.read_bytes(), (target / p.name).read_bytes())
-            (d / '972-sbe1v1k-tx-failed.patch').unlink()
+            (d / '973-sbe1v1k-cac-time.patch').unlink()
             with self.assertRaises(ValueError):
                 install(tree, PAYLOAD)

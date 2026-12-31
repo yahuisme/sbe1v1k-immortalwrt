@@ -11,6 +11,7 @@ UCI_RECIPE = '1d28d69f59566ca521bf7ab5f23c5ab6ec8b338172452a4b403bbff186dfd960'
 IW_RECIPE = '294749f54bd7a6e876335b26448d025b5f377051471a3a37cdd6e24391e1b12c'
 IW_MULTI = '75be508c242fa2e0d1b16388f245414e092b5fe0f26864055a55eccd388ee932'
 MAC_RECIPE = '48780caad5ad9177bf9824057545dfd7a61e7ed012733aa34084b82b84764b5e'
+MAC_RELEASE = b'34'
 MAC_CHAIN = '5d187a35bbe024d39e4d144881b43d9ddfd9c9483aeeeb233c8fd7157df8b81b'
 EDMA_CHAIN = 'ea6504976523b2ce6fed8af22f680d637932d5517aa4736e16564e1012f7f514'
 FAN_CHAIN = '97dedde59522484b4431160239b8d5b5d4da065c86f32e426eb2e8105234d7a3'
@@ -81,6 +82,8 @@ PAYLOAD = {
         '8dcf94720a0d1147a9c295ff050d6d20f530a89a74a17d4ffe967ad3bbf6536b',
     'ath12k/972-sbe1v1k-tx-failed.patch':
         '8f033194b0c9e10fbc0e8e3d487329187e9623ab3d067b45ecaa3e21b4ffb422',
+    'ath12k/973-sbe1v1k-cac-time.patch':
+        'fde1ca56d4e8f19f10447581586d5cb8de5f48e152dae916e6f1145ff876fda5',
     FAN_PATCH: '3637af7ed6050cb3cd5fd4731387e87eb19b7f05a58827b96b6a1ea77e6b3a76',
     PHY_PATCH: '6a40c2bdabad2278133745537be43bc51e463431c5b66a7a1f74ed5e9e1033b1',
 }
@@ -131,7 +134,8 @@ def install(root, source):
 
     fresh = any(p.parent == wireless for p, _ in pending)
     text = makefile.read_bytes()
-    native = text if fresh else text.replace(b'PKG_RELEASE:=33\n', b'PKG_RELEASE:=24\n')
+    local_release = b'PKG_RELEASE:=' + MAC_RELEASE + b'\n'
+    native = text if fresh else text.replace(local_release, b'PKG_RELEASE:=24\n')
     if sha256(native).hexdigest() != MAC_RECIPE or (not fresh and native == text):
         raise ValueError('Review mac80211 recipe, backports version and local release')
     entries = {}
@@ -182,7 +186,7 @@ def install(root, source):
             out.write(data)
         print('Installed', path.name)
     if fresh:
-        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=33\n'))
+        makefile.write_bytes(text.replace(b'PKG_RELEASE:=24\n', local_release))
 
 
 if __name__ == '__main__':
