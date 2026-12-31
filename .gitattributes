@@ -3,6 +3,7 @@ user/default/firewall4-fullcone.patch text eol=lf whitespace=-blank-at-eol,-spac
 
 # Unified diff context includes a literal leading space.
 scripts/luci-*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
+scripts/sbe1v1k-fan.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 scripts/ath12k-recovery.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 scripts/iwinfo-scan.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
 user/sbe1v1k-patches/*/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

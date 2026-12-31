@@ -15,9 +15,11 @@ MAC_RELEASE = b'34'
 MAC_CHAIN = '5d187a35bbe024d39e4d144881b43d9ddfd9c9483aeeeb233c8fd7157df8b81b'
 EDMA_CHAIN = 'ea6504976523b2ce6fed8af22f680d637932d5517aa4736e16564e1012f7f514'
 FAN_CHAIN = '97dedde59522484b4431160239b8d5b5d4da065c86f32e426eb2e8105234d7a3'
+BOARD = 'target/linux/qualcommbe/dts/ipq9570-sbe1v1k.dts'
+FAN_BOARD_DIGEST = '6709836117ca20930626264ab6be10bced4d7ee06d1da32afb27051a41bcb0ee'
 FAN_INPUTS = {
     'target/linux/generic/kernel-6.18': 'f0fa6f33d604aba9fc301d3e5f48ccef5b9812bec50e8bcb933cb28789d51e42',
-    'target/linux/qualcommbe/dts/ipq9570-sbe1v1k.dts': 'd99846618a392ae6c08f44ddde69a72294d75252515e5a3ebd33c7d485a573f2',
+    BOARD: 'd99846618a392ae6c08f44ddde69a72294d75252515e5a3ebd33c7d485a573f2',
 }
 FAN_PATCH = 'qualcommbe/0900-hwmon-pwm-fan-sbe1v1k-cooling-profile.patch'
 PHY_PATCH = 'qualcommbe/0901-net-phy-qca807x-qsgmii-reset.patch'
@@ -84,7 +86,7 @@ PAYLOAD = {
         '8f033194b0c9e10fbc0e8e3d487329187e9623ab3d067b45ecaa3e21b4ffb422',
     'ath12k/973-sbe1v1k-cac-time.patch':
         'fde1ca56d4e8f19f10447581586d5cb8de5f48e152dae916e6f1145ff876fda5',
-    FAN_PATCH: '3637af7ed6050cb3cd5fd4731387e87eb19b7f05a58827b96b6a1ea77e6b3a76',
+    FAN_PATCH: '4e119fa1c7dee72f92a82fea1c58902e3d4e4e72de6994bf3dba0a88a096616f',
     PHY_PATCH: '6a40c2bdabad2278133745537be43bc51e463431c5b66a7a1f74ed5e9e1033b1',
 }
 
@@ -149,6 +151,8 @@ def install(root, source):
         raise ValueError('Review native mac80211 predecessors and ath12k fixes')
 
     for name, expected in FAN_INPUTS.items():
+        if name == BOARD and not fresh:
+            expected = FAN_BOARD_DIGEST
         if sha256((root / name).read_bytes()).hexdigest() != expected:
             raise ValueError(f'Review native fan input: {name}')
     entries = {}
@@ -177,7 +181,9 @@ def install(root, source):
     scripts = Path(__file__).resolve().parent
     args = [] if fresh else ['--reverse', '--check']
     subprocess.run(['git', 'apply', *args, scripts / 'ath12k-recovery.patch',
-                    scripts / 'iwinfo-scan.patch'], cwd=root, check=True)
+                    scripts / 'iwinfo-scan.patch', scripts / 'sbe1v1k-fan.patch'], cwd=root, check=True)
+    if sha256((root / BOARD).read_bytes()).hexdigest() != FAN_BOARD_DIGEST:
+        raise ValueError('Review installed fan curve')
 
     for name in ('uci', 'rpcd'):
         paths[name].mkdir(exist_ok=True)

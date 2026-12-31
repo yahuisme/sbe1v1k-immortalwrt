@@ -53,6 +53,6 @@ ImmortalWrt 已包含 EDMA `0371`、`0372`，只校验，不重复安装。`0901
 | PPE `0902`、`0903` | 避免重复停用 NAPI；网口初始化失败时按顺序释放已创建的端口和时钟 | [OpenWrt PR 25569](https://github.com/openwrt/openwrt/pull/25569)（`c897c0c201` 的 `0363`、`0364`，不重复引入收包修复） |
 | EDMA `0904` | 修正发送队列停止与唤醒的竞态，区分描述符不足和 DMA 映射失败 | [OpenWrt PR 27227](https://github.com/openwrt/openwrt/pull/27227)（`23cf1268cd`，原编号 `0371`，不同于上面的收包修复） |
 | QCA8075 `0901` | 主机配置后，在首个千兆 PHY 启动时复位共享 QSGMII 收发器，避免连通却不转发 | [OpenWrt PR 26007 提案](https://github.com/openwrt/openwrt/commit/746738909f9a1170fa0c2a9d22e31abff44abb7e)，本项目补充复位寄存器读取错误检查 |
-| 风扇 `0900` | SBE1V1K 风扇模式切换，保留原生温控阈值 | 本项目（Linux 6.18.67） |
+| 风扇 `0900` | SBE1V1K 九档风扇模式切换 | 本项目（Linux 6.18.68） |
 
-风扇补丁仅匹配本机原生四档表，不改板级 DTS，不允许通过 hwmon 直接写 PWM。`cooling_profile` 的 `0`、`1`、`2`、`3` 依次对应自动、静音、增强、全速。静音模式只将第二档 PWM 从 72 降至 54。
+[板级补丁](../../scripts/sbe1v1k-fan.patch)为 `top-glue-thermal` 配置九档温控，保留 65°C、80°C 两档及过热保护。`0900` 仅在本机根节点风扇的九档表完全匹配时启用模式切换，禁止通过 hwmon 直接写 PWM。`cooling_profile` 的 `0`、`1`、`2`、`3` 依次对应自动、静音、增强、全速，独立于内核请求的 0–8 档。详见[风扇控制](https://github.com/yahuisme/packages/tree/main/luci-app-sbe1v1k-fancontrol)。

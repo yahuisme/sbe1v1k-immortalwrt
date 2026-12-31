@@ -196,9 +196,11 @@ class Drivers(unittest.TestCase):
         code = fan.read_text()
         self.assertIn('DEVICE_ATTR_RW(cooling_profile)', code)
         self.assertIn('devm_device_add_group(dev, &pwm_fan_profile_group)', code)
-        self.assertIn('profile == 1 && state == 1', code)
-        self.assertIn('pwm = 54;', code)
-        self.assertIn('max(state, profile)', code)
+        self.assertIn('sbe1v1k_levels[] = { 36, 45, 54, 63, 72, 86, 104, 128, 255 }', code)
+        self.assertIn('sbe1v1k_quiet[] = { 36, 40, 45, 54, 63, 78, 100, 128, 255 }', code)
+        self.assertIn('pwm = sbe1v1k_quiet[state];', code)
+        self.assertIn('pwm = max(pwm, 128U);', code)
+        self.assertIn('pwm = MAX_PWM;', code)
         self.assertIn('kfree(addresses);', patches[4].read_text())
 
     def check_hotplug(self, trigger):
@@ -349,6 +351,20 @@ ubus() { echo "$*"; }
                                 bad.unlink()
                 install(tree, PAYLOAD)
                 self.assertEqual(mac.read_bytes(), native.replace(b'PKG_RELEASE:=24\n', b'PKG_RELEASE:=34\n'))
+            installed = board.read_text()
+            self.assertIn('cooling-levels = <36 45 54 63 72 86 104 128 255>;', installed)
+            self.assertEqual(installed.count('cooling-device = <&fan '), 9)
+            for state, temp in enumerate((40, 45, 48, 53, 56, 59, 62, 65, 80)):
+                label = f'cpu_trip_active_{temp}'
+                trip = installed.split(label + ':', 1)[1].split('};', 1)[0]
+                self.assertIn(f'temperature = <{temp}000>;', trip)
+                self.assertIn('type = "active";', trip)
+                hyst = 2 if 45 <= temp <= 62 else 1
+                self.assertIn(f'hysteresis = <{hyst}000>;', trip)
+                self.assertRegex(installed, rf'cooling-device = <&fan {state} {state}>;\s+trip = <&{label}>;')
+            self.assertEqual(installed.split('cpu_trip_crit:')[1].split('cpu_trip_active_')[0],
+                             (Path(os.environ['SBE_SOURCE']) / board.relative_to(tree)).read_text()
+                             .split('cpu_trip_crit:')[1].split('cpu_trip_active_')[0])
             self.check_hotplug(trigger)
             scan = tree / 'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/iwinfo.uc'
             code = scan.read_text()

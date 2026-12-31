@@ -2,14 +2,14 @@ From: yahuisme <40222380+yahuisme@users.noreply.github.com>
 Subject: hwmon: pwm-fan: add SBE1V1K cooling profiles
 
 Keep thermal demand separate from the output. Auto follows the native
-table. Quiet softens only the second step; boost and full impose lower
+table. Quiet softens the six intermediate steps; boost and full impose lower
 bounds. Serialize changes with the PWM mutex.
 Expose the board-specific platform attribute only after cooling device
 registration, and prevent direct hwmon writes on this device.
 
 --- a/drivers/hwmon/pwm-fan.c
 +++ b/drivers/hwmon/pwm-fan.c
-@@ -13,6 +13,7 @@
+@@ -13,10 +13,12 @@
  #include <linux/mod_devicetable.h>
  #include <linux/module.h>
  #include <linux/mutex.h>
@@ -17,7 +17,12 @@ registration, and prevent direct hwmon writes on this device.
  #include <linux/platform_device.h>
  #include <linux/property.h>
  #include <linux/pwm.h>
-@@ -58,6 +59,12 @@
+ #include <linux/regulator/consumer.h>
++#include <linux/string.h>
+ #include <linux/sysfs.h>
+ #include <linux/thermal.h>
+ #include <linux/timer.h>
+@@ -58,6 +60,12 @@
  	unsigned int pwm_fan_max_state;
  	unsigned int *pwm_fan_cooling_levels;
  	struct thermal_cooling_device *cdev;
@@ -30,10 +35,14 @@ registration, and prevent direct hwmon writes on this device.
  
  	struct hwmon_chip_info info;
  	struct hwmon_channel_info fan_channel;
-@@ -251,6 +258,73 @@
+@@ -251,6 +259,77 @@
  	return ret;
  }
  
++static const u32 sbe1v1k_levels[] = { 36, 45, 54, 63, 72, 86, 104, 128, 255 };
++static const u32 sbe1v1k_quiet[] = { 36, 40, 45, 54, 63, 78, 100, 128, 255 };
++static_assert(ARRAY_SIZE(sbe1v1k_levels) == ARRAY_SIZE(sbe1v1k_quiet));
++
 +/* Called with ctx->lock held. Do not commit a new profile on failure. */
 +static int pwm_fan_apply_profile(struct pwm_fan_ctx *ctx, unsigned int profile)
 +{
@@ -42,13 +51,13 @@ registration, and prevent direct hwmon writes on this device.
 +	int ret;
 +
 +	/* 0: auto, 1: quiet, 2: boost, 3: full. Keep both hot steps. */
-+	if (profile == 1 && state == 1)
-+		pwm = 54;
-+	else {
-+		if (profile >= 2)
-+			state = max(state, profile);
-+		pwm = ctx->pwm_fan_cooling_levels[state];
-+	}
++	pwm = ctx->pwm_fan_cooling_levels[state];
++	if (profile == 1)
++		pwm = sbe1v1k_quiet[state];
++	else if (profile == 2)
++		pwm = max(pwm, 128U);
++	else if (profile == 3)
++		pwm = MAX_PWM;
 +
 +	if (!ctx->apply_failed && ctx->enabled && pwm == ctx->pwm_value)
 +		return 0;
@@ -104,7 +113,7 @@ registration, and prevent direct hwmon writes on this device.
  static void pwm_fan_update_state(struct pwm_fan_ctx *ctx, unsigned long pwm)
  {
  	int i;
-@@ -315,6 +389,10 @@
+@@ -315,6 +394,10 @@
  	struct pwm_fan_ctx *ctx = dev_get_drvdata(dev);
  	int ret;
  
@@ -115,7 +124,7 @@ registration, and prevent direct hwmon writes on this device.
  	switch (attr) {
  	case hwmon_pwm_input:
  		if (val < 0 || val > MAX_PWM)
-@@ -347,6 +425,13 @@
+@@ -347,6 +430,13 @@
  	case hwmon_pwm:
  		switch (attr) {
  		case hwmon_pwm_input:
@@ -129,7 +138,7 @@ registration, and prevent direct hwmon writes on this device.
  			*val = ctx->pwm_value;
  			return 0;
  		case hwmon_pwm_enable:
-@@ -369,7 +454,7 @@
+@@ -369,7 +459,7 @@
  {
  	switch (type) {
  	case hwmon_pwm:
@@ -138,7 +147,7 @@ registration, and prevent direct hwmon writes on this device.
  
  	case hwmon_fan:
  		return 0444;
-@@ -407,7 +492,7 @@
+@@ -407,7 +497,7 @@
  	if (!ctx)
  		return -EINVAL;
  
@@ -147,7 +156,7 @@ registration, and prevent direct hwmon writes on this device.
  
  	return 0;
  }
-@@ -420,6 +505,15 @@
+@@ -420,6 +510,15 @@
  
  	if (!ctx || (state > ctx->pwm_fan_max_state))
  		return -EINVAL;
@@ -163,7 +172,7 @@ registration, and prevent direct hwmon writes on this device.
  
  	if (state == ctx->pwm_fan_state)
  		return 0;
-@@ -484,6 +578,8 @@
+@@ -484,6 +583,8 @@
  {
  	struct pwm_fan_ctx *ctx = __ctx;
  
@@ -172,7 +181,7 @@ registration, and prevent direct hwmon writes on this device.
  	if (ctx->pwm_shutdown) {
  		ctx->enable_mode = pwm_enable_reg_enable;
  		__set_pwm(ctx, ctx->pwm_shutdown);
-@@ -492,6 +588,7 @@
+@@ -492,6 +593,7 @@
  		ctx->enable_mode = pwm_disable_reg_disable;
  		pwm_fan_power_off(ctx, true);
  	}
@@ -180,26 +189,24 @@ registration, and prevent direct hwmon writes on this device.
  }
  
  static void pwm_fan_timer_cleanup(void *__ctx)
-@@ -561,6 +658,18 @@
+@@ -561,6 +663,16 @@
  	ret = pwm_fan_get_cooling_data(dev, ctx);
  	if (ret)
  		return ret;
 +
-+	/* Only the stock root fan node and its exact four cooling levels. */
++	/* Only the SBE1V1K root fan with the matching nine-step table. */
 +	ctx->sbe1v1k = IS_ENABLED(CONFIG_THERMAL) &&
 +		of_machine_is_compatible("askey,sbe1v1k") &&
 +		dev->of_node && dev->of_node->parent &&
 +		of_node_is_root(dev->of_node->parent) &&
 +		of_node_name_eq(dev->of_node, "pwm-fan") &&
-+		ctx->pwm_fan_max_state == 3 &&
-+		ctx->pwm_fan_cooling_levels[0] == 36 &&
-+		ctx->pwm_fan_cooling_levels[1] == 72 &&
-+		ctx->pwm_fan_cooling_levels[2] == 128 &&
-+		ctx->pwm_fan_cooling_levels[3] == 255;
++		ctx->pwm_fan_max_state == ARRAY_SIZE(sbe1v1k_levels) - 1 &&
++		!memcmp(ctx->pwm_fan_cooling_levels, sbe1v1k_levels,
++			sizeof(sbe1v1k_levels));
  
  	/* use maximum cooling level if provided */
  	if (ctx->pwm_fan_cooling_levels)
-@@ -686,6 +795,7 @@
+@@ -686,6 +798,7 @@
  	ctx->info.ops = &pwm_fan_hwmon_ops;
  	ctx->info.info = channels;
  
@@ -207,7 +214,7 @@ registration, and prevent direct hwmon writes on this device.
  	hwmon = devm_hwmon_device_register_with_info(dev, "pwmfan",
  						     ctx, &ctx->info, NULL);
  	if (IS_ERR(hwmon)) {
-@@ -693,7 +803,6 @@
+@@ -693,7 +806,6 @@
  		return PTR_ERR(hwmon);
  	}
  
@@ -215,7 +222,7 @@ registration, and prevent direct hwmon writes on this device.
  	if (IS_ENABLED(CONFIG_THERMAL)) {
  		cdev = devm_thermal_of_cooling_device_register(dev,
  			dev->of_node, "pwm-fan", ctx, &pwm_fan_cooling_ops);
-@@ -707,6 +816,10 @@
+@@ -707,6 +819,10 @@
  		ctx->cdev = cdev;
  	}
  
@@ -226,7 +233,7 @@ registration, and prevent direct hwmon writes on this device.
  	return 0;
  }
  
-@@ -722,12 +835,28 @@
+@@ -722,12 +838,28 @@
  {
  	struct pwm_fan_ctx *ctx = dev_get_drvdata(dev);
  
