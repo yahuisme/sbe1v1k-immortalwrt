@@ -490,6 +490,22 @@ class PublishTests(unittest.TestCase):
         for message in ('Firmware validation or write failed', 'Firmware upload preparation failed'):
             self.assertIn('recovery_fail_staged();', src.split(message)[0][-80:])
 
+    def test_wizard_choice_layout(self):
+        window, nodes = self.wizard_nodes()
+        for page, keys in [('Destination', ('CriticalBackup', 'FullBackup')),
+                           ('InstallOptions', ('KeepBoot', 'Standard', 'Expanded', 'Qwrt'))]:
+            with self.subTest(page=page):
+                choices = [nodes[key] for key in keys]
+                panel = next(e for e in nodes[page] if choices[0] in e)
+                self.assertTrue(panel.tag.endswith('}StackPanel'), panel.tag)
+                self.assertEqual(panel.get('Orientation', 'Vertical'), 'Vertical')
+                self.assertEqual([e for e in panel if e.tag.endswith('}RadioButton')], choices)
+                self.assertTrue(all(not e.get('Margin') for e in choices))
+        style = window.find("{*}Window.Resources/{*}Style[@TargetType='RadioButton']")
+        self.assertIsNotNone(style)
+        self.assertEqual(style.find("{*}Setter[@Property='MinHeight']").get('Value'), '32')
+        self.assertEqual(style.find('.//{*}TextBlock').get('TextWrapping'), 'Wrap')
+
     def test_reinstall_contract(self):
         _, nodes = self.wizard_nodes()
         self.assertEqual(nodes['KeepBoot'].get('GroupName'), nodes['Expanded'].get('GroupName'))

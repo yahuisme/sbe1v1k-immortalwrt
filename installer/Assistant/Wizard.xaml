@@ -64,6 +64,7 @@
    <Setter Property="HorizontalAlignment" Value="Center"/>
   </Style>
   <Style x:Key="Secondary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Padding" Value="12,8"/>
    <Setter Property="Background" Value="#E8E8ED"/>
    <Setter Property="Foreground" Value="#1D1D1F"/>
    <Setter Property="VerticalAlignment" Value="Center"/>
@@ -72,6 +73,16 @@
    <Setter Property="Background" Value="Transparent"/>
    <Setter Property="FontSize" Value="14"/>
    <Setter Property="HorizontalAlignment" Value="Center"/>
+  </Style>
+  <DataTemplate x:Key="WrappedAction">
+   <TextBlock Text="{Binding}" TextAlignment="Center" TextWrapping="Wrap"/>
+  </DataTemplate>
+  <Style TargetType="RadioButton">
+   <Setter Property="MinHeight" Value="32"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="ContentTemplate">
+    <Setter.Value><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate></Setter.Value>
+   </Setter>
   </Style>
   <Style TargetType="CheckBox">
    <Setter Property="Cursor" Value="Hand"/>
@@ -147,13 +158,13 @@
    <RowDefinition Height="Auto"/>
   </Grid.RowDefinitions>
   <Border x:Name="Sidebar" Grid.RowSpan="2" Background="{StaticResource Soft}"
-          CornerRadius="20" Margin="8" Padding="10,16,10,12">
+          CornerRadius="20" Margin="8" Padding="8,16,8,12">
    <DockPanel>
     <StackPanel DockPanel.Dock="Top" Margin="8,0,8,16">
      <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
       <TextBlock FontWeight="SemiBold" FontSize="23">SBE1V1K</TextBlock>
      </Viewbox>
-     <TextBlock x:Name="Brand" Foreground="{StaticResource Muted}" FontSize="14" Margin="0,4,0,0">刷机助手</TextBlock>
+     <TextBlock x:Name="Brand" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="14" Margin="0,4,0,0">刷机助手</TextBlock>
     </StackPanel>
     <Border DockPanel.Dock="Bottom" Margin="8,8,8,0" Padding="0,8,0,0"
             BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}">
@@ -176,7 +187,7 @@
         <Run x:Name="ProjectLink" Text="GitHub 仓库 ↗"/>
        </Hyperlink>
       </TextBlock>
-      <TextBlock x:Name="ToolVersion" Text="20261231-r5" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+      <TextBlock x:Name="ToolVersion" Text="20261231-r7" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
       <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
        <Run Text="© 2026 "/><Hyperlink x:Name="Author" NavigateUri="https://ryanz.de" RequestNavigate="OpenLink"
            TextDecorations="None" ToolTip="{Binding NavigateUri, RelativeSource={RelativeSource Self}}"><Run Text="RyanZ"/></Hyperlink>
@@ -187,7 +198,7 @@
     <ItemsControl x:Name="Steps" AutomationProperties.Name="向导步骤" AutomationProperties.LiveSetting="Polite">
      <ItemsControl.ItemTemplate>
       <DataTemplate>
-       <Border x:Name="Tile" CornerRadius="10" Padding="8" Margin="0,0,0,4" MinHeight="44"
+       <Border x:Name="Tile" CornerRadius="10" Padding="4,8" Margin="0,0,0,4" MinHeight="44"
                TextElement.Foreground="{StaticResource Muted}" AutomationProperties.Name="{Binding Description}">
         <DockPanel>
          <Grid Width="28" Height="28" Margin="0,0,8,0" VerticalAlignment="Center">
@@ -344,14 +355,14 @@
             Data="M58,49 V68 M49,59 L58,68 67,59 M47,75 H69"/>
      </Canvas>
      <TextBlock x:Name="PrepTitle" Style="{StaticResource TitleText}">安装准备</TextBlock>
-     <WrapPanel HorizontalAlignment="Center" Margin="0,8,0,4">
-      <RadioButton x:Name="CriticalBackup" GroupName="Scope" IsChecked="True" Margin="0,0,16,8">备份关键分区（推荐）</RadioButton>
-      <RadioButton x:Name="FullBackup" GroupName="Scope" Margin="0,0,0,8">备份所有分区（耗时较长）</RadioButton>
-     </WrapPanel>
+     <StackPanel HorizontalAlignment="Center" Margin="0,8,0,8">
+      <RadioButton x:Name="CriticalBackup" GroupName="Scope" IsChecked="True">备份关键分区（推荐）</RadioButton>
+      <RadioButton x:Name="FullBackup" GroupName="Scope">备份所有分区（耗时较长）</RadioButton>
+     </StackPanel>
      <TextBlock x:Name="FolderHint" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite"/>
-     <Border Background="{StaticResource Soft}" CornerRadius="16" Padding="16,8,8,8" Margin="0,12,0,8">
+     <Border Background="{StaticResource Soft}" CornerRadius="16" Padding="12,8,8,8" Margin="0,8,0,8">
       <DockPanel>
-       <Button x:Name="Pick" DockPanel.Dock="Right" Style="{StaticResource Secondary}" Click="PickBackup">选择目录</Button>
+       <Button x:Name="Pick" Margin="8,0,0,0" DockPanel.Dock="Right" Style="{StaticResource Secondary}" Click="PickBackup">选择目录</Button>
        <Grid>
         <TextBlock x:Name="EmptyPath" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{StaticResource Muted}">备份目录</TextBlock>
         <TextBox x:Name="Output" AutomationProperties.Name="备份目录" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
@@ -359,11 +370,11 @@
       </DockPanel>
      </Border>
      <TextBlock x:Name="FolderNote" Style="{StaticResource Note}" FontSize="13">备份含设备密钥，请保存在本机，勿同步或分享</TextBlock>
-     <CheckBox x:Name="BackupOnly" Margin="0,16,0,0" HorizontalAlignment="Center">仅备份，不刷入固件</CheckBox>
-     <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Foreground="#1D1D1F" Margin="0,16,0,0"/>
-     <Button x:Name="Start" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
+     <CheckBox x:Name="BackupOnly" MinHeight="32" Margin="0,8,0,0" HorizontalAlignment="Center">仅备份，不刷入固件</CheckBox>
+     <TextBlock x:Name="BootHint" Style="{StaticResource Note}" Foreground="#1D1D1F" Margin="0,8,0,0"/>
+     <Button x:Name="Start" Margin="0,16,0,0" Click="Run" Style="{StaticResource Primary}" IsEnabled="False">引导并备份</Button>
      <Button x:Name="ChooseImage" Visibility="Collapsed" Style="{StaticResource Plain}" Click="Run" IsEnabled="False">选择其他固件…</Button>
-     <Button x:Name="Resume" Padding="6,8" Click="Run" Style="{StaticResource Plain}" Visibility="Collapsed" IsEnabled="False">仅备份（已在恢复页）</Button>
+     <Button x:Name="Resume" ContentTemplate="{StaticResource WrappedAction}" Padding="6,8" Click="Run" Style="{StaticResource Plain}" Visibility="Collapsed" IsEnabled="False">仅备份（已在恢复页）</Button>
     </StackPanel>
     <StackPanel x:Name="Session" Visibility="Collapsed">
      <Grid Width="96" Height="96" HorizontalAlignment="Center">
@@ -391,19 +402,12 @@
      <TextBlock x:Name="ProgressLabel" Style="{StaticResource Note}" FontSize="14" AutomationProperties.LiveSetting="Polite"/>
      <StackPanel x:Name="InstallOptions" Visibility="Collapsed" Margin="0,16,0,0">
       <TextBlock x:Name="CheckedFile" Style="{StaticResource Note}" TextAlignment="Left" FontSize="13"/>
-      <WrapPanel Margin="0,8,0,0">
-       <WrapPanel.Resources>
-        <Style TargetType="RadioButton">
-         <Setter Property="MinWidth" Value="224"/>
-         <Setter Property="MinHeight" Value="32"/>
-         <Setter Property="VerticalContentAlignment" Value="Center"/>
-        </Style>
-       </WrapPanel.Resources>
+      <StackPanel Margin="0,8,0,0">
        <RadioButton x:Name="KeepBoot" GroupName="Layout" Visibility="Collapsed">仅重装系统</RadioButton>
        <RadioButton x:Name="Standard" GroupName="Layout" IsChecked="True">完整安装 · 默认布局</RadioButton>
        <RadioButton x:Name="Expanded" GroupName="Layout">完整安装 · 大分区</RadioButton>
        <RadioButton x:Name="Qwrt" GroupName="Layout" Visibility="Collapsed">完整安装 · QWRT</RadioButton>
-      </WrapPanel>
+      </StackPanel>
       <Border Background="{StaticResource Soft}" CornerRadius="8" Padding="12,8" Margin="0,8,0,0">
        <StackPanel>
         <TextBlock x:Name="Impact" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" LineHeight="22"/>
