@@ -523,7 +523,7 @@ async function checkUpdate() {
   const path = require('node:path');
   const file = process.argv[4] || (path.basename(process.argv[2]) === 'recovery.html' &&
     path.join(path.dirname(process.argv[2]), name));
-  const bytes = file ? fs.readFileSync(file) : Buffer.concat([fit(256), Buffer.alloc(216)]);
+  const bytes = file ? fs.readFileSync(file) : Buffer.concat([fit(512), Buffer.alloc(472)]);
   if (!file) bytes.write('yahuisme,sbe1v1k-web-uboot-v1\0expanded-v1\0', 76);
   const digest = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
   const ready = {boot_sha256: '', web_update: 1};
@@ -1089,6 +1089,52 @@ async function checkCompatibility() {
 }
 
 async function checkBackupNavigation() {
+  // A disconnect discards the menu, not the fact that this page saw a different GPT.
+  const rows = partitions(), reconnect = await page({}, rows);
+  await reconnect.select(image());
+  reconnect.get('upload-button').emit('click');
+  assert.ok(reconnect.get('confirm-update').open);
+  reconnect.info.u_boot = '';
+  await reconnect.timers[1000]();
+  assert.ok(!reconnect.get('confirm-update').open);
+  rows.splice(0, rows.length, ...expandedRows());
+  Object.assign(reconnect.info, expandedInfo, {u_boot: about.u_boot});
+  await reconnect.timers[1000]();
+  await reconnect.timers[1000]();
+  flashFirmware(reconnect);
+  assert.ok(reconnect.get('upload-button').disabled && !reconnect.posts.length, 'changed GPT after disconnect');
+  reconnect.nav[2].emit('click');
+  const current = reconnect.visible('partition-select');
+  current.value = 'partition-28'; current.emit('change');
+  assert.match(reconnect.visible('target-value').textContent, /P28.*0:HLOS/);
+  assert.ok(!reconnect.visible('backup-button').disabled);
+
+  // Factory compact and gap have the same extents but different download numbers.
+  const gap = partitions().filter(p => p.number !== 26);
+  const compact = gap.map(p => p.number >= 27 ? {...p, number: p.number - 1,
+    id: `partition-${p.number - 1}`, path: `/backup/partition-${p.number - 1}.bin`} : p);
+  for (const [factory_source, stale, live, boot] of [
+    ['compact', gap, compact, 39], ['gap', compact, gap, 40], ['tail', compact, partitions(), 40]
+  ]) {
+    const inventory = stale.slice();
+    const p = await page({layout: 'factory', factory_source, boot_ready: 0, firmware_locked: 1,
+      kernel_pad: 0, firmware_max: 0, rootarg: '', uboot_part: ''}, inventory, '#backup');
+    const menu = p.visible('partition-select');
+    assert.ok(menu.disabled && !p.context.partitions.length, `wrong numbering for ${factory_source}`);
+    inventory.splice(0, inventory.length, ...live);
+    await p.timers[1000]();
+    assert.ok(!menu.disabled && p.visible('backup-button').disabled);
+    menu.value = `partition-${boot}`; menu.emit('change');
+    assert.match(p.visible('target-value').textContent, /rsvd_2/);
+    const doc = p.context.document, downloads = [];
+    doc.body = {appendChild() {}, removeChild() {}};
+    doc.createElement = () => ({style: {}, click() { downloads.push(this.href); }});
+    assert.ok(!p.visible('backup-button').disabled);
+    p.get('backup-button').emit('click');
+    assert.deepEqual(downloads, [`/backup/partition-${boot}.bin`]);
+    assert.ok(p.get('upload-button').disabled && !p.posts.length);
+  }
+
   // A local read can finish while the partition picker is active. It must not
   // replace its status or assume the selected partition is the bootloader.
   const delayed = await page();

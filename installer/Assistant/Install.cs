@@ -28,7 +28,7 @@ internal static partial class Recovery
     internal sealed class Refused() : UiException(new UiText("设备拒绝了本次操作，未写入。",
         "The device rejected the request. Nothing was written.")) { }
     internal sealed class WriteFailed(bool boot = false, bool conflict = false) : UiException(conflict
-        ? new UiText("设备的未写入报告与本次擦写状态矛盾。", "The no-write report conflicts with this operation’s erase or write status.")
+        ? new UiText("设备报告的失败或拒绝状态与本次擦写信息不符。", "The reported failure or refusal conflicts with this operation’s write status.")
         : boot ? new UiText("设备报告分区表或引导写入失败，未提交固件。", "Partition table or bootloader write failed. Firmware not submitted.")
         : new UiText("设备报告固件写入失败，未安排自动重启。", "Firmware write failed. No automatic reboot scheduled."))
     {
@@ -228,7 +228,6 @@ internal static partial class Recovery
                 var totals = (Field("erase_total"), Field("write_total"), Field("total"));
                 // API 4 sets storage_touched on entering erase, even before its first
                 // unit completes, and retains it across commit. An OK cannot undo this.
-                if (phase == -2 && complete && !canRefuse) throw new WriteFailed(conflict: true);
                 if (phase == 1 || done != 0 || erased != 0 || written != 0)
                     canRefuse = false;
                 if (canRefuse && phase == -2 && Field("error") == 1 &&
@@ -244,6 +243,8 @@ internal static partial class Recovery
                      totals == (erase, bytes, progress) && erased <= erase && (written == 0 || erased == erase)) &&
                     done == erased + written)
                     throw new WriteFailed(boot);
+                // A contradictory failure or refusal cannot promise a reboot, even after an OK receipt.
+                if (complete && phase is -1 or -2) throw new WriteFailed(conflict: true);
                 if (Field("error") != 0 || phase < 0) throw new UiText("设备报告操作失败。",
                     "The device reported a failure.").Invalid();
                 if (phase == expected && Field("in_progress") == 0 && Field("reboot") == reboot &&

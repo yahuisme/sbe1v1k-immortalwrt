@@ -145,7 +145,7 @@ jobs:
           git clone --depth=1 --single-branch --branch main https://github.com/yahuisme/packages.git "$custom" &
           custom_pid=$!
           status=0
-          ./scripts/feeds update -a >/dev/null || status=$?
+          IS_TTY=0 ./scripts/feeds update -a >/dev/null || status=$?
           wait "$custom_pid" || { echo "::error::custom packages clone failed"; exit 1; }
           if ((status)); then echo "::error::feeds update failed"; exit "$status"; fi
           for feed in packages luci routing telephony; do
@@ -186,7 +186,7 @@ jobs:
             if [ -n "$failed" ]; then echo "::error::Metadata scan failed: $failed" >&2; exit 1; fi
           fi
           python3 /cache-scripts/image.py --check-config "$DK_PROFILE/config.diff"
-          ./scripts/diffconfig.sh > /build-record/config.diff
+          cp .config /build-record/final.config
         '
         KEY=$(docker_exec DK python3 /cache-scripts/cache.py key "$DK_OPENWRT" /tcarchive "$BUILDER_FINGERPRINT")
         [[ "$KEY" =~ ^[0-9a-f]{64}$ ]]
@@ -300,7 +300,7 @@ jobs:
       id: formal
       run: |
         docker_exec DK bash -ec 'cd /bld/openwrt && python3 /cache-scripts/image.py /build-record'
-        docker_exec DK cat "$DK_OPENWRT/.config" > build-record/final.config
+        docker_exec DK cmp "$DK_OPENWRT/.config" /build-record/final.config
         (cd build-record && sha256sum -c SHA256SUMS)
         digest=$(cut -d ' ' -f1 build-record/SHA256SUMS)
         [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
@@ -326,6 +326,8 @@ jobs:
         printf '%s\n' "$GITHUB_SHA" > build-record/recipe.txt
         printf '%s\n' "${IMAGE_ID:-}" "${BUILDER_FINGERPRINT:-}" > build-record/builder.txt
         docker_exec DK dpkg-query -W > build-record/builder-packages.txt
+        # Native buildinfo already runs diffconfig.sh during world.
+        cp openwrt_bin/targets/qualcommbe/ipq95xx/config.buildinfo build-record/config.diff
 
     - name: Upload build record
       if: ${{ !cancelled() }}

@@ -312,7 +312,9 @@ public partial class Wizard : Window
         bool enabled = candidate && reason == null;
         bool previous = Automatic;
         bool useAuto = enabled && (selectDefault ? manualChoice?.SameAdapter(link) != true : previous);
-        bool changed = !selectDefault && previous != useAuto;
+        // A live address only needed LAN1 consent. Offline manual setup also needs IP consent.
+        bool changed = !selectDefault && (previous != useAuto ||
+            temporary == null && !useAuto && pending && !addressPending);
         if (changed) Confirmed.IsChecked = false;
         SetAuto(enabled, useAuto || temporary != null);
         NetworkResult(error, pending, reason);
@@ -813,7 +815,8 @@ public partial class Wizard : Window
                     {
                         WaitForFirmware();
                         var picker = new OpenFileDialog { Filter = T("所有文件|*.*", "All files|*.*"), AddExtension = false,
-                            Title = T("选择 SBE1V1K *-sysupgrade.bin（校验后自动引导并备份）", "Choose SBE1V1K sysupgrade firmware (boot and backup start after verification)") };
+                            Title = T("选择 SBE1V1K *-squashfs-sysupgrade.bin（校验后自动引导并备份）",
+                                "Choose SBE1V1K *-squashfs-sysupgrade.bin (boot and backup start after verification)") };
                         if (picker.ShowDialog(this) != true) { retry = true; return; }
                         path = picker.FileName;
                     }
@@ -862,7 +865,7 @@ public partial class Wizard : Window
                     WaitingForPage(false);
                     await link.WaitReady(token);
                 }
-                link.Check();
+                else link.Check();
                 WaitingForPage(true);
                 return await Recovery.Save(link, target, Log, () =>
                 {

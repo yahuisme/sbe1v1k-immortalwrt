@@ -299,6 +299,18 @@ public partial class Wizard
         if (Next.IsEnabled || Confirmed.IsChecked == true) throw new InvalidOperationException("Changed adapter");
         ListAdapters([invalid, valid]);
         Confirmed.IsChecked = true;
+        // The live check required only LAN1 consent. A disconnected adapter now needs manual IP confirmation.
+        if (CheckNetwork(valid with { Label = "Offline" }) || Connected || Next.IsEnabled ||
+            Confirmed.IsChecked == true || ManualAddress.Visibility != Visibility.Visible || !ConfirmLabel.Text.Contains("手动"))
+            throw new InvalidOperationException("Direct connection consent reused for offline manual setup");
+        SetLanguage(true);
+        if (!ConfirmLabel.Text.Contains("Manual IP")) throw new InvalidOperationException("Missing manual IP confirmation");
+        SetLanguage(false);
+        Confirmed.IsChecked = true;
+        if (!CheckNetwork(valid with { Label = "Offline" }) || !Connected)
+            throw new InvalidOperationException("Repeated manual confirmation on unchanged adapter");
+        ListAdapters([invalid, valid]);
+        Confirmed.IsChecked = true;
         ChooseDestination();
         CheckSteps(2);
         LayoutPage();
@@ -658,6 +670,13 @@ public partial class Wizard
         if (!InstallHint.Text.Contains("用户数据将丢失") || InstallHint.Text.Contains("第 27 分区起") ||
             !FlashSummary(backup!.Device, Selection, sample, "mainline").Contains("用户数据将丢失"))
             throw new InvalidOperationException("Compact source must warn about data loss regardless of numbering");
+        foreach (bool en in new[] { true, false })
+        {
+            SetLanguage(en);
+            if (!PartitionInfo.Text.Contains("P26 rootfs") || !PartitionInfo.Text.Contains("P39 rsvd_2") ||
+                !PartitionInfo.Text.Contains("P40") || !PartitionInfo.Text.Contains("Web U-Boot"))
+                throw new InvalidOperationException("Compact source confused with the target partition numbers");
+        }
         Verified(saved with { Device = new("large", false, true) }, false);
         if (Selection != Recovery.Plan.Mainline || KeepBoot.Visibility != Visibility.Collapsed || !Impact.Text.Contains("重建") ||
             !Impact.Text.Contains("第 25 分区") || !Cue.Text.Contains("旧版"))

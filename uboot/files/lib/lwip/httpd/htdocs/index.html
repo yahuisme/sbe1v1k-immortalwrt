@@ -377,7 +377,7 @@ button{touch-action:manipulation}
     </div>
     <footer class="footer" id="project-info">
       <a id="project-link" href="https://github.com/yahuisme/sbe1v1k-immortalwrt" target="_blank" rel="noopener noreferrer" data-en="GitHub ↗">GitHub 仓库 ↗</a>
-      <span id="tool-version">20261231-r3</span>
+      <span id="tool-version">20261231-r4</span>
       <span>© 2026 <a href="https://ryanz.de" target="_blank" rel="noopener noreferrer">RyanZ</a></span>
     </footer>
   </aside>
@@ -666,7 +666,7 @@ var state=document.getElementById("state");
 var statusMessage=document.getElementById("status-message");
 var partitions=[];
 var partitionsLoaded=false;
-var partitionLayout="",partitionProfile=null,partitionMismatch=false;
+var partitionLayout="",partitionProfile=null,lastProfile=null,partitionMismatch=false;
 
 
 function formatBytes(bytes){
@@ -1608,6 +1608,20 @@ window.addEventListener("hashchange",function(){
   else if(view!==activeView)setView(view);
 });
 
+// OEM gap leaves P26 empty; compact shifts every later download number down one.
+// Check only the backup mapping here, never accept it as an installed write layout.
+function matchesFactoryMenu(source){
+  var index=2; // boot0, boot1
+  for(var row of mainlineRows){
+    var number=row[0];
+    if(number===26&&source!=="tail")continue;
+    if(number>26&&source==="compact")number--;
+    var part=partitions[index++];
+    if(!part||part.number!==number||part.id!=="partition-"+number||part.name!==row[1])return false;
+  }
+  return index===partitions.length;
+}
+
 var readingAbout=null;
 async function refreshAbout(){
   var epoch=pollEpoch;
@@ -1628,11 +1642,15 @@ async function refreshAbout(){
     // A GPT switch can reuse the same partition number for a different payload.
     var profile=data.layout==="factory"?"factory:"+data.factory_source:diskLayout(data.layout);
     if((partitionProfile!==null&&partitionProfile!==profile)||
+       (partitionProfile===null&&data.layout==="factory"&&["tail","gap","compact"].includes(data.factory_source)&&
+        !matchesFactoryMenu(data.factory_source))||
        (partitionLayout&&["mainline","expanded","large"].includes(profile)&&partitionLayout!==profile)){
       partitionMismatch=true;
       invalidatePartitions();
     }else if(partitionProfile===null){
-      partitionProfile=profile;
+      // Disconnect drops the menu, but a new GPT must not re-enable a pending write.
+      if(lastProfile!==null&&lastProfile!==profile)partitionMismatch=true;
+      lastProfile=partitionProfile=profile;
       partitionSelect.disabled=busy||data.backup_active!==0;
       updateBackupSelection();
     }

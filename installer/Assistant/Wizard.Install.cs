@@ -87,7 +87,9 @@ public partial class Wizard
             : (rebuild ? new UiText("重建分区表，", "Rebuilds the partition table and ") : new UiText("保留分区表，", "Keeps the partition table and "))
                 + new UiText("更新 Web U-Boot 和启动设置。", "updates Web U-Boot and boot settings.");
         UiText details = keep ? new UiText("仅重写系统分区并清空配置。", "Rewrites the system and clears settings.")
-            : new UiText("第 40 分区：Web U-Boot", "Partition 40: Web U-Boot");
+            : new UiText("目标 P40：Web U-Boot", "Target P40: Web U-Boot");
+        if (!keep && device.Factory == "compact")
+            details += new UiText("\n原分区：P26 rootfs、P39 rsvd_2", "\nSource partitions: P26 rootfs and P39 rsvd_2.");
         if (!keep && device.Factory is ("gap" or "compact"))
             details += new UiText("\n复制第 25 分区到空闲区，补建第 26 分区。", "\nCopies partition 25 to free space to recreate partition 26.");
         if (profile == "expanded")

@@ -159,10 +159,15 @@ def validate_artifacts(root):
     for path in paths:
         roots[path.parent.name][path.name] = not path.is_symlink() and path.is_dir()
     toolchain_archive.validate_roots(roots)
-    binary = root / 'staging_dir/host/bin/ccache'
-    if (binary.is_symlink() or not binary.is_file() or not binary.stat().st_size
-            or not os.access(binary, os.X_OK)):
-        raise ValueError('missing, empty or nonexecutable host ccache')
+    for name in roots['staging_dir']:
+        # Check native drivers without running restored code. Empty paired roots
+        # alone do not make a usable toolchain, even with a valid ccache.
+        tool, label = (('ccache', 'host ccache') if name == 'host' else
+                       ('aarch64-openwrt-linux-musl-gcc', 'target gcc'))
+        binary = root / 'staging_dir' / name / 'bin' / tool
+        if (binary.is_symlink() or not binary.is_file() or not binary.stat().st_size
+                or not os.access(binary, os.X_OK)):
+            raise ValueError(f'missing, empty or nonexecutable {label}')
     return paths
 
 

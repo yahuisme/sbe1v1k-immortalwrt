@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Install signed upstream APKs through the native rootfs package manager."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -131,10 +132,16 @@ def snapshot(root, apk, repositories=None):
                 filename = name + '-' + metadata['version'] + '.apk'
                 if '/' in filename or not re.fullmatch(r'[A-Za-z0-9_.+~\-]+\.apk', filename):
                     raise ValueError('Invalid APK filename: ' + filename)
-                download(repo['url'] + '/' + filename, mirror / filename)
                 selected.append(dict(name=name, version=metadata['version'], arch=metadata['arch'],
-                                     repository=tag, filename=filename,
-                                     sha256=digest(mirror / filename)))
+                                     repository=tag, filename=filename))
+
+            def fetch(row):
+                path = mirror / row['filename']
+                download(repo['url'] + '/' + path.name, path)
+                row['sha256'] = digest(path)
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                list(pool.map(fetch, selected))
             # Fetch through the original signed index verifies package identity and
             # data hashes too, including upstream APKs that are not individually signed.
             verified = stage / ('verified-' + tag)

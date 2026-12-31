@@ -119,11 +119,20 @@ class BuildCache(unittest.TestCase):
                     self.assertEqual((root / 'dl').exists(), fail != 'check')
                     self.assertEqual(output.read_text(), f'dl_save={str(fail != "check").lower()}\n')
 
+    @staticmethod
+    def target_gcc(root):
+        gcc = root / 'staging_dir/toolchain-test/bin/aarch64-openwrt-linux-musl-gcc'
+        gcc.parent.mkdir()
+        gcc.write_bytes(b'fixture')
+        gcc.chmod(0o755)
+        return gcc
+
     def test_native_rust_wrappers_round_trip(self):
         root = self.root / 'rust-tree'
         for parent in ('build_dir', 'staging_dir'):
             (root / parent / 'host').mkdir(parents=True)
             (root / parent / 'toolchain-test').mkdir()
+        self.target_gcc(root)
         tools = root / 'staging_dir/host/bin'
         tools.mkdir()
         (tools / 'ccache').write_bytes(b'fixture')
@@ -229,6 +238,28 @@ class BuildCache(unittest.TestCase):
         self.assertFalse(list(self.out.iterdir()))
         self.assertEqual((root / 'fresh').read_bytes(), b'fixture')
         self.assertRegex(log.getvalue(), r'::warning::.*bytes=\d+.*cap=1.*cold_downloads')
+
+    def test_final_config_must_match_cache_input(self):
+        source = self.steps['Prepare source and cache key']
+        self.assertLess(source.index('cp .config /build-record/final.config'), source.index('cache.py key'))
+        self.assertNotIn('diffconfig.sh', source)
+        block = self.steps['Validate formal firmware'].replace('/build-record/final.config', 'build-record/final.config')
+        record = self.root / 'build-record'
+        record.mkdir()
+        (record / 'final.config').write_text('CONFIG_TEST=y\n')
+        blob = record / 'firmware.bin'
+        blob.write_bytes(b'fixture')
+        (record / 'SHA256SUMS').write_bytes(subprocess.check_output(['sha256sum', blob.name], cwd=record))
+        for config in ('CONFIG_TEST=y\n', 'CONFIG_TEST=m\n', ''):
+            with self.subTest(config=config):
+                (self.root / '.config').write_text(config)
+                output = self.root / 'output'
+                output.unlink(missing_ok=True)
+                result = subprocess.run(['bash', '-ec', 'docker_exec() { shift; if [ "$1" != bash ]; then "$@"; fi; }\n' + block],
+                                        cwd=self.root, env=dict(os.environ, DK_OPENWRT=str(self.root),
+                                        GITHUB_OUTPUT=str(output)), capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, config == 'CONFIG_TEST=y\n', result.stderr)
+                self.assertEqual(output.exists(), result.returncode == 0)
 
     def test_release_name(self):
         artifact = dict(type='sysupgrade', filesystem='squashfs', name='immortalwrt-wrong.bin')
@@ -404,7 +435,9 @@ class BuildCache(unittest.TestCase):
 
         for name, kind in [('a', 'file'), ('ccache/tmp', 'link'), ('go-host', 'link'),
                            ('go-build/toolchain', 'fifo'), ('go-build/toolchain', 'link'),
-                           ('go-host/key', 'fifo'), ('go-host/key', 'link')]:
+                           ('go-host/key', 'fifo'), ('go-host/key', 'link'),
+                           ('ccache/ccache.conf', 'fifo'), ('ccache/ccache.conf', 'link'),
+                           ('ccache/0/stats', 'fifo'), ('go-build/trim.txt', 'fifo')]:
             with self.subTest(name=name, kind=kind):
                 cache.clear(root)
                 if name.startswith('go-'):
@@ -535,6 +568,24 @@ class BuildCache(unittest.TestCase):
                     cache.extract_toolchain(self.root, archive, 'tc')
             extract.assert_not_called()
 
+    def test_toolchain_requires_native_compilers(self):
+        root = self.root / 'tree'
+        for side in ('build_dir', 'staging_dir'):
+            for name in ('host', 'toolchain-test'):
+                (root / side / name).mkdir(parents=True)
+        host = root / 'staging_dir/host/bin/ccache'
+        host.parent.mkdir()
+        host.write_bytes(b'fixture')
+        host.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, 'target gcc'):
+            cache.validate_artifacts(root)
+        gcc = self.target_gcc(root)
+        cache.validate_artifacts(root)
+        gcc.chmod(0o644)
+        with self.assertRaisesRegex(cache.PackRejected, 'target gcc'):
+            cache.pack(root, self.out, 'toolchain', 'tc')
+        self.assertFalse(list(self.out.iterdir()))
+
     def test_exact_toolchain(self):
         root = self.root / 'tree'
         (root / 'build_dir/host').mkdir(parents=True)
@@ -547,6 +598,7 @@ class BuildCache(unittest.TestCase):
         binary.with_name('alias').symlink_to('ccache')
         for side in ('build_dir', 'staging_dir'):
             (root / side / 'toolchain-test').mkdir()
+        self.target_gcc(root)
         (root / 'build_dir/host/toolchain').symlink_to('../toolchain-test')
         for restored, expected in [('tc', True), ('other', False)]:
             cache.pack(root, self.out, 'toolchain', 'tc')

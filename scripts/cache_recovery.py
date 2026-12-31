@@ -59,8 +59,9 @@ def prepare_compiler_cache(root):
         check(root / name, stat.S_ISDIR)
     for name in (*'0123456789abcdef', 'tmp'):
         check(ccache / name, stat.S_ISDIR)
-    # cmp and go_host.py would block on a FIFO before deciding hit or miss.
-    for name in ('go-build/toolchain', 'go-host/key'):
+        check(ccache / name / 'stats', stat.S_ISREG)
+    # Reject blocking metadata before ccache, Go or the marker readers run.
+    for name in ('ccache/ccache.conf', 'go-build/toolchain', 'go-build/trim.txt', 'go-host/key'):
         check(root / name, stat.S_ISREG)
 
 

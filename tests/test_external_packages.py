@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +22,31 @@ def helper():
 
 
 class ExternalPackageTests(unittest.TestCase):
+    def test_parallel_downloads_join_before_verification(self):
+        module = helper()
+        repo = module.REPOSITORIES['eamonxg']
+        names = repo['packages']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / '.config').write_text(f'CONFIG_USE_APK=y\nCONFIG_TARGET_ARCH_PACKAGES="{module.ARCH}"\n')
+            apk = root / 'apk'
+            packages = [dict(name=name, version='1', arch='noarch') for name in names]
+            apk.write_text('#!/bin/sh\ncase " $* " in *" fetch "*) exit 42;; esac\n'
+                           + "echo '" + json.dumps(dict(packages=packages)) + "'\n")
+            apk.chmod(0o755)
+            barrier = threading.Barrier(len(names), timeout=3)
+            def download(url, path):
+                if path.suffix == '.apk':
+                    barrier.wait()
+                    if path.name == names[-1] + '-1.apk':
+                        raise OSError('transfer failed')
+                path.write_bytes(b'fixture')
+            module.download = download
+            with self.assertRaisesRegex(OSError, 'transfer failed'):
+                module.snapshot(root, apk, {'eamonxg': dict(repo, key_sha256=hashlib.sha256(b'fixture').hexdigest())})
+            self.assertFalse((root / '.external-packages/provenance.json').exists())
+            self.assertFalse(list(root.glob('external-apk-*')))
+
     def test_snapshot_uses_only_the_vendor_key_before_assembly(self):
         module = helper()
         with tempfile.TemporaryDirectory() as tmp:

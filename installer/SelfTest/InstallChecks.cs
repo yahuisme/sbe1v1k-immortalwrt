@@ -406,7 +406,9 @@ internal static class InstallChecks
             using var client = new HttpClient(fake) { BaseAddress = new Uri(Recovery.Home) };
             bool success = false, refused = false, failed = false, cancelled = false;
             bool interrupted = false;
-            bool conflict = fault is "refuseCommit" or "lateRefusal" or "afterErase" or "afterEraseLoss" or "lostRefusal";
+            bool conflict = fault is "refuseCommit" or "lateRefusal" or "afterErase" or "afterEraseLoss" or "lostRefusal"
+                or "badBootRefusal" or "badBootFailure" or "lostPlan" or "staleFailure" or "badFailureCount" or "busyFailure" or "rebootFailure"
+                || keep && fault is ("badRefusal" or "missingError");
             int uploadSamples = 0;
             var phases = new List<Recovery.Phase>();
             var storage = new List<(Recovery.Phase, long, long)>();
@@ -445,7 +447,8 @@ internal static class InstallChecks
             catch (Recovery.WriteFailed ex)
             {
                 failed = true;
-                check(ex.Title.Zh.Contains("矛盾") == conflict, "distinguish contradictory refusal from write failure");
+                check(ex.Title.Zh.Contains("矛盾") == conflict && ex.Title.En.Contains("Conflicting") == conflict,
+                    "distinguish contradictory status from write failure even with an OK receipt");
             }
             catch (OperationCanceledException) when (limit.IsCancellationRequested) { cancelled = true; }
             catch (Exception ex) when (!initial && fault != "" && ex is InvalidDataException or HttpRequestException) { }
