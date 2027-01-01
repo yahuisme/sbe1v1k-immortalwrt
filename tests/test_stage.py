@@ -901,7 +901,14 @@ class PublishTests(unittest.TestCase):
         setup = wizard.split('void ReturnToSetup(')[1].split('async void Run(')[0]
         self.assertNotRegex(setup, r'Restore|恢复原网络设置', 'hide unrelated restoration warning during preparation')
         self.assertIn('重新备份', guide)
-        self.assertIn('仅备份（已在恢复页）', guide)
+        for text, mode, start, resume in (
+            (guide, '仅备份，不刷入固件', '引导并备份', '已在恢复页'),
+            (Path(EN_GUIDE).read_text(), 'Backup Only', 'Boot & Back Up', 'Already in Recovery'),
+        ):
+            backup = text.split('<a id="backup"></a>')[1].split('<a id="hold"></a>')[0]
+            self.assertNotIn(resume.lower(), backup.lower())
+            steps = ['#connect', f'**{mode}**', '#backup-scope', f'**{start}**', '#hold', '#backup-exit']
+            self.assertEqual(sorted(steps, key=backup.index), steps)
         self.assertNotRegex(guide + wizard, '另存|仅结束备份|复制到另一块磁盘')
         self.assertIn('恢复网卡原设置', guide)
         self.assertNotIn('自动获取 IP 和 DNS', guide)
