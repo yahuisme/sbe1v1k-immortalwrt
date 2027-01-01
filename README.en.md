@@ -11,8 +11,8 @@ Firmware for the Spectrum / Askey SBE1V1K, built from the [official ImmortalWrt 
 | File | Tool version | Use |
 | --- | --- | --- |
 | `*-squashfs-sysupgrade.bin` | — | [Install or reinstall](sbe1v1k-first-flash.en.md#first), [upgrade](sbe1v1k-first-flash.en.md#upgrade) or [restore the system via Web U-Boot Recovery Center](sbe1v1k-first-flash.en.md#recovery). Do not unpack. |
-| `SBE1V1K-Flash-Assistant-win-x64.zip` | `20270101-r1` | Install, reinstall or [back up only](sbe1v1k-first-flash.en.md#backup). On Windows x64, extract the entire ZIP and run `SBE1V1K-Flash-Assistant.exe`. |
-| `SBE1V1K-Web-U-Boot.itb` | `20270101-r1` | [Update an installed Web U-Boot Recovery Center](sbe1v1k-first-flash.en.md#web-uboot) without changing the system or settings. |
+| `SBE1V1K-Flash-Assistant-win-x64.zip` | `20270101-r2` | Install, reinstall or [back up only](sbe1v1k-first-flash.en.md#backup). On Windows x64, extract the entire ZIP and run `SBE1V1K-Flash-Assistant.exe`. |
+| `SBE1V1K-Web-U-Boot.itb` | `20270101-r2` | [Update an installed Web U-Boot Recovery Center](sbe1v1k-first-flash.en.md#web-uboot) without changing the system or settings. |
 | `SHA256SUMS` | — | Verify the SHA-256 checksums of these files. |
 
 **Installation, reinstallation and web recovery erase the system and settings.** Install or reinstall with the Assistant and firmware from the same release. Upgrades and web recovery need only the firmware. Web recovery requires this project's installed Web U-Boot Recovery Center.

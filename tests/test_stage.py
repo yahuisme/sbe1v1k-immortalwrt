@@ -881,6 +881,12 @@ class PublishTests(unittest.TestCase):
         self.assertIn(keep_open, confirm)
         guard = confirm.split(keep_open)[1].split('}')[0]
         self.assertIn('设备报告写入失败', guard)
+        self.assertIn('Outcome.BootOnly', guard)
+        self.assertIn('installPhase == Recovery.Phase.Confirm', install)
+        self.assertIn('引导已写入，固件尚未提交', install)
+        protocol = Path('installer/Assistant/Install.cs').read_text()
+        recheck = protocol.split('bootInstalled = true;')[1].split('await Post("/action/commit"')[0]
+        self.assertRegex(recheck, r'(?s)report\(Phase.Confirm\).*Identify\(true\).*Expect\(3\).*report\(Phase.Commit\)')
         self.assertIn('MessageBoxResult.No', guard)
         self.assertNotIn('自动重启', guard)
         self.assertIn('勿改网', confirm)

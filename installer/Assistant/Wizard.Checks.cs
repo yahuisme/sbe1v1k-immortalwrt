@@ -867,18 +867,20 @@ public partial class Wizard
                 if (phase == last) break;
             }
             bool unknown = !refused && attempted;
+            bool bootOnly = last == Recovery.Phase.Confirm;
             result.SetException(refused ? new Recovery.Refused() : new TimeoutException("offline"));
             await pendingWrite;
             CheckSteps(4);
             if (ProgressLabel.Text != "" || Activity.Visibility != Visibility.Collapsed ||
-                Summary().Contains("result=Unconfirmed") != unknown || attempted != unknown || writeRequestConfirmed != (!refused && last == Recovery.Phase.AwaitWrite) ||
+                Summary().Contains("result=BootOnly") != bootOnly ||
+                Summary().Contains("result=Unconfirmed") != (unknown && !bootOnly) || attempted != unknown || writeRequestConfirmed != (!refused && last == Recovery.Phase.AwaitWrite) ||
                 Cue.Text.Contains("手动恢复网卡原设置") != !unknown ||
                 Cue.Text.Contains("退出核对版本") != writeRequestConfirmed ||
-                Cue.Text.Contains("未确认最终写入请求") != (unknown && !writeRequestConfirmed) ||
+                Cue.Text.Contains("未确认最终写入请求") != (unknown && !bootOnly && !writeRequestConfirmed) ||
                 !Equals(Stop.Content, unknown ? "退出说明" : "退出助手"))
                 throw new InvalidOperationException("Unexpected exit or reboot guidance after failure");
             if (completed || installing || firmware != null || !Stop.IsEnabled || InstallOptions.Visibility != Visibility.Collapsed ||
-                Status.Text != (unknown ? "写入结果未确认" : refused ? "设备已拒绝，未写入" : "尚未发起写入"))
+                Status.Text != (bootOnly ? "引导已写入，固件尚未提交" : unknown ? "写入结果未确认" : refused ? "设备已拒绝，未写入" : "尚未发起写入"))
                 throw new InvalidOperationException("Failure presented as success or retry");
             if (!unknown && (!RequestStop() || !automatic.IsCompletedSuccessfully))
                 throw new InvalidOperationException("Safe exit did not complete");

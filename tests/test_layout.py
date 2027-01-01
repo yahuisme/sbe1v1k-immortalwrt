@@ -173,7 +173,6 @@ platform_do_upgrade() {
             script.write_text(script.read_text().replace('/sys/class/block/', './')
                               .replace('/dev/mmcblk0p', './p').replace('[ -b ', '[ -f ') + '''
 board_name() { echo askey,sbe1v1k; }
-command -v hexdump >/dev/null || hexdump() { busybox hexdump "$@"; }
 tar() {
     case "$3" in */kernel|*/root) echo "$3" >>extracts;; esac
     command tar "$@" || return 1
@@ -220,7 +219,36 @@ echo 'Upgrade completed'
             (root / 'config').write_bytes(b'backup')
             for index in (25, 27, 28, 29, 30):
                 (root / f'p{index}').touch()
-            shell = ['busybox', 'ash'] if shutil.which('busybox') else ['bash']
+            # Do not silently exercise host coreutils from inside ash. For a native
+            # replay, point SBE_UPGRADE_ROOT at a verified ARM64 SquashFS tree.
+            tools = root / 'tools'
+            tools.mkdir()
+            image = os.environ.get('SBE_UPGRADE_ROOT')
+            applets = 'ash cat dd grep head hexdump mktemp rm sha256sum tar tee touch tr wc'.split()
+            if image:
+                fs = Path(image).resolve()
+                stage = (fs / 'lib/upgrade/stage2').read_text().replace('\\\n', ' ')
+                copied = stage.split('for binary in', 1)[1].split('\n', 1)[0].split()
+                self.assertIn('$RAMFS_COPY_BIN', copied)
+                platform = (fs / 'lib/upgrade/platform.sh').read_text()
+                self.assertIn(Path('scripts/sbe1v1k-upgrade.sh').read_text(), platform)
+                for value in re.findall(r'^RAMFS_COPY_BIN=[\'"]([^\'"]+)', platform, re.M):
+                    copied.extend(value.split())
+                for name in applets:
+                    self.assertTrue(name in copied or '/bin/' + name in copied, name)
+                    path = next(fs / folder / name for folder in ('bin', 'usr/bin') if (fs / folder / name).exists())
+                    self.assertEqual(path.resolve(), fs / 'bin/busybox')
+                    wrapper = tools / name
+                    wrapper.write_text('#!/bin/sh\nexec "$FS/lib/ld-musl-aarch64.so.1" '
+                                       ' --library-path "$FS/lib:$FS/usr/lib" "$FS/' + str(path.relative_to(fs)) + '" "$@"\n')
+                    wrapper.chmod(0o755)
+            else:
+                busybox = shutil.which('busybox')
+                self.assertIsNotNone(busybox, 'BusyBox is required for the stage-2 replay')
+                for name in applets:
+                    (tools / name).symlink_to(busybox)
+            shell = [str(tools / 'ash')]
+            tool_env = dict(PATH=str(tools), FS=str(fs) if image else '', TMPDIR=str(root))
 
             def part(index, name, start, size):
                 folder = root / f'mmcblk0p{index}'
@@ -241,7 +269,7 @@ echo 'Upgrade completed'
 
                 def invoke(action, fault='', mode='', backup='config'):
                     return subprocess.run([*shell, script, action], cwd=root, capture_output=True, text=True,
-                                          env=dict(os.environ, fault=fault, mode=mode, UPGRADE_BACKUP=backup))
+                                          env=dict(tool_env, fault=fault, mode=mode, UPGRADE_BACKUP=backup))
 
                 result = invoke('check')
                 self.assertEqual(result.returncode, 0 if expected else 74, result.stderr)

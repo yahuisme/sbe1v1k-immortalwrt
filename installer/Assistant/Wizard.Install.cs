@@ -225,10 +225,15 @@ public partial class Wizard
             if (refused) attempted = writeRequestConfirmed = false;
             outcome = writeFailed ? Outcome.WriteFailed : refused ? Outcome.Refused :
                 ex is Recovery.FirmwareInterrupted ? Outcome.FirmwareInterrupted :
+                attempted && installPhase == Recovery.Phase.Confirm ? Outcome.BootOnly :
                 attempted ? Outcome.Unconfirmed : ex is OperationCanceledException or TimeoutException ? Outcome.Timeout : Outcome.Failed;
             if (ex is Recovery.WriteFailed failure)
                 Present("M48,25 V54 M48,68 V70", failure.Title,
                     new UiText("保持供电和网线连接，勿改网卡设置、手动重启或重复提交。\n请保留窗口和备份，点击「运行记录」中的「复制诊断摘要」。", "Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.\nKeep this window open and retain your backup. In Activity Log, click Copy Diagnostic Summary."));
+            else if (outcome == Outcome.BootOnly)
+                Present("M48,25 V54 M48,68 V70", new UiText("引导已写入，固件尚未提交", "Bootloader written. Firmware not submitted."),
+                    new UiText("复核未通过。保持供电和网线连接，勿改网卡设置、手动重启或重复提交。\n请保留窗口和备份，复制「运行记录」中的诊断摘要。",
+                        "Verification failed. Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.\nKeep this window open and retain your backup. Copy the diagnostic summary from the Activity Log."));
             else Present("M48,25 V54 M48,68 V70", attempted ? new UiText("写入结果未确认", "Write result unconfirmed") : refused ? new UiText("设备已拒绝，未写入", "Request refused. Nothing written.") : new UiText("尚未发起写入", "Write not started"),
                 (attempted ? new UiText("保持供电和网线连接，勿改网卡设置、手动重启或重复提交。", "Keep power and Ethernet connected. Do not change network settings, reboot or resubmit.")
                            : new UiText("可安全退出。请根据「运行记录」排查原因。", "You can exit safely. Check the Activity Log for details.")) +
@@ -266,7 +271,9 @@ public partial class Wizard
     {
         if (writeFailed || !writeRequestConfirmed && outcome != Outcome.FirmwareInterrupted)
         {
-            string reason = writeFailed ? T("设备报告写入失败或状态矛盾。", "Write failure or conflicting device status. ") : T("未确认最终写入请求。", "Final write request unconfirmed. ");
+            string reason = writeFailed ? T("设备报告写入失败或状态矛盾。", "Write failure or conflicting device status. ") :
+                outcome == Outcome.BootOnly ? T("引导已写入，固件尚未提交。", "Bootloader written. Firmware not submitted. ") :
+                T("未确认最终写入请求。", "Final write request unconfirmed. ");
             return MessageBox.Show(this, reason + T("请保留窗口、备份和记录。\n保持供电和网线连接，勿改网卡设置、手动重启或重复提交。\n仍要退出？", "Keep this window, backup and log.\nDo not disconnect power or Ethernet, change settings, reboot or resubmit.\nExit anyway?"),
                 T("保留现场", "Keep the Session Open"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
         }

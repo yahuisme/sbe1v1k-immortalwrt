@@ -198,7 +198,7 @@ Only the bootloader changes. The partition table, boot settings, system and conf
 - **Web only:** If a write fails or its result is unknown, capture the page error and contact the maintainer. Don't start the Assistant or follow its exit instructions.
 - **Assistant:** DHCP won't be restored automatically. Follow the Assistant messages.
 
-  - **Device reports a write failure**, **Conflicting device write status** or **Final write request unconfirmed**: Keep the window open and retain your backup. Don't reboot manually. Use **Activity Log → Copy Diagnostic Summary**. Send the summary, not the backup, to the maintainer.
+  - **Bootloader written. Firmware not submitted.**, **Device reports a write failure**, **Conflicting device write status** or **Final write request unconfirmed**: Keep the window open and retain your backup. Don't reboot manually. Use **Activity Log → Copy Diagnostic Summary**. Send the summary, not the backup, to the maintainer.
   - **Write result unconfirmed**: Exit only if the Assistant says **Final write request acknowledged** or **Firmware flashing started** and you've seen the router reboot automatically. Restore the adapter manually and [verify the version](#login). Exiting doesn't mean success.
 - Web: **Preparation Request Unconfirmed**: Wait for the automatic check. Retry only if the page shows **Stopped** and explicitly allows a retry. Check the file first.
 - Web: **Preparation Status Unconfirmed**: No firmware was uploaded, but the device may still be busy. Keep power and Ethernet connected. Don't refresh or retry.

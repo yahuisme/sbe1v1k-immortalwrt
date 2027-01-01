@@ -122,7 +122,7 @@ public partial class Wizard : Window
     int copySequence;
 
     // A closed vocabulary for sharing. Never parse the activity log or copy device strings.
-    enum Outcome { Pending, Running, Stopped, Timeout, Incompatible, Failed, Verified, Blocked, Locked, Refused, Unconfirmed, FirmwareInterrupted, WriteFailed, Written }
+    enum Outcome { Pending, Running, Stopped, Timeout, Incompatible, Failed, Verified, Blocked, Locked, Refused, BootOnly, Unconfirmed, FirmwareInterrupted, WriteFailed, Written }
     Outcome outcome;
     enum Operation { Network, Folder, Firmware, Boot, RecoveryPage, Backup, VerifyBackup }
     Operation operation;
