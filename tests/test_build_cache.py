@@ -440,7 +440,8 @@ class BuildCache(unittest.TestCase):
                            ('go-build/toolchain', 'fifo'), ('go-build/toolchain', 'link'),
                            ('go-host/key', 'fifo'), ('go-host/key', 'link'),
                            ('ccache/ccache.conf', 'fifo'), ('ccache/ccache.conf', 'link'),
-                           ('ccache/0/stats', 'fifo'), ('go-build/trim.txt', 'fifo')]:
+                           ('ccache/0/stats', 'fifo'), ('go-build/trim.txt', 'fifo'),
+                           ('ccache/a/f/stats', 'fifo'), ('ccache/a/f', 'link')]:
             with self.subTest(name=name, kind=kind):
                 cache.clear(root)
                 if name.startswith('go-'):
