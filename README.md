@@ -31,6 +31,7 @@
 | --- | --- |
 | [风扇控制](https://github.com/yahuisme/packages/tree/main/luci-app-sbe1v1k-fancontrol) | 查看温度、PWM 和转速，切换自动、静音、增强或全速模式，保留高温保护 |
 | [WiFi 7](https://github.com/yahuisme/packages/tree/main/luci-app-wifi7) | 管理三频无线、MLO 和已连接客户端 |
+| [EasyMesh](https://github.com/yahuisme/packages/tree/main/luci-app-easymesh) | 配置主路由和子路由，查看回程连接，默认关闭 |
 | [HomeProxy](https://github.com/yahuisme/packages/tree/main/luci-app-homeproxy) | 管理代理连接，内置 sing-box-tiny，需自行配置 |
 | Aurora 配置 | 调整主题和界面设置 |
 | 网页终端 | 在浏览器中使用命令行 |

@@ -8,10 +8,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = ROOT / 'user/default'
-APPS = ('wifi7', 'sbe1v1k-fancontrol', 'homeproxy', 'ttyd', 'wol')
-RECIPES = ('luci-app-wifi7', 'luci-app-sbe1v1k-fancontrol', 'luci-app-homeproxy', 'sing-box-tiny')
+APPS = ('wifi7', 'easymesh', 'sbe1v1k-fancontrol', 'homeproxy', 'ttyd', 'wol')
+RECIPES = ('luci-app-wifi7', 'luci-app-sbe1v1k-fancontrol',
+           'luci-app-easymesh', 'prplmesh-easymesh', 'luci-app-homeproxy', 'sing-box-tiny')
 REQUIRED = {item for a in APPS for item in (f'luci-app-{a}', f'luci-i18n-{a}-zh-cn')} | {
-    'ttyd', 'etherwake', 'sing-box-tiny', 'ip-full', 'kmod-nft-tproxy', 'kmod-tun',
+    'ttyd', 'etherwake', 'prplmesh-easymesh', 'sing-box-tiny', 'ip-full', 'kmod-nft-tproxy', 'kmod-tun',
     'kmod-inet-diag', 'hostapd-utils', 'curl', 'kmod-hwmon-pwmfan', 'kmod-ath12k',
     'ipq-wifi-askey_sbe1v1k', 'kmod-qcom-ppe', 'luci-base', 'luci-i18n-base-zh-cn',
     'luci-app-package-manager', 'luci-theme-bootstrap'}
@@ -44,6 +45,7 @@ class Integration(unittest.TestCase):
         for name in APPS:
             for pkg in ('luci-app-' + name, 'luci-i18n-' + name + '-zh-cn'):
                 self.assertEqual(profile.count(f'CONFIG_PACKAGE_{pkg}=y'), 1, pkg)
+        self.assertEqual(profile.count('CONFIG_PACKAGE_prplmesh-easymesh=y'), 1)
         self.assertIn('CONFIG_ATH12K_THERMAL=y', profile)
         self.assertIn('CONFIG_PACKAGE_sing-box=n', profile)
         self.assertNotIn('airoha', '\n'.join(profile))

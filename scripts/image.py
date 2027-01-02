@@ -13,12 +13,12 @@ TARGET = 'qualcommbe/ipq95xx'
 PROFILE = 'askey_sbe1v1k'
 BOARD = 'askey,sbe1v1k'
 PREFIX = f'sysupgrade-{PROFILE}'
-APPS = ('sbe1v1k-fancontrol', 'wifi7', 'homeproxy', 'ttyd', 'wol')
+APPS = ('sbe1v1k-fancontrol', 'wifi7', 'easymesh', 'homeproxy', 'ttyd', 'wol')
 REQUIRED = {pkg for app in APPS for pkg in (f'luci-app-{app}', f'luci-i18n-{app}-zh-cn')} | {
     'luci-app-package-manager', 'luci-theme-bootstrap',
     'luci-base', 'luci-i18n-base-zh-cn', 'kmod-hwmon-pwmfan', 'kmod-ath12k',
     'ipq-wifi-askey_sbe1v1k', 'kmod-qcom-ppe', 'hostapd-utils', 'ttyd', 'etherwake',
-    'sing-box-tiny', 'ip-full', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun', 'curl',
+    'prplmesh-easymesh', 'sing-box-tiny', 'ip-full', 'kmod-inet-diag', 'kmod-nft-tproxy', 'kmod-tun', 'curl',
 }
 
 CONFIG = {f'PACKAGE_{name}' for name in REQUIRED} | {
