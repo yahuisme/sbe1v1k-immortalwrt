@@ -14,7 +14,7 @@ url=$(git -C "$custom" config --get remote.origin.url)
 revision=$(git -C "$custom" rev-parse --verify HEAD)
 [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
 
-recipes=(luci-app-homeproxy sing-box-tiny luci-app-sbe1v1k-fancontrol luci-app-wifi7
+recipes=(luci-app-easyproxy sing-box-tiny luci-app-sbe1v1k-fancontrol luci-app-wifi7
          luci-app-easymesh prplmesh-easymesh)
 for name in "${recipes[@]}"; do
     test -s "$custom/$name/Makefile" || { echo "ERROR: missing $name/Makefile" >&2; exit 1; }

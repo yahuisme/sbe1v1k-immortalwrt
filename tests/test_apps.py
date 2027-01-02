@@ -8,9 +8,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = ROOT / 'user/default'
-APPS = ('wifi7', 'easymesh', 'sbe1v1k-fancontrol', 'homeproxy', 'ttyd', 'wol')
+APPS = ('wifi7', 'easymesh', 'sbe1v1k-fancontrol', 'easyproxy', 'ttyd', 'wol')
 RECIPES = ('luci-app-wifi7', 'luci-app-sbe1v1k-fancontrol',
-           'luci-app-easymesh', 'prplmesh-easymesh', 'luci-app-homeproxy', 'sing-box-tiny')
+           'luci-app-easymesh', 'prplmesh-easymesh', 'luci-app-easyproxy', 'sing-box-tiny')
 REQUIRED = {item for a in APPS for item in (f'luci-app-{a}', f'luci-i18n-{a}-zh-cn')} | {
     'ttyd', 'etherwake', 'prplmesh-easymesh', 'sing-box-tiny', 'ip-full', 'kmod-nft-tproxy', 'kmod-tun',
     'kmod-inet-diag', 'hostapd-utils', 'curl', 'kmod-hwmon-pwmfan', 'kmod-ath12k',

@@ -32,7 +32,7 @@ Firmware for the Spectrum / Askey SBE1V1K, built from the [official ImmortalWrt 
 | [Fan Control](https://github.com/yahuisme/packages/tree/main/luci-app-sbe1v1k-fancontrol) | Monitor temperature, PWM and RPM. Choose automatic, quiet, boost or full speed. Overheat protection stays on. |
 | [WiFi 7](https://github.com/yahuisme/packages/tree/main/luci-app-wifi7) | Manage all three bands, MLO and connected clients. |
 | [EasyMesh](https://github.com/yahuisme/packages/tree/main/luci-app-easymesh) | Set up controllers and agents and check backhaul status. Disabled by default. |
-| [HomeProxy](https://github.com/yahuisme/packages/tree/main/luci-app-homeproxy) | Manage proxy connections. Includes sing-box-tiny. Requires configuration. |
+| [EasyProxy](https://github.com/yahuisme/packages/tree/main/luci-app-easyproxy) | Manage proxy connections. Includes sing-box-tiny. Requires configuration. |
 | Aurora Config | Customize the theme and interface. |
 | Terminal | Run shell commands in the browser. |
 | Wake on LAN | Wake devices on the local network. |
